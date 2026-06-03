@@ -60,10 +60,7 @@ class AuthService {
     final user = cred.user!;
     await user.updateDisplayName(userName);
 
-    return _loadOrCreateUserInfo(
-      firebaseUser: user,
-      userName: userName,
-    );
+    return _loadOrCreateUserInfo(firebaseUser: user, userName: userName);
   }
 
   /// Sign in with Email and Password
@@ -97,7 +94,8 @@ class AuthService {
     return _loadOrCreateUserInfo(
       firebaseUser: user,
       userName: '匿名用戶', // ⬅️ 強制設定為匿名用戶
-      imgUrl: user.photoURL, // Optional: You can keep their Google avatar or set to null
+      imgUrl: user
+          .photoURL, // Optional: You can keep their Google avatar or set to null
     );
   }
 
@@ -133,7 +131,7 @@ class AuthService {
 
     // 1. 更新 Firestore
     await _userCol.doc(user.uid).update({'userName': newName});
-    
+
     // 2. 更新本地 AppData
     AppData.stationUser = StationUser(
       uid: user.uid,
@@ -149,7 +147,9 @@ class AuthService {
     if (user == null) return;
 
     // 1. 設定 Firebase Storage 路徑: storage/userImg/{uid}.jpg
-    final storageRef = FirebaseStorage.instance.ref().child('userImg/${user.uid}.jpg');
+    final storageRef = FirebaseStorage.instance.ref().child(
+      'userImg/${user.uid}.jpg',
+    );
 
     // 2. 上傳 byte 資料並指定格式為 image/jpeg
     final uploadTask = await storageRef.putData(
@@ -170,5 +170,30 @@ class AuthService {
       imgUrl: downloadUrl, // 更新為新圖片網址
       coin: user.coin,
     );
+  }
+
+  /// Increments the user's station coin balance in Firestore and local AppData
+  static Future<int> incrementUserCoin({int amount = 1}) async {
+    final user = AppData.stationUser;
+    if (user == null) return 0;
+
+    try {
+      // 1. Update Firestore securely using FieldValue.increment
+      await _userCol.doc(user.uid).update({
+        'coin': FieldValue.increment(amount),
+      });
+
+      // 2. Update local AppData state to immediately reflect on the UI
+      AppData.stationUser = StationUser(
+        uid: user.uid,
+        userName: user.userName,
+        imgUrl: user.imgUrl,
+        coin: user.coin + amount,
+      );
+      return AppData.stationUser!.coin;
+    } catch (e) {
+      print('Error incrementing coin: $e');
+      rethrow;
+    }
   }
 }

@@ -10,15 +10,12 @@ import '../services/chatroom_service.dart';
 import '../services/location_service.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
+import '../services/mascot_service.dart';
+import '../widgets/mascot_widget.dart';
 import '../widgets/pixel_canvas_widget.dart'; // Make sure to import the canvas widget
 
 // Enum to manage different features/views inside the station
-enum StationViewMode {
-  chat,
-  canvas,
-  // turfWar,   // Placeholder for future feature
-  // timeLapse, // Placeholder for future feature
-}
+enum StationViewMode { chat, canvas, mascot }
 
 class ChatRoomPage extends StatefulWidget {
   final Station station;
@@ -53,12 +50,41 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isOutOfRange = false;
   int _outOfRangeCountdown = 10;
 
+  // Mascot tracking variables
+  late MascotService _mascotService;
+  StreamSubscription? _mascotSubscription;
+  bool _hasMascotBuff = false; // True if daily feeds >= AppData.MascotFullLimit
+
   @override
   void initState() {
     super.initState();
     _chatroomService = ChatroomService(stationId: widget.station.id);
     _loadStream();
     _startLocationCheckTimer();
+
+    _mascotService = MascotService(stationId: widget.station.id);
+    // Updated listener for single unified document
+    _mascotSubscription = _mascotService.streamMascot().listen((snapshot) {
+      if (snapshot.exists && snapshot.data() != null) {
+        final data = snapshot.data() as Map<String, dynamic>;
+
+        // --- Lazy Reset Logic for the Buff ---
+        final lastFeedDate = data['lastFeedDate'] ?? '';
+        if (lastFeedDate == _mascotService.todayString) {
+          int dailyCount = data['dailyFeeds'] ?? 0;
+          if (mounted) {
+            setState(() {
+              _hasMascotBuff = dailyCount >= AppData.MascotFullLimit;
+            });
+          }
+        } else {
+          // Yesterday's buff has expired
+          if (mounted) setState(() => _hasMascotBuff = false);
+        }
+      } else {
+        if (mounted) setState(() => _hasMascotBuff = false);
+      }
+    });
   }
 
   void _loadStream() {
@@ -239,18 +265,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       mode: StationViewMode.canvas,
                       isActive: _currentView == StationViewMode.canvas,
                     ),
-                    // _buildToolItem(
-                    //   icon: Icons.flag_rounded,
-                    //   label: 'Turf War',
-                    //   mode: StationViewMode.turfWar,
-                    //   isLocked: true,
-                    // ),
-                    // _buildToolItem(
-                    //   icon: Icons.camera_roll_rounded,
-                    //   label: 'TimeLapse',
-                    //   mode: StationViewMode.timeLapse,
-                    //   isLocked: true,
-                    // ),
+                    _buildToolItem(
+                      icon: Icons.auto_awesome,
+                      label: '光精靈',
+                      mode: StationViewMode.mascot,
+                      isActive: _currentView == StationViewMode.mascot,
+                    ),
                   ],
                 ),
               ],
@@ -406,8 +426,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   /// Builds the main feature view based on selected view mode
   Widget _buildMainContent() {
     switch (_currentView) {
+      case StationViewMode.mascot:
+        // Render the Mascot Widget
+        return Center(child: MascotWidget(stationId: widget.station.id));
       case StationViewMode.canvas:
-        return PixelCanvasWidget(stationId: widget.station.id);
+        // Pass the buff status to halve the cooldown if active
+        return PixelCanvasWidget(
+          stationId: widget.station.id,
+          hasMascotBuff: _hasMascotBuff,
+        );
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(
@@ -530,6 +557,25 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     bottomLeft: Radius.circular(isMe ? 16 : 4),
                     bottomRight: Radius.circular(isMe ? 4 : 16),
                   ),
+                  // Apply colorful neon shadows if the station buff is active
+                  boxShadow: _hasMascotBuff
+                      ? [
+                          // Inner intense purple glow
+                          BoxShadow(
+                            color: Colors.purpleAccent.withOpacity(0.8),
+                            blurRadius: 10,
+                            offset: Offset.zero,
+                            spreadRadius: 1,
+                          ),
+                          // Outer ambient cyan aura
+                          BoxShadow(
+                            color: Colors.cyanAccent.withOpacity(0.6),
+                            blurRadius: 16,
+                            offset: Offset.zero,
+                            spreadRadius: 2,
+                          ),
+                        ]
+                      : [],
                 ),
                 child: Text(
                   message.text,

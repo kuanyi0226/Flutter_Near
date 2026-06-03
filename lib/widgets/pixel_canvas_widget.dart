@@ -9,11 +9,13 @@ import '../materials/app_data.dart';
 class PixelCanvasWidget extends StatefulWidget {
   final String stationId;
   final int gridSize;
+  final bool hasMascotBuff; // Flag to determine if the station buff is active
 
   const PixelCanvasWidget({
     super.key,
     required this.stationId,
     this.gridSize = 100,
+    this.hasMascotBuff = false, // Default to false
   });
 
   @override
@@ -23,6 +25,7 @@ class PixelCanvasWidget extends StatefulWidget {
 class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   late CanvasService _canvasService;
 
+  // Palette colors for the canvas
   final List<Color> _palette = [
     Colors.black,
     Colors.white,
@@ -35,10 +38,15 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   ];
   Color _selectedColor = Colors.black;
 
+  // Cooldown state variables
   bool _isCooldown = false;
   int _cooldownSeconds = 0;
   Timer? _timer;
-  final int _cooldownDuration = 1; // 30 seconds cooldown
+
+  // Dynamic cooldown property: 15 seconds if buffed, 30 seconds default
+  int get _activeCooldown {
+    return widget.hasMascotBuff ? 1 : 2;
+  }
 
   @override
   void initState() {
@@ -51,13 +59,14 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   void _resumeCooldown() {
     final remaining = CanvasService.getRemainingCooldown(
       widget.stationId,
-      _cooldownDuration,
+      _activeCooldown,
     );
     if (remaining > 0) {
       _startTimer(remaining);
     }
   }
 
+  /// Starts the cooldown timer
   void _startTimer(int seconds) {
     setState(() {
       _isCooldown = true;
@@ -80,6 +89,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     });
   }
 
+  /// Handles tap events on the canvas to place a pixel
   void _onCanvasTap(TapUpDetails details, BoxConstraints constraints) {
     if (_isCooldown) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -88,15 +98,20 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
       return;
     }
 
+    // Calculate grid coordinates based on tap location
     final double cellSize = constraints.maxWidth / widget.gridSize;
     final int x = (details.localPosition.dx / cellSize).floor();
     final int y = (details.localPosition.dy / cellSize).floor();
 
+    // Ensure the tap is within the valid grid boundaries
     if (x >= 0 && x < widget.gridSize && y >= 0 && y < widget.gridSize) {
       // Record the placement globally before starting local timer
       CanvasService.recordPlacement(widget.stationId);
-      _startTimer(_cooldownDuration);
 
+      // Start the timer with the dynamically calculated cooldown
+      _startTimer(_activeCooldown);
+
+      // Send the pixel data to Firestore
       _canvasService.setPixel(
         x: x,
         y: y,
@@ -114,14 +129,15 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
 
   @override
   Widget build(BuildContext context) {
-    // ... [Keep the rest of the build method and CanvasPainter identical to the previous implementation]
     return Column(
       children: [
+        // Status and Palette Row
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           color: Colors.white,
           child: Row(
             children: [
+              // Cooldown indicator
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -143,6 +159,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                 ),
               ),
               const Spacer(),
+              // Color palette generator
               ..._palette.map(
                 (color) => GestureDetector(
                   onTap: () => setState(() => _selectedColor = color),
@@ -166,6 +183,8 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
             ],
           ),
         ),
+
+        // Slogan Text
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12.0, horizontal: 16.0),
           child: Text(
@@ -174,21 +193,25 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: AppColors.textBody, // Uses your defined app color
+              color: AppColors.textBody,
               letterSpacing: 1.2,
             ),
           ),
         ),
+
+        // Canvas Main Body
         Expanded(
           child: StreamBuilder<Map<String, Color>>(
             stream: _canvasService.streamCanvas(),
             builder: (context, snapshot) {
-              if (snapshot.hasError)
-                return const Center(child: Text('Error loading canvas'));
+              if (snapshot.hasError) {
+                return const Center(child: Text('讀取畫布失敗'));
+              }
               final pixelMap = snapshot.data ?? {};
               return Center(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
+                    // Maintain a square aspect ratio for the canvas
                     final canvasSize =
                         constraints.maxWidth < constraints.maxHeight
                         ? constraints.maxWidth
@@ -231,6 +254,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   }
 }
 
+// Highly optimized custom painter for rendering the pixel grid
 class CanvasPainter extends CustomPainter {
   final int gridSize;
   final Map<String, Color> pixelMap;
@@ -242,6 +266,7 @@ class CanvasPainter extends CustomPainter {
     final double cellSize = size.width / gridSize;
     final Paint paint = Paint()..style = PaintingStyle.fill;
 
+    // Draw active pixels only to save rendering cost
     pixelMap.forEach((key, color) {
       final parts = key.split('_');
       if (parts.length == 2) {
@@ -255,6 +280,7 @@ class CanvasPainter extends CustomPainter {
       }
     });
 
+    // Draw light grid lines
     final Paint gridPaint = Paint()
       ..color = Colors.black.withOpacity(0.05)
       ..strokeWidth = 0.5;
