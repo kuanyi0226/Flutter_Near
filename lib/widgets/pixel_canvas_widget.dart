@@ -2,7 +2,9 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart'; // Added for snapshot listener
 import '../services/canvas_service.dart';
+import '../services/auth_service.dart'; // Added to call buy & consume methods
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 
@@ -24,6 +26,7 @@ class PixelCanvasWidget extends StatefulWidget {
 
 class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   late CanvasService _canvasService;
+  StreamSubscription<DocumentSnapshot>? _userSub; // Listener for user drops
 
   // Palette colors for the canvas
   final List<Color> _palette = [
@@ -43,9 +46,13 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   int _cooldownSeconds = 0;
   Timer? _timer;
 
-  // Dynamic cooldown property: 15 seconds if buffed, 30 seconds default
+  // Inventory & UI states
+  int _currentPaintDrops = 0;
+  bool _isBuying = false; // Prevents spam clicking the buy button
+
+  // Dynamic cooldown property
   int get _activeCooldown {
-    return widget.hasMascotBuff ? 1 : 2;
+    return widget.hasMascotBuff ? 90 : 180;
   }
 
   @override
@@ -53,6 +60,27 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     super.initState();
     _canvasService = CanvasService(stationId: widget.stationId);
     _resumeCooldown(); // Check for existing cooldown when widget initializes
+
+    // Listen to user's paint drops in real-time
+    _listenToUserDrops();
+  }
+
+  /// Establish a real-time connection to the user's document for accurate drops tracking
+  void _listenToUserDrops() {
+    final user = AppData.stationUser;
+    if (user != null) {
+      _userSub = FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .snapshots()
+          .listen((snapshot) {
+            if (snapshot.exists && mounted) {
+              setState(() {
+                _currentPaintDrops = snapshot.data()?['paintDrops'] ?? 0;
+              });
+            }
+          });
+    }
   }
 
   /// Checks if there is an active cooldown remaining from a previous visit
@@ -66,7 +94,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     }
   }
 
-  /// Starts the cooldown timer
+  /// Starts the free paint cooldown timer
   void _startTimer(int seconds) {
     setState(() {
       _isCooldown = true;
@@ -91,13 +119,6 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
 
   /// Handles tap events on the canvas to place a pixel
   void _onCanvasTap(TapUpDetails details, BoxConstraints constraints) {
-    if (_isCooldown) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('準備顏料中，請再等 $_cooldownSeconds 秒...')),
-      );
-      return;
-    }
-
     // Calculate grid coordinates based on tap location
     final double cellSize = constraints.maxWidth / widget.gridSize;
     final int x = (details.localPosition.dx / cellSize).floor();
@@ -105,25 +126,137 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
 
     // Ensure the tap is within the valid grid boundaries
     if (x >= 0 && x < widget.gridSize && y >= 0 && y < widget.gridSize) {
-      // Record the placement globally before starting local timer
-      CanvasService.recordPlacement(widget.stationId);
+      // 1. Check if user has PREMIUM (purchased) paint drops
+      if (_currentPaintDrops > 0) {
+        // Optimistic UI update for immediate response
+        setState(() {
+          _currentPaintDrops--;
+        });
 
-      // Start the timer with the dynamically calculated cooldown
-      _startTimer(_activeCooldown);
+        _canvasService.setPixel(
+          x: x,
+          y: y,
+          color: _selectedColor,
+          userId: AppData.stationUser?.uid ?? 'unknown',
+        );
 
-      // Send the pixel data to Firestore
-      _canvasService.setPixel(
-        x: x,
-        y: y,
-        color: _selectedColor,
-        userId: AppData.stationUser?.uid ?? 'unknown',
+        // Deduct drop from Firestore in background (No cooldown triggered!)
+        AuthService.consumePaintDrop();
+      }
+      // 2. If no premium drops, use the FREE (cooldown) paint drop
+      else {
+        if (_isCooldown) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('免費顏料準備中，請再等 $_cooldownSeconds 秒...')),
+          );
+          return;
+        }
+
+        // Record placement for global cooldown manager
+        CanvasService.recordPlacement(widget.stationId);
+
+        // Start the free timer
+        _startTimer(_activeCooldown);
+
+        _canvasService.setPixel(
+          x: x,
+          y: y,
+          color: _selectedColor,
+          userId: AppData.stationUser?.uid ?? 'unknown',
+        );
+      }
+    }
+  }
+
+  /// Shows a confirmation dialog before purchasing paint drops
+  Future<void> _showPurchaseDialog() async {
+    // Optional: Prevent API call if we already know they have 0 coins locally
+    final currentCoins = AppData.stationUser?.coin ?? 0;
+    if (currentCoins < 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('站緣幣不足！快去餵食光精靈獲取吧'),
+          backgroundColor: AppColors.accentPink,
+        ),
       );
+      return;
+    }
+
+    // Show the confirmation dialog
+    final bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text(
+            '購買顏料',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          content: const Text('確定要花費 1 枚站緣幣，購買 10 滴無冷卻顏料嗎？'),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消', style: TextStyle(color: Colors.grey)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primaryBlue,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text('確認購買', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        );
+      },
+    );
+
+    // If the user clicks "Confirm", proceed to buy
+    if (confirm == true) {
+      _handleBuyDrops();
+    }
+  }
+
+  /// Handler for the Buy Drops API call
+  Future<void> _handleBuyDrops() async {
+    setState(() => _isBuying = true);
+    try {
+      // Get the remaining coins from the backend transaction
+      final remainingCoins = await AuthService.buyPaintDrops();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('⚡ 購買成功！獲得 10 滴無冷卻顏料 (剩餘站緣幣: $remainingCoins)'),
+            backgroundColor: Colors.green,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceAll('Exception: ', '')),
+            backgroundColor: AppColors.accentPink,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isBuying = false);
+      }
     }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _userSub?.cancel(); // Important memory cleanup
     super.dispose();
   }
 
@@ -131,16 +264,16 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Status and Palette Row
+        // Top Action Bar: Status & Store
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(
             children: [
-              // Cooldown indicator
+              // Free Drop Status (Cooldown indicator)
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
+                  horizontal: 10,
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
@@ -150,7 +283,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Text(
-                  _isCooldown ? '$_cooldownSeconds s' : '顏料就緒',
+                  _isCooldown ? '⏳ $_cooldownSeconds s' : '✨ 免費顏料就緒',
                   style: TextStyle(
                     color: _isCooldown ? Colors.grey : AppColors.primaryBlue,
                     fontWeight: FontWeight.bold,
@@ -159,28 +292,92 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                 ),
               ),
               const Spacer(),
-              // Color palette generator
-              ..._palette.map(
-                (color) => GestureDetector(
-                  onTap: () => setState(() => _selectedColor = color),
-                  child: Container(
-                    margin: const EdgeInsets.only(left: 8),
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _selectedColor == color
-                            ? Colors.black
-                            : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
+
+              // Inventory Display
+              Text(
+                '💧 x $_currentPaintDrops',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                  color: Colors.blueAccent,
+                ),
+              ),
+              const SizedBox(width: 12),
+              // Buy Button
+              ElevatedButton.icon(
+                // ⬅️ Change onPressed to trigger the dialog first
+                onPressed: _isBuying ? null : _showPurchaseDialog,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryBlue,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 0,
                   ),
+                  minimumSize: const Size(80, 32),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                icon: _isBuying
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text('🪙', style: TextStyle(fontSize: 12)),
+                label: const Text(
+                  '買 10 滴',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                 ),
               ),
             ],
+          ),
+        ),
+
+        // Palette Row
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: _palette
+                  .map(
+                    (color) => GestureDetector(
+                      onTap: () => setState(() => _selectedColor = color),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 12),
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _selectedColor == color
+                                ? Colors.black
+                                : Colors.transparent,
+                            width: 3,
+                          ),
+                          boxShadow: [
+                            if (_selectedColor == color)
+                              BoxShadow(
+                                color: color.withOpacity(0.5),
+                                blurRadius: 6,
+                                spreadRadius: 2,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
           ),
         ),
 

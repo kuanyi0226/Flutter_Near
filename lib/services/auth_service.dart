@@ -196,4 +196,52 @@ class AuthService {
       rethrow;
     }
   }
+
+  /// Buy 10 paint drops using 1 station coin. Uses Transaction for safety.
+  static Future<int> buyPaintDrops() async {
+    final user = AppData.stationUser;
+    if (user == null) throw Exception('使用者未登入');
+
+    final docRef = _userCol.doc(user.uid);
+    int newCoinBalance = 0; // Variable to store the new balance
+
+    await _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) throw Exception('找不到使用者資料');
+
+      final currentCoin = snapshot.data()?['coin'] ?? 0;
+      if (currentCoin < 1) {
+        throw Exception('站緣幣不足！快去餵食光精靈吧'); // Ensure they have at least 1 coin
+      }
+
+      newCoinBalance = currentCoin - 1; // Calculate the remaining coins
+
+      // Deduct 1 coin, add 10 paint drops atomically
+      transaction.update(docRef, {
+        'coin': FieldValue.increment(-1),
+        'paintDrops': FieldValue.increment(10),
+      });
+    });
+
+    // Update local AppData cache
+    AppData.stationUser = StationUser(
+      uid: user.uid,
+      userName: user.userName,
+      imgUrl: user.imgUrl,
+      coin: newCoinBalance,
+    );
+
+    return newCoinBalance; // Return the new balance to UI
+  }
+
+  /// Consume 1 paid paint drop
+  static Future<void> consumePaintDrop() async {
+    final user = AppData.stationUser;
+    if (user == null) return;
+
+    // Securely decrement by 1 in background
+    await _userCol.doc(user.uid).update({
+      'paintDrops': FieldValue.increment(-1),
+    });
+  }
 }

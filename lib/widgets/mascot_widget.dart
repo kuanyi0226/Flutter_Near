@@ -55,6 +55,7 @@ class _MascotWidgetState extends State<MascotWidget>
         Colors.cyanAccent,
         Colors.yellowAccent,
         Colors.pinkAccent,
+        Colors.purpleAccent,
       ];
     } else if (dailyCount > 0) {
       // Growing state
@@ -382,7 +383,7 @@ class _MascotWidgetState extends State<MascotWidget>
                       ),
                     )
                   : Text(
-                      hasFedToday ? '今日已注入能量' : '注入能量',
+                      hasFedToday ? '今日已注入能量' : '注入能量，獲得站緣幣',
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
