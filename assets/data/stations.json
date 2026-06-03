@@ -1,0 +1,90 @@
+[
+  {
+    
+    "parentId": "NTU",
+    "id": "NTU_CSIE",
+    "nameZh": "台大資工系館(德田館)",
+    "nameEn": "NCKU CSIE Building",
+    "lat": 25.01940202975719, 
+    "lon": 121.54168946966641,
+    "tags": [
+      "university",
+      "engineering"
+    ]
+  },
+  {
+    
+    "parentId": "NTU",
+    "id": "NTU_MEN_8TH_DORM",
+    "nameZh": "台大男八舍",
+    "nameEn": "NTU Men 8th Dorm",
+    "lat": 25.01712327768369, 
+    "lon": 121.545164937593,
+    "tags": [
+      "university",
+      "dorm"
+    ]
+  },
+  {
+    
+    "parentId": "NCKU",
+    "id": "NCKU_EE",
+    "nameZh": "成功大學電機系館",
+    "nameEn": "NCKU EE Building",
+    "lat": 22.996758632046557,
+    "lon": 120.22244533414712,
+    "tags": [
+      "university",
+      "engineering"
+    ]
+  },
+  {
+    "parentId": "NCKU",
+    "id": "NCKU_CHE",
+    "nameZh": "成功大學化工系館",
+    "nameEn": "NCKU ChE Building",
+    "lat": 22.997665628611927, 
+    "lon": 120.22254699826769,
+    "tags": [
+      "university",
+      "engineering"
+    ]
+  },
+  {
+    "parentId": "NCKU",
+    "id": "NCKU_GF_DORM_1",
+    "nameZh": "成功大學光復一舍",
+    "nameEn": "NCKU GuangFu 1st Dorm",
+    "lat": 22.99891498217574,  
+    "lon": 120.21454502724507,
+    "tags": [
+      "university",
+      "dorm"
+    ]
+  },
+  {
+    "parentId": "NCKU",
+    "id": "NCKU_GF_DORM_2",
+    "nameZh": "成功大學光復二舍",
+    "nameEn": "NCKU GuangFu 2nd Dorm",
+    "lat": 22.999325264239094,   
+    "lon": 120.21496984579736,
+    "tags": [
+      "university",
+      "dorm"
+    ]
+  },
+  {
+    "parentId": "NCKU",
+    "id": "NCKU_SOCIAL_SCIENCE",
+    "nameZh": "成功大學社會科學院",
+    "nameEn": "NCKU College of Social Sciences",
+    "lat": 23.001952657827335, 
+    "lon": 120.21666146171235,
+    "tags": [
+      "university",
+      "social_science"
+    ]
+  }
+
+]

@@ -1,0 +1,174 @@
+// lib/services/auth_service.dart
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:near/classes/station_user.dart';
+import '../materials/app_data.dart';
+import 'dart:typed_data';
+
+class AuthService {
+  static final FirebaseAuth _auth = FirebaseAuth.instance;
+  static final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  static CollectionReference<Map<String, dynamic>> get _userCol =>
+      _db.collection('users');
+
+  /// Internal method: Load from Firestore or create a new user document
+  static Future<StationUser> _loadOrCreateUserInfo({
+    required User firebaseUser,
+    String? userName,
+    String? imgUrl,
+  }) async {
+    final uid = firebaseUser.uid;
+    final docRef = _userCol.doc(uid);
+    final snap = await docRef.get();
+
+    if (snap.exists) {
+      // User exists, load data and update AppData
+      final data = snap.data()!;
+      final info = StationUser.fromJson(data);
+      AppData.stationUser = info;
+      return info;
+    } else {
+      // New user, create default data
+      final defaultName = userName ?? '匿名用戶';
+
+      final info = StationUser(
+        uid: uid,
+        userName: defaultName,
+        imgUrl: null,
+        coin: 0,
+      );
+
+      await docRef.set(info.toJson());
+      AppData.stationUser = info;
+      return info;
+    }
+  }
+
+  /// Sign up with Email and Password
+  static Future<StationUser> signUpWithEmail({
+    required String email,
+    required String password,
+    required String userName,
+  }) async {
+    final cred = await _auth.createUserWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+    final user = cred.user!;
+    await user.updateDisplayName(userName);
+
+    return _loadOrCreateUserInfo(
+      firebaseUser: user,
+      userName: userName,
+    );
+  }
+
+  /// Sign in with Email and Password
+  static Future<StationUser> signInWithEmail({
+    required String email,
+    required String password,
+  }) async {
+    final cred = await _auth.signInWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+    return _loadOrCreateUserInfo(firebaseUser: cred.user!);
+  }
+
+  /// Sign in with Google (Enforce name as "匿名用戶" per requirements)
+  static Future<StationUser> signInWithGoogle() async {
+    final googleUser = await GoogleSignIn().signIn();
+    if (googleUser == null) {
+      throw Exception('Google Sign-In canceled');
+    }
+
+    final googleAuth = await googleUser.authentication;
+    final credential = GoogleAuthProvider.credential(
+      idToken: googleAuth.idToken,
+      accessToken: googleAuth.accessToken,
+    );
+
+    final cred = await _auth.signInWithCredential(credential);
+    final user = cred.user!;
+
+    return _loadOrCreateUserInfo(
+      firebaseUser: user,
+      userName: '匿名用戶', // ⬅️ 強制設定為匿名用戶
+      imgUrl: user.photoURL, // Optional: You can keep their Google avatar or set to null
+    );
+  }
+
+  /// Load user info when the app starts if already authenticated
+  static Future<StationUser?> loadCurrentUserInfo() async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+
+    final doc = await _userCol.doc(user.uid).get();
+    if (!doc.exists) return null;
+
+    final info = StationUser.fromJson(doc.data()!);
+    AppData.stationUser = info;
+    return info;
+  }
+
+  /// Send password reset email
+  static Future<void> sendPasswordResetEmail(String email) async {
+    await _auth.sendPasswordResetEmail(email: email);
+  }
+
+  /// Sign out
+  static Future<void> signOut() async {
+    AppData.stationUser = null;
+    await GoogleSignIn().signOut();
+    await _auth.signOut();
+  }
+
+  /// 更新使用者暱稱
+  static Future<void> updateUserName(String newName) async {
+    final user = AppData.stationUser;
+    if (user == null) return;
+
+    // 1. 更新 Firestore
+    await _userCol.doc(user.uid).update({'userName': newName});
+    
+    // 2. 更新本地 AppData
+    AppData.stationUser = StationUser(
+      uid: user.uid,
+      userName: newName, // 更新為新暱稱
+      imgUrl: user.imgUrl,
+      coin: user.coin,
+    );
+  }
+
+  /// 上傳並更新使用者大頭貼
+  static Future<void> updateProfileImage(Uint8List imageBytes) async {
+    final user = AppData.stationUser;
+    if (user == null) return;
+
+    // 1. 設定 Firebase Storage 路徑: storage/userImg/{uid}.jpg
+    final storageRef = FirebaseStorage.instance.ref().child('userImg/${user.uid}.jpg');
+
+    // 2. 上傳 byte 資料並指定格式為 image/jpeg
+    final uploadTask = await storageRef.putData(
+      imageBytes,
+      SettableMetadata(contentType: 'image/jpeg'),
+    );
+
+    // 3. 取得公開下載網址
+    final downloadUrl = await uploadTask.ref.getDownloadURL();
+
+    // 4. 更新 Firestore 的 imgUrl
+    await _userCol.doc(user.uid).update({'imgUrl': downloadUrl});
+
+    // 5. 更新本地 AppData
+    AppData.stationUser = StationUser(
+      uid: user.uid,
+      userName: user.userName,
+      imgUrl: downloadUrl, // 更新為新圖片網址
+      coin: user.coin,
+    );
+  }
+}
