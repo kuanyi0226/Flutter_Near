@@ -12,10 +12,12 @@ import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 import '../services/mascot_service.dart';
 import '../widgets/mascot_widget.dart';
-import '../widgets/pixel_canvas_widget.dart'; // Make sure to import the canvas widget
+import '../widgets/mirage_note_widget.dart';
+import '../widgets/pixel_canvas_widget.dart';
+import '../widgets/report_dialog.dart'; // Make sure to import the canvas widget
 
 // Enum to manage different features/views inside the station
-enum StationViewMode { chat, canvas, mascot }
+enum StationViewMode { chat, canvas, mascot, mirage }
 
 class ChatRoomPage extends StatefulWidget {
   final Station station;
@@ -260,16 +262,22 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       isActive: _currentView == StationViewMode.chat,
                     ),
                     _buildToolItem(
+                      icon: Icons.auto_awesome,
+                      label: '光精靈',
+                      mode: StationViewMode.mascot,
+                      isActive: _currentView == StationViewMode.mascot,
+                    ),
+                    _buildToolItem(
                       icon: Icons.palette_rounded,
                       label: '圖騰',
                       mode: StationViewMode.canvas,
                       isActive: _currentView == StationViewMode.canvas,
                     ),
                     _buildToolItem(
-                      icon: Icons.auto_awesome,
-                      label: '光精靈',
-                      mode: StationViewMode.mascot,
-                      isActive: _currentView == StationViewMode.mascot,
+                      icon: Icons.waves_rounded,
+                      label: '幻象字條',
+                      mode: StationViewMode.mirage,
+                      isActive: _currentView == StationViewMode.mirage,
                     ),
                   ],
                 ),
@@ -435,6 +443,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           stationId: widget.station.id,
           hasMascotBuff: _hasMascotBuff,
         );
+      case StationViewMode.mirage:
+        return MirageNoteWidget(stationId: widget.station.id);
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(
@@ -538,51 +548,66 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 ),
                 const SizedBox(width: 8),
               ],
+              GestureDetector(
+                // 如果是自己發的訊息 (isMe)，長按無效 (回傳 null)
+                onLongPress: isMe
+                    ? null
+                    : () {
+                        // 加入強烈震動回饋，讓使用者知道觸發了隱藏功能
+                        HapticFeedback.heavyImpact();
 
-              Container(
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.of(context).size.width * 0.7,
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: isMe
-                      ? AppColors.primaryBlue
-                      : AppColors.otherChatBubble,
-                  borderRadius: BorderRadius.only(
-                    topLeft: const Radius.circular(16),
-                    topRight: const Radius.circular(16),
-                    bottomLeft: Radius.circular(isMe ? 16 : 4),
-                    bottomRight: Radius.circular(isMe ? 4 : 16),
+                        // 一行程式碼呼叫我們寫好的共用檢舉視窗！
+                        ReportDialog.show(
+                          context: context,
+                          reportedUserId: message.senderId,
+                          stationId: widget.station.id,
+                          contentType: 'chat_message', // 標記為聊天訊息
+                          contentId: '', // 傳入訊息的 ID
+                          contentSummary: message.text, // 傳入文字快照當鐵證
+                        );
+                      },
+                child: Container(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.of(context).size.width * 0.7,
                   ),
-                  // Apply colorful neon shadows if the station buff is active
-                  boxShadow: _hasMascotBuff
-                      ? [
-                          // Inner intense purple glow
-                          BoxShadow(
-                            color: Colors.purpleAccent.withOpacity(0.8),
-                            blurRadius: 10,
-                            offset: Offset.zero,
-                            spreadRadius: 1,
-                          ),
-                          // Outer ambient cyan aura
-                          BoxShadow(
-                            color: Colors.cyanAccent.withOpacity(0.6),
-                            blurRadius: 16,
-                            offset: Offset.zero,
-                            spreadRadius: 2,
-                          ),
-                        ]
-                      : [],
-                ),
-                child: Text(
-                  message.text,
-                  style: TextStyle(
-                    color: isMe ? Colors.white : AppColors.textTitle,
-                    fontSize: 15,
-                    height: 1.3,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isMe
+                        ? AppColors.primaryBlue
+                        : AppColors.otherChatBubble,
+                    borderRadius: BorderRadius.only(
+                      topLeft: const Radius.circular(16),
+                      topRight: const Radius.circular(16),
+                      bottomLeft: Radius.circular(isMe ? 16 : 4),
+                      bottomRight: Radius.circular(isMe ? 4 : 16),
+                    ),
+                    boxShadow: _hasMascotBuff
+                        ? [
+                            BoxShadow(
+                              color: Colors.purpleAccent.withOpacity(0.8),
+                              blurRadius: 10,
+                              offset: Offset.zero,
+                              spreadRadius: 1,
+                            ),
+                            BoxShadow(
+                              color: Colors.cyanAccent.withOpacity(0.6),
+                              blurRadius: 16,
+                              offset: Offset.zero,
+                              spreadRadius: 2,
+                            ),
+                          ]
+                        : [],
+                  ),
+                  child: Text(
+                    message.text,
+                    style: TextStyle(
+                      color: isMe ? Colors.white : AppColors.textTitle,
+                      fontSize: 15,
+                      height: 1.3,
+                    ),
                   ),
                 ),
               ),

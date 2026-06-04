@@ -231,7 +231,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('⚡ 購買成功！獲得 10 滴無冷卻顏料 (剩餘站緣幣: $remainingCoins)'),
+            content: Text('購買成功！獲得 10 滴無冷卻顏料 (剩餘站緣幣: $remainingCoins)'),
             backgroundColor: Colors.green,
             duration: const Duration(seconds: 3),
           ),
@@ -283,7 +283,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Text(
-                  _isCooldown ? '⏳ $_cooldownSeconds s' : '✨ 免費顏料就緒',
+                  _isCooldown ? '⏳ $_cooldownSeconds s' : '免費顏料就緒',
                   style: TextStyle(
                     color: _isCooldown ? Colors.grey : AppColors.primaryBlue,
                     fontWeight: FontWeight.bold,
