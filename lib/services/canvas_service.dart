@@ -1,3 +1,6 @@
+// lib/services/canvas_service.dart
+
+import 'dart:math' as math; // 🛡️ 新增 math 來計算畫布邊界
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
@@ -10,17 +13,20 @@ class CanvasService {
   CanvasService({required this.stationId});
 
   // 畫布的 Document 參考
-  DocumentReference get _canvasDoc => 
-      _firestore.collection('stations').doc(stationId).collection('canvas').doc('current');
+  DocumentReference get _canvasDoc => _firestore
+      .collection('stations')
+      .doc(stationId)
+      .collection('canvas')
+      .doc('current');
 
-  /// 監聽畫布即時變化 (因為只有一個 Document，使用 snapshots 成本在可接受範圍)
+  /// 監聽畫布即時變化
   Stream<Map<String, Color>> streamCanvas() {
     return _canvasDoc.snapshots().map((snapshot) {
       if (!snapshot.exists || snapshot.data() == null) return {};
-      
+
       final data = snapshot.data() as Map<String, dynamic>;
       final pixels = data['pixels'] as Map<String, dynamic>? ?? {};
-      
+
       Map<String, Color> colorMap = {};
       pixels.forEach((key, value) {
         // 將 Hex String 轉回 Color 物件
@@ -32,24 +38,23 @@ class CanvasService {
 
   /// 放置單一像素
   Future<void> setPixel({
-    required int x, 
-    required int y, 
+    required int x,
+    required int y,
     required Color color,
     required String userId,
   }) async {
     // 將 Color 轉為 ARGB Hex 字串 (例如: FFFF0000 代表紅色)
-    String colorHex = color.value.toRadixString(16).padLeft(8, '0').toUpperCase();
+    String colorHex = color.value
+        .toRadixString(16)
+        .padLeft(8, '0')
+        .toUpperCase();
     String pixelKey = '${x}_$y';
 
     try {
-      // 這裡使用 merge: true，確保只更新該座標的顏色，不會覆蓋整張畫布
       await _canvasDoc.set({
-        'pixels': {
-          pixelKey: colorHex
-        },
+        'pixels': {pixelKey: colorHex},
         'lastUpdated': FieldValue.serverTimestamp(),
-        // 可選：記錄最後是誰畫的，方便做稽核或彩蛋
-        'lastContributors': FieldValue.arrayUnion([userId]) 
+        'lastContributors': FieldValue.arrayUnion([userId]),
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint("Error setting pixel: $e");
@@ -58,13 +63,14 @@ class CanvasService {
   }
 
   // Cooling-down system
-  /// Records the timestamp when a user successfully places a pixel.
   static void recordPlacement(String stationId) {
     _lastPlacementTimes[stationId] = DateTime.now();
   }
 
-  /// Calculates the remaining cooldown seconds for a specific station.
-  static int getRemainingCooldown(String stationId, int cooldownDurationSeconds) {
+  static int getRemainingCooldown(
+    String stationId,
+    int cooldownDurationSeconds,
+  ) {
     final lastTime = _lastPlacementTimes[stationId];
     if (lastTime == null) return 0;
 
@@ -72,5 +78,68 @@ class CanvasService {
     final int remaining = cooldownDurationSeconds - elapsedSeconds;
 
     return remaining > 0 ? remaining : 0;
+  }
+
+  // =====================================================================
+  // 🛡️ 新增：提供給 MascotService 打包圖騰用的靜態函式
+  // 將 Sparse Map ("x_y" : "Hex") 轉換成 Dense List (一維陣列)
+  // =====================================================================
+  static Future<List<int>?> getStationTotem(String stationId) async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('stations')
+          .doc(stationId)
+          .collection('canvas')
+          .doc('current')
+          .get();
+
+      if (!doc.exists || doc.data() == null) return null;
+      final data = doc.data()!;
+      if (!data.containsKey('pixels')) return null;
+
+      final pixelsMap = data['pixels'] as Map<String, dynamic>;
+      if (pixelsMap.isEmpty) return null;
+
+      int maxX = 0;
+      int maxY = 0;
+      Map<String, int> parsedColors = {};
+
+      // 1. 找出畫布的邊界 (最遠的 X 與 Y 座標)，並將 Hex 字串轉為正確的數字
+      pixelsMap.forEach((key, value) {
+        final parts = key.split('_'); // key 是 "x_y"
+        if (parts.length == 2) {
+          final x = int.tryParse(parts[0]) ?? 0;
+          final y = int.tryParse(parts[1]) ?? 0;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+
+          // 🌟 關鍵修正：使用 radix: 16 來正確解析 "FFFF0000" 這種色碼字串
+          int colorVal = int.tryParse(value.toString(), radix: 16) ?? 0;
+          parsedColors['${x}_$y'] = colorVal;
+        }
+      });
+
+      // 2. 建立完美的正方形網格 (為了讓 MirageNoteWidget 可以無腦開根號)
+      int gridSize = math.max(maxX, maxY) + 1;
+      if (gridSize < 16) gridSize = 16; // 預設最小畫布尺寸至少為 16x16
+
+      // 3. 建立一維陣列 (預設 0x00000000 透明色)，並將座標映射進去
+      List<int> densePixels = List.filled(gridSize * gridSize, 0x00000000);
+
+      parsedColors.forEach((key, colorVal) {
+        final parts = key.split('_');
+        final x = int.parse(parts[0]);
+        final y = int.parse(parts[1]);
+        int index = y * gridSize + x; // 二維轉一維的公式
+        if (index < densePixels.length) {
+          densePixels[index] = colorVal;
+        }
+      });
+
+      return densePixels;
+    } catch (e) {
+      debugPrint("Error fetching station totem: $e");
+      return null;
+    }
   }
 }

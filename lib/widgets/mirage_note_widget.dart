@@ -1,10 +1,48 @@
 // lib/widgets/mirage_note_widget.dart
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/mirage_note_service.dart';
 import '../classes/mirage_note.dart';
 import 'report_dialog.dart';
+
+// =========================================================================
+// 🚀 效能優化核心：直接使用底層 Canvas 繪製像素，取代萬個 Container 元件
+// =========================================================================
+class TotemPainter extends CustomPainter {
+  final List<int> pixels;
+  final int gridSize;
+
+  TotemPainter({required this.pixels, required this.gridSize});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 預先計算每一格像素的寬高
+    final double pixelWidth = size.width / gridSize;
+    final double pixelHeight = size.height / gridSize;
+    final Paint paint = Paint();
+
+    for (int i = 0; i < pixels.length; i++) {
+      // 效能再提升：如果是完全透明的顏色或預設的 0，直接跳過不畫
+      if (pixels[i] == 0 || Color(pixels[i]).alpha == 0) continue;
+
+      final int x = i % gridSize;
+      final int y = i ~/ gridSize;
+
+      paint.color = Color(pixels[i]);
+      canvas.drawRect(
+        Rect.fromLTWH(x * pixelWidth, y * pixelHeight, pixelWidth, pixelHeight),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant TotemPainter oldDelegate) {
+    return oldDelegate.pixels != pixels;
+  }
+}
 
 class MirageNoteWidget extends StatefulWidget {
   final String stationId;
@@ -21,14 +59,14 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
   final TextEditingController _contentController = TextEditingController();
   bool _showOnCover = false;
 
-  // === 新增：脫鉤 Firebase 即時串流的狀態管理 ===
+  // Disconnect Firebase real-time stream state management
   StreamSubscription<List<MirageNote>>? _notesSub;
   List<MirageNote> _notes = [];
-  List<MirageNote>? _pendingNotes; // 凍結期間收到的新資料先存在這裡
+  List<MirageNote>? _pendingNotes;
   bool _isLoadingNotes = true;
-  bool _isFreezingStream = false; // 是否凍結畫面更新
+  bool _isFreezingStream = false;
 
-  // 動畫與 UI 狀態
+  // Animation and UI states
   String? _processingNoteId;
   String? _animatingNoteId;
   bool _isLeavingNote = false;
@@ -40,14 +78,11 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     super.initState();
     _noteService = MirageNoteService(stationId: widget.stationId);
 
-    // 將 StreamBuilder 改為手動監聽，以便我們能在播動畫時攔截並凍結更新
     _notesSub = _noteService.streamAvailableNotes().listen(
       (newNotes) {
         if (_isFreezingStream) {
-          // 如果正在播動畫，不要更新畫面，先把新資料保留起來
           _pendingNotes = newNotes;
         } else {
-          // 正常情況下直接更新畫面
           if (mounted) {
             setState(() {
               _notes = newNotes;
@@ -67,12 +102,11 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
 
   @override
   void dispose() {
-    _notesSub?.cancel(); // 記得取消監聽
+    _notesSub?.cancel();
     _contentController.dispose();
     super.dispose();
   }
 
-  /// 釋放凍結狀態，並套用暫存的新資料
   void _releaseStreamFreeze() {
     if (mounted) {
       setState(() {
@@ -87,9 +121,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     }
   }
 
-  /// 處理抽取字條的邏輯 (包含保護動畫的凍結機制)
   Future<void> _handlePickUp(String noteId) async {
-    // 1. 鎖定按鈕，並「凍結」串流更新，保護 Widget 不被銷毀
     setState(() {
       _processingNoteId = noteId;
       _isFreezingStream = true;
@@ -99,7 +131,6 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
       final note = await _noteService.pickUpNote(noteId);
 
       if (note != null) {
-        // 2. 成功撿起：取消轉圈圈，觸發抽走動畫
         if (mounted) {
           setState(() {
             _processingNoteId = null;
@@ -107,10 +138,8 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
           });
         }
 
-        // 3. 等待動畫平滑播完
         await Future.delayed(const Duration(milliseconds: 800));
 
-        // 4. 動畫播完：打開字條，並解凍背景更新
         if (mounted) {
           setState(() {
             _openedNote = note;
@@ -118,7 +147,6 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
           _releaseStreamFreeze();
         }
       } else {
-        // 被別人搶走了
         _releaseStreamFreeze();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -140,7 +168,6 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     }
   }
 
-  /// 留下新字條
   Future<void> _handleLeaveNote() async {
     final text = _contentController.text.trim();
     if (text.isEmpty) return;
@@ -171,6 +198,41 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     }
   }
 
+  // 🛡️ 效能大幅優化版：不再使用 GridView，改用極速的 CustomPaint
+  Widget _buildTotemGrid(List<int> pixels, double size) {
+    if (pixels.isEmpty) return const SizedBox();
+
+    int gridSize = math.sqrt(pixels.length).toInt();
+    if (gridSize * gridSize != pixels.length) {
+      gridSize = 16;
+    }
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: Colors.grey.withOpacity(0.3)),
+        borderRadius: BorderRadius.circular(4),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.1),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        // 🚀 使用 CustomPaint 把渲染工作直接交給底層的 Skia/Impeller 引擎
+        child: CustomPaint(
+          size: Size(size, size),
+          painter: TotemPainter(pixels: pixels, gridSize: gridSize),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_openedNote != null) return _buildReadNoteView();
@@ -178,11 +240,9 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     return _buildDiscoveryView();
   }
 
-  /// 主畫面：發現字條列表
   Widget _buildDiscoveryView() {
     Widget listContent;
 
-    // 根據狀態決定顯示讀取中、空狀態或列表
     if (_isLoadingNotes) {
       listContent = const Center(
         child: CircularProgressIndicator(color: Colors.cyan),
@@ -190,7 +250,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     } else if (_notes.isEmpty) {
       listContent = const Center(
         child: Text(
-          '此地目前沒有幻象...\n留下第一道軌跡吧。',
+          '此地目前沒有其他人的幻象字條...\n留下一則字條吧。',
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.grey, height: 1.5),
         ),
@@ -208,22 +268,32 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
           return AnimatedSlide(
             duration: const Duration(milliseconds: 800),
             curve: Curves.easeInOutCubic,
-            // 觸發動畫時，向右滑動 1.2 倍寬度飛出螢幕
             offset: isAnimatingThisNote ? const Offset(1.2, 0) : Offset.zero,
             child: AnimatedOpacity(
               duration: const Duration(milliseconds: 800),
-              // 觸發動畫時，透明度漸漸變為 0
               opacity: isAnimatingThisNote ? 0.0 : 1.0,
               child: Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  gradient: note.isMascot
+                      ? LinearGradient(
+                          colors: [Colors.purple.shade50, Colors.cyan.shade50],
+                        )
+                      : null,
+                  color: note.isMascot ? null : Colors.white,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.cyan.withOpacity(0.2)),
+                  border: Border.all(
+                    color: note.isMascot
+                        ? Colors.purpleAccent.withOpacity(0.5)
+                        : Colors.cyan.withOpacity(0.2),
+                    width: note.isMascot ? 1.5 : 1.0,
+                  ),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.cyan.withOpacity(0.05),
-                      blurRadius: 10,
+                      color: note.isMascot
+                          ? Colors.purpleAccent.withOpacity(0.2)
+                          : Colors.cyan.withOpacity(0.05),
+                      blurRadius: note.isMascot ? 15 : 10,
                       offset: const Offset(0, 4),
                     ),
                   ],
@@ -233,19 +303,32 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                     horizontal: 16,
                     vertical: 8,
                   ),
-                  title: Text(
-                    '來自 $displayName 的字條',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
+                  title: Row(
+                    children: [
+                      if (note.isMascot)
+                        const Icon(
+                          Icons.stars_rounded,
+                          color: Colors.purpleAccent,
+                          size: 16,
+                        ),
+                      if (note.isMascot) const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          '來自 $displayName 的字條',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
                   subtitle: const Text(
                     '未讀取的幻象...',
                     style: TextStyle(color: Colors.grey, fontSize: 12),
                   ),
                   trailing: ElevatedButton(
-                    // 只要有任何一張正在處理或播動畫，就鎖死按鈕防止誤觸
                     onPressed:
                         (_processingNoteId != null || _animatingNoteId != null)
                         ? null
@@ -285,7 +368,6 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
 
     return Column(
       children: [
-        // Header Section
         Container(
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
           child: Row(
@@ -331,8 +413,6 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             ],
           ),
         ),
-
-        // 玩法說明
         Container(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           padding: const EdgeInsets.all(12),
@@ -363,13 +443,11 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             ],
           ),
         ),
-
         Expanded(child: listContent),
       ],
     );
   }
 
-  /// 撰寫字條畫面
   Widget _buildComposeView() {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24.0),
@@ -457,7 +535,6 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     );
   }
 
-  /// 閱讀字條畫面
   Widget _buildReadNoteView() {
     final note = _openedNote!;
 
@@ -466,7 +543,9 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
       padding: const EdgeInsets.all(32.0),
       decoration: BoxDecoration(
         gradient: RadialGradient(
-          colors: [Colors.cyanAccent.withOpacity(0.1), Colors.transparent],
+          colors: note.isMascot
+              ? [Colors.purpleAccent.withOpacity(0.15), Colors.transparent]
+              : [Colors.cyanAccent.withOpacity(0.1), Colors.transparent],
           radius: 0.8,
         ),
       ),
@@ -478,7 +557,9 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: Colors.cyan.shade800,
+              color: note.isMascot
+                  ? Colors.purple.shade800
+                  : Colors.cyan.shade800,
               letterSpacing: 2.0,
             ),
           ),
@@ -492,9 +573,25 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
               height: 1.6,
             ),
           ),
+
+          // 🛡️ 圖騰展示區
+          if (note.totemPixels != null) ...[
+            const SizedBox(height: 32),
+            const Text(
+              '✦ 來自出發地的圖騰 ✦',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.purple,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 2.0,
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildTotemGrid(note.totemPixels!, 100),
+          ],
+
           const SizedBox(height: 60),
 
-          // 主要動作：讓幻象消散
           ElevatedButton.icon(
             onPressed: () => setState(() => _openedNote = null),
             icon: const Icon(Icons.local_fire_department, color: Colors.white),
@@ -503,7 +600,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.black87, // 為了區分，將消散按鈕改為深色，讓檢舉的紅色更突出
+              backgroundColor: Colors.black87,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
               shape: RoundedRectangleBorder(
@@ -515,43 +612,46 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
 
           const SizedBox(height: 24),
 
-          // 顯眼的檢舉按鈕
-          OutlinedButton.icon(
-            onPressed: () {
-              ReportDialog.show(
-                context: context,
-                reportedUserId: note.senderId,
-                stationId: note.stationId,
-                contentType: 'mirage_note',
-                contentId: note.id,
-                contentSummary: note.content,
-              );
-            },
-            icon: const Icon(
-              Icons.report_gmailerrorred_rounded,
-              color: Colors.redAccent,
-              size: 15,
-            ),
-            label: const Text(
-              '檢舉此字條',
-              style: TextStyle(
+          if (!note.isMascot)
+            OutlinedButton.icon(
+              onPressed: () {
+                ReportDialog.show(
+                  context: context,
+                  reportedUserId: note.senderId,
+                  stationId: note.stationId,
+                  contentType: 'mirage_note',
+                  contentId: note.id,
+                  contentSummary: note.content,
+                );
+              },
+              icon: const Icon(
+                Icons.report_gmailerrorred_rounded,
                 color: Colors.redAccent,
-                fontWeight: FontWeight.bold,
-                fontSize: 10,
+                size: 15,
+              ),
+              label: const Text(
+                '檢舉此字條',
+                style: TextStyle(
+                  color: Colors.redAccent,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 10,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: Colors.redAccent.withOpacity(0.05),
+                side: BorderSide(
+                  color: Colors.redAccent.withOpacity(0.5),
+                  width: 1.5,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(30),
+                ),
               ),
             ),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: Colors.redAccent.withOpacity(0.05), // 淡淡的紅色警示背景
-              side: BorderSide(
-                color: Colors.redAccent.withOpacity(0.5),
-                width: 1.5,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(30),
-              ),
-            ),
-          ),
         ],
       ),
     );

@@ -15,6 +15,18 @@
   {
     
     "parentId": "NTU",
+    "id": "NTU_PHYS",
+    "nameZh": "台大物理系館",
+    "nameEn": "NCKU Physics Building",
+    "lat": 25.02179791391618,  
+    "lon": 121.53662768281983,
+    "tags": [
+      "university"
+    ]
+  },
+  {
+    
+    "parentId": "NTU",
     "id": "NTU_MEN_8TH_DORM",
     "nameZh": "台大男八舍",
     "nameEn": "NTU Men 8th Dorm",

@@ -1,5 +1,6 @@
 // lib/widgets/mascot_widget.dart
 
+import 'dart:async'; // 🛡️ 新增：為了使用 Timer
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/auth_service.dart';
@@ -22,7 +23,8 @@ class _MascotWidgetState extends State<MascotWidget>
   late AnimationController _breathingController;
   late Animation<double> _breathingAnimation;
 
-  bool _isFeeding = false; // for the locking the feeding button
+  bool _isFeeding = false; // Lock the feeding button
+  Timer? _migrationTimer; // 🛡️ 新增：用來倒數冷卻時間的計時器
 
   @override
   void initState() {
@@ -42,11 +44,12 @@ class _MascotWidgetState extends State<MascotWidget>
 
   @override
   void dispose() {
+    _migrationTimer?.cancel(); // 🛡️ 新增：離開頁面時務必取消計時器，避免內存洩漏
     _breathingController.dispose();
     super.dispose();
   }
 
-  /// Generates a layered color palette based on daily energy count
+  // Generates a layered color palette based on daily energy count
   List<Color> _getMascotColors(int dailyCount) {
     if (dailyCount >= AppData.MascotFullLimit) {
       // Fully energized rainbow state
@@ -65,7 +68,7 @@ class _MascotWidgetState extends State<MascotWidget>
     return [Colors.redAccent, Colors.deepOrangeAccent];
   }
 
-  /// Helper widget to build the reward rule items cleanly
+  // Helper widget to build the reward rule items cleanly
   Widget _buildRewardRule(String text, bool isActivated) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4.0),
@@ -110,7 +113,7 @@ class _MascotWidgetState extends State<MascotWidget>
           final data = snapshot.data!.data() as Map<String, dynamic>;
           totalFeeds = data['totalFeeds'] ?? 0;
 
-          // --- The Lazy Reset Logic ---
+          // The Lazy Reset Logic
           final lastFeedDate = data['lastFeedDate'] ?? '';
           if (lastFeedDate == _mascotService.todayString) {
             dailyFeedCount = data['dailyFeeds'] ?? 0;
@@ -119,6 +122,52 @@ class _MascotWidgetState extends State<MascotWidget>
           } else {
             dailyFeedCount = 0;
             hasFedToday = false;
+          }
+
+          // Check migration end time (Cooldown state)
+          final Timestamp? migrationStamp = data['migrationEndTime'];
+          if (migrationStamp != null) {
+            final DateTime endTime = migrationStamp.toDate();
+            final DateTime now = DateTime.now();
+
+            if (endTime.isAfter(now)) {
+              // 🛡️ 新增邏輯：計算剩餘時間，並設定 Timer 強制畫面在時間到時更新
+              _migrationTimer?.cancel(); // 先取消舊的計時器
+              final durationRemaining = endTime.difference(now);
+
+              _migrationTimer = Timer(durationRemaining, () {
+                if (mounted) {
+                  setState(() {}); // 時間一到，主動觸發畫面重繪
+                }
+              });
+
+              // If still migrating, return the wandering UI directly
+              return Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.auto_awesome,
+                    size: 60,
+                    color: Colors.purpleAccent,
+                  ),
+                  const SizedBox(height: 24),
+                  const Text(
+                    '✨ 光精靈旅行中 ✨',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.purpleAccent,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '牠帶著這裡的祝福前往附近的站點了\n大約一分鐘後歸來...',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey, height: 1.5),
+                  ),
+                ],
+              );
+            }
           }
         }
 
@@ -233,7 +282,7 @@ class _MascotWidgetState extends State<MascotWidget>
                           ],
                         ),
                       ),
-                      // Layer 2: The Multi-Color Base (Provides the rich colorful look)
+                      // Layer 2: The Multi-Color Base
                       Container(
                         width: 130,
                         height: 130,
@@ -248,28 +297,19 @@ class _MascotWidgetState extends State<MascotWidget>
                                 ),
                         ),
                       ),
-                      // Layer 3: 3D Spherical Shading Overlay (Creates the gorgeous volumetric 3D gloss)
+                      // Layer 3: 3D Spherical Shading Overlay
                       Container(
                         width: 130,
                         height: 130,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           gradient: RadialGradient(
-                            center: const Alignment(
-                              -0.35,
-                              -0.35,
-                            ), // Top-left shiny reflection spot
+                            center: const Alignment(-0.35, -0.35),
                             radius: 0.75,
                             colors: [
-                              Colors.white.withOpacity(
-                                0.9,
-                              ), // Pure white reflection core
-                              Colors.white.withOpacity(
-                                0.1,
-                              ), // Translucent mid-tone
-                              Colors.black.withOpacity(
-                                0.4,
-                              ), // Bottom-right sphere shadow
+                              Colors.white.withOpacity(0.9),
+                              Colors.white.withOpacity(0.1),
+                              Colors.black.withOpacity(0.4),
                             ],
                             stops: const [0.0, 0.4, 1.0],
                           ),
@@ -284,25 +324,24 @@ class _MascotWidgetState extends State<MascotWidget>
 
             // Interaction Trigger Button
             ElevatedButton(
-              // Check both hasFedToday and _isFeeding to disable the button
+              // Restored to production lock: Locked if fed today or currently feeding
               onPressed: (hasFedToday || _isFeeding)
                   ? null
                   : () async {
-                      // 1. Lock the button immediately
                       setState(() {
                         _isFeeding = true;
                       });
 
                       try {
-                        // 2. Energize the mascot in Firestore
+                        // Energize the mascot in Firestore
                         await _mascotService.feedMascot(currentUserId);
 
-                        // 3. Reward the user with 1 station coin
+                        // Reward the user with 1 station coin
                         final newBalance = await AuthService.incrementUserCoin(
                           amount: 1,
                         );
 
-                        // 4. Show a floating SnackBar banner with the current balance
+                        // Show a floating SnackBar banner
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -345,7 +384,6 @@ class _MascotWidgetState extends State<MascotWidget>
                           );
                         }
                       } finally {
-                        // 5. Unlock the button regardless of success or failure
                         if (mounted) {
                           setState(() {
                             _isFeeding = false;
@@ -354,7 +392,6 @@ class _MascotWidgetState extends State<MascotWidget>
                       }
                     },
               style: ElevatedButton.styleFrom(
-                // Keep the button grey if it's already fed today
                 backgroundColor: hasFedToday
                     ? Colors.grey.shade400
                     : colors.first,
@@ -371,14 +408,12 @@ class _MascotWidgetState extends State<MascotWidget>
                   borderRadius: BorderRadius.circular(30),
                 ),
               ),
-              // Show a loading spinner if _isFeeding is true
               child: _isFeeding
                   ? const SizedBox(
                       width: 24,
                       height: 24,
                       child: CircularProgressIndicator(
-                        color: Colors
-                            .grey, // Grey spinner matches disabled background
+                        color: Colors.grey,
                         strokeWidth: 3,
                       ),
                     )
