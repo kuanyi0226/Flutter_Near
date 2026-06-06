@@ -20,13 +20,11 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   bool _isLoading = false;
 
-  /// notivation bar
   void _showMessage(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  /// edit name
   Future<void> _handleEditName() async {
     final user = AppData.stationUser;
     if (user == null) return;
@@ -75,11 +73,9 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  /// pick photo, to jpg, scaling, upload
   Future<void> _handleEditAvatar() async {
     final picker = ImagePicker();
     try {
-      // 1. pick photo from gallery
       final XFile? pickedFile = await picker.pickImage(
         source: ImageSource.gallery,
       );
@@ -87,23 +83,18 @@ class _ProfilePageState extends State<ProfilePage> {
 
       setState(() => _isLoading = true);
 
-      // 2. read image bytes
       final bytes = await pickedFile.readAsBytes();
 
-      // 3. image processing
       img.Image? originalImage = img.decodeImage(bytes);
       if (originalImage == null) throw Exception('圖片解析失敗');
 
-      // cut to sqaure
       int minLength = originalImage.width < originalImage.height
           ? originalImage.width
           : originalImage.height;
 
-      // caculate the origine of X, Y, make sure it's centered
       int x = (originalImage.width - minLength) ~/ 2;
       int y = (originalImage.height - minLength) ~/ 2;
 
-      // cut
       img.Image croppedImage = img.copyCrop(
         originalImage,
         x: x,
@@ -111,19 +102,15 @@ class _ProfilePageState extends State<ProfilePage> {
         width: minLength,
         height: minLength,
       );
-      // --------------------------------------------------------
 
-      // 4. scaling to 256x256
       img.Image resizedImage = img.copyResize(
-        croppedImage, // 注意這裡傳入的是裁切後的 croppedImage
+        croppedImage,
         width: 256,
         height: 256,
       );
 
-      // 5. tranfer to jpg
       List<int> jpgBytes = img.encodeJpg(resizedImage, quality: 85);
 
-      // 6. upload
       await AuthService.updateProfileImage(Uint8List.fromList(jpgBytes));
 
       _showMessage('大頭貼已更新');
@@ -173,7 +160,6 @@ class _ProfilePageState extends State<ProfilePage> {
                     ],
                   ),
                 ),
-                // Loading
                 if (_isLoading)
                   Container(
                     color: Colors.black.withOpacity(0.3),
@@ -188,11 +174,9 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Top: avataar, nickname, uid
   Widget _buildProfileHeader(BuildContext context, StationUser user) {
     return Column(
       children: [
-        // avatar
         GestureDetector(
           onTap: _handleEditAvatar,
           child: Stack(
@@ -219,7 +203,6 @@ class _ProfilePageState extends State<ProfilePage> {
                       )
                     : null,
               ),
-              // avatar edit icon
               Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
@@ -237,8 +220,6 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
         const SizedBox(height: 16),
-
-        // nickname
         Text(
           user.userName,
           style: const TextStyle(
@@ -248,8 +229,6 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
         const SizedBox(height: 8),
-
-        // UID
         GestureDetector(
           onTap: () {
             Clipboard.setData(ClipboardData(text: user.uid));
@@ -272,7 +251,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  'UID: ${user.uid.length > 8 ? user.uid.substring(0, 8) + "..." : user.uid}',
+                  'UID: ${user.uid.length > 8 ? '${user.uid.substring(0, 8)}...' : user.uid}',
                   style: const TextStyle(
                     fontSize: 13,
                     color: AppColors.bodyText,
@@ -292,7 +271,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Near coin card
   Widget _buildWalletCard(StationUser user) {
     return Container(
       padding: const EdgeInsets.all(20),
@@ -341,44 +319,36 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// settings and function list
+  // ✅ 修正：用 Material + ClipRRect 取代 Container，讓 ListTile ink splash 正常顯示
   Widget _buildSettingsList(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: Material(
         color: Colors.white,
+        elevation: 4,
+        shadowColor: AppColors.softShadow,
         borderRadius: BorderRadius.circular(24),
-        boxShadow: const [
-          BoxShadow(
-            color: AppColors.softShadow,
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          _buildListTile(
-            icon: Icons.edit_rounded,
-            title: '編輯個人暱稱',
-            onTap: _handleEditName,
-          ),
-          const Divider(height: 1, indent: 56, color: Colors.black12),
-          _buildListTile(
-            icon: Icons.notifications_rounded,
-            title: '通知設定',
-            onTap: () {
-              _showMessage('通知設定開發中...');
-            },
-          ),
-          const Divider(height: 1, indent: 56, color: Colors.black12),
-          _buildListTile(
-            icon: Icons.privacy_tip_rounded,
-            title: '隱私權與安全',
-            onTap: () {
-              _showMessage('隱私權設定開發中...');
-            },
-          ),
-        ],
+        child: Column(
+          children: [
+            _buildListTile(
+              icon: Icons.edit_rounded,
+              title: '編輯個人暱稱',
+              onTap: _handleEditName,
+            ),
+            const Divider(height: 1, indent: 56, color: Colors.black12),
+            _buildListTile(
+              icon: Icons.notifications_rounded,
+              title: '通知設定',
+              onTap: () => _showMessage('通知設定開發中...'),
+            ),
+            const Divider(height: 1, indent: 56, color: Colors.black12),
+            _buildListTile(
+              icon: Icons.privacy_tip_rounded,
+              title: '隱私權與安全',
+              onTap: () => _showMessage('隱私權設定開發中...'),
+            ),
+          ],
+        ),
       ),
     );
   }
