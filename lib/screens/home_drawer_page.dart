@@ -1,13 +1,13 @@
 // lib/screens/home_drawer_page.dart
 import 'package:flutter/material.dart';
+import 'package:near/materials/app_data.dart';
 
 import '../materials/app_colors.dart';
 import '../widgets/my_text.dart';
 import '../services/auth_service.dart';
 import 'auth_page.dart';
 import './drawer/profile_page.dart';
-// 🛡️ 引入剛剛寫好的駐靈地頁面 (請根據你實際的資料夾路徑微調)
-import 'my_houses_page.dart';
+import './drawer/my_houses_page.dart';
 
 class HomeDrawerPage extends StatelessWidget {
   const HomeDrawerPage({super.key});
@@ -47,10 +47,9 @@ class HomeDrawerPage extends StatelessWidget {
               ),
               const SizedBox(height: 12),
 
-              // 🛡️ 新增：我的駐靈地 Card
               _DrawerCard(
                 icon: Icons.castle_rounded,
-                title: '我的駐靈地',
+                title: '我的${AppData.house_name}',
                 subtitle: '進行次元連結與資產管理',
                 onTap: () {
                   Navigator.of(context).pop(); // 先關掉抽屜

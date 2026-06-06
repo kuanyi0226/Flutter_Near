@@ -8,12 +8,14 @@ import '../materials/app_colors.dart';
 
 class StationHouseWidget extends StatefulWidget {
   final String stationId;
-  final String stationName;
+  final String stationNameZh;
+  final String stationNameEn;
 
   const StationHouseWidget({
     super.key,
     required this.stationId,
-    required this.stationName,
+    required this.stationNameZh,
+    required this.stationNameEn,
   });
 
   @override
@@ -40,10 +42,10 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
       builder: (BuildContext context) {
         return AlertDialog(
           title: const Text(
-            '銘刻駐靈地',
+            '銘刻${AppData.house_name}',
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
-          content: const Text('確定要花費 100 枚站緣幣，在此地建立專屬駐靈地嗎？'),
+          content: const Text('確定要花費 100 枚站緣幣，在此地建立專屬${AppData.house_name}嗎？'),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
@@ -73,7 +75,8 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
     try {
       final remainingCoins = await HouseService.buyHouse(
         widget.stationId,
-        widget.stationName,
+        widget.stationNameZh,
+        widget.stationNameEn,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -278,7 +281,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
               ),
               const SizedBox(height: 16),
               const Text(
-                '站點駐靈地',
+                '站點${AppData.house_name}',
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.bold,
@@ -357,7 +360,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
               return Container(
                 padding: const EdgeInsets.all(24),
                 child: const Text(
-                  '你已擁有此處的駐靈地',
+                  '你已擁有此處的${AppData.house_name}',
                   style: TextStyle(
                     color: Colors.purpleAccent,
                     fontWeight: FontWeight.bold,

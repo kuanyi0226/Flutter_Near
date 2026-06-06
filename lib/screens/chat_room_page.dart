@@ -15,7 +15,6 @@ import '../widgets/mascot_widget.dart';
 import '../widgets/mirage_note_widget.dart';
 import '../widgets/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
-// 🛡️ 引入剛剛建立的駐靈地獨立頁面
 import '../widgets/station_house_widget.dart';
 
 // 🛡️ 新增 house 枚舉
@@ -350,10 +349,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       mode: StationViewMode.mirage,
                       isActive: _currentView == StationViewMode.mirage,
                     ),
-                    // 🛡️ 新增：駐靈地選單按鈕
                     _buildToolItem(
                       icon: Icons.castle_rounded,
-                      label: '駐靈地',
+                      label: AppData.house_name,
                       mode: StationViewMode.house,
                       isActive: _currentView == StationViewMode.house,
                     ),
@@ -374,7 +372,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     bool isActive = false,
     bool isLocked = false,
   }) {
-    // 特製駐靈地的顏色 (選取時為紫色，未選時為灰色/主題色)
+    // 特製星火小屋的顏色 (選取時為紫色，未選時為灰色/主題色)
     Color activeColor = (mode == StationViewMode.house)
         ? Colors.purpleAccent
         : AppColors.primaryBlue;
@@ -545,10 +543,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       case StationViewMode.mirage:
         return MirageNoteWidget(stationId: widget.station.id);
       case StationViewMode.house:
-        // 🛡️ 新增：導向獨立的駐靈地展示元件
         return StationHouseWidget(
           stationId: widget.station.id,
-          stationName: widget.station.nameZh,
+          stationNameZh: widget.station.nameZh,
+          stationNameEn: widget.station.nameEn,
         );
       case StationViewMode.chat:
       default:

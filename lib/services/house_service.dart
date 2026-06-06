@@ -1,7 +1,6 @@
 // lib/services/house_service.dart
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
 import '../materials/app_data.dart';
 import '../classes/station_user.dart';
 
@@ -9,7 +8,11 @@ class HouseService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   /// 在指定站點置產 (花費 100 站緣幣)，並回傳剩餘的站緣幣
-  static Future<int> buyHouse(String stationId, String stationName) async {
+  static Future<int> buyHouse(
+    String stationId,
+    String nameZh,
+    String nameEn,
+  ) async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('使用者未登入');
 
@@ -27,12 +30,15 @@ class HouseService {
 
       newCoinBalance = currentCoin - 100;
 
+      // ✅ houses 存 map，包含 stationId、nameZh、nameEn
       transaction.update(userRef, {
         'coin': FieldValue.increment(-100),
-        'houses': FieldValue.arrayUnion([stationId]),
+        'houses': FieldValue.arrayUnion([
+          {'stationId': stationId, 'nameZh': nameZh, 'nameEn': nameEn},
+        ]),
       });
 
-      DocumentReference stationHouseRef = _firestore
+      final stationHouseRef = _firestore
           .collection('stations')
           .doc(stationId)
           .collection('houses')
@@ -40,7 +46,7 @@ class HouseService {
 
       transaction.set(stationHouseRef, {
         'ownerId': user.uid,
-        'ownerName': user.userName + '的駐靈地',
+        'ownerName': '${user.userName}的${AppData.house_name}',
         'purchaseDate': FieldValue.serverTimestamp(),
       });
     });

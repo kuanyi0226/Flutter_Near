@@ -3,11 +3,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../materials/app_colors.dart';
-import '../materials/app_data.dart';
-import '../services/house_service.dart';
-import '../services/station_service.dart';
-import 'chat_room_page.dart';
+import '../../classes/station.dart';
+import '../../materials/app_colors.dart';
+import '../../materials/app_data.dart';
+import '../../services/house_service.dart';
+import '../chat_room_page.dart';
 
 class MyHousesPage extends StatelessWidget {
   const MyHousesPage({super.key});
@@ -18,9 +18,9 @@ class MyHousesPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          '我的駐靈地',
-          style: TextStyle(fontWeight: FontWeight.bold),
+        title: Text(
+          '我的${AppData.house_name}',
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         backgroundColor: Colors.white,
         foregroundColor: AppColors.textTitle,
@@ -40,11 +40,11 @@ class MyHousesPage extends StatelessWidget {
           final List<dynamic> houses = data['houses'] ?? [];
 
           if (houses.isEmpty) {
-            return const Center(
+            return Center(
               child: Text(
-                '你目前還沒有任何駐靈地...\n去站點花費 100 站緣幣銘刻座標吧！',
+                '你目前還沒有任何${AppData.house_name}...\n去站點花費 100 站緣幣銘刻座標吧！',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey, height: 1.5),
+                style: const TextStyle(color: Colors.grey, height: 1.5),
               ),
             );
           }
@@ -53,13 +53,24 @@ class MyHousesPage extends StatelessWidget {
               (data['dimEnd'] as Map<String, dynamic>?) ?? {};
 
           return ListView.builder(
+            key: const PageStorageKey('my_houses_list'),
             itemCount: houses.length,
             padding: const EdgeInsets.all(16),
             itemBuilder: (context, index) {
-              final stationId = houses[index].toString();
+              // ✅ 每個 element 是 map
+              final houseMap = houses[index] as Map<String, dynamic>;
+              final stationId = (houseMap['stationId'] ?? '').toString().trim();
+              final nameZh = (houseMap['nameZh'] ?? '未知站點').toString();
+              final nameEn = (houseMap['nameEn'] ?? 'Unknown').toString();
               final Timestamp? dimEnd = dimEndMap[stationId] as Timestamp?;
 
-              return _HouseTile(stationId: stationId, dimEnd: dimEnd);
+              return _HouseTile(
+                key: ValueKey(stationId),
+                stationId: stationId,
+                nameZh: nameZh,
+                nameEn: nameEn,
+                dimEnd: dimEnd,
+              );
             },
           );
         },
@@ -68,12 +79,19 @@ class MyHousesPage extends StatelessWidget {
   }
 }
 
-// 🌌 獨立的 Tile Widget，負責自己的倒數計時與按鈕狀態
 class _HouseTile extends StatefulWidget {
   final String stationId;
+  final String nameZh;
+  final String nameEn;
   final Timestamp? dimEnd;
 
-  const _HouseTile({required this.stationId, this.dimEnd});
+  const _HouseTile({
+    super.key,
+    required this.stationId,
+    required this.nameZh,
+    required this.nameEn,
+    this.dimEnd,
+  });
 
   @override
   State<_HouseTile> createState() => _HouseTileState();
@@ -129,11 +147,8 @@ class _HouseTileState extends State<_HouseTile> {
     if (mounted) setState(() {});
   }
 
-  void _handleConnect() async {
-    final station = StationService.getStationById(widget.stationId);
-    if (station == null) return;
-
-    DateTime targetEndTime;
+  Future<void> _handleConnect() async {
+    final DateTime targetEndTime;
 
     if (_isAvailable) {
       targetEndTime = DateTime.now().add(const Duration(minutes: 10));
@@ -148,6 +163,18 @@ class _HouseTileState extends State<_HouseTile> {
     }
 
     if (mounted) {
+      // ✅ 直接用 widget 上的資料組 Station，不需要 fetch
+      final station = Station(
+        id: widget.stationId,
+        nameZh: widget.nameZh,
+        nameEn: widget.nameEn,
+        lat: 0.0,
+        lon: 0.0,
+        radius: 0,
+        parentId: '',
+        tags: [],
+      );
+
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -169,9 +196,7 @@ class _HouseTileState extends State<_HouseTile> {
 
   @override
   Widget build(BuildContext context) {
-    final station = StationService.getStationById(widget.stationId);
-
-    String mmss =
+    final String mmss =
         '${(_secondsLeft ~/ 60).toString().padLeft(2, '0')}:${(_secondsLeft % 60).toString().padLeft(2, '0')}';
 
     return Card(
@@ -189,12 +214,12 @@ class _HouseTileState extends State<_HouseTile> {
           size: 36,
         ),
         title: Text(
-          station?.nameZh ?? '未知站點',
+          widget.nameZh,
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
-        subtitle: const Text(
-          '專屬駐靈地',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
+        subtitle: Text(
+          '專屬${AppData.house_name}',
+          style: const TextStyle(color: Colors.grey, fontSize: 12),
         ),
         trailing: _buildActionButton(mmss),
       ),
