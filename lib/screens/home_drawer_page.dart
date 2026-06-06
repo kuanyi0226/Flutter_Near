@@ -6,6 +6,8 @@ import '../widgets/my_text.dart';
 import '../services/auth_service.dart';
 import 'auth_page.dart';
 import './drawer/profile_page.dart';
+// 🛡️ 引入剛剛寫好的駐靈地頁面 (請根據你實際的資料夾路徑微調)
+import 'my_houses_page.dart';
 
 class HomeDrawerPage extends StatelessWidget {
   const HomeDrawerPage({super.key});
@@ -37,10 +39,23 @@ class HomeDrawerPage extends StatelessWidget {
                 title: '用戶中心',
                 subtitle: '查看個人資料與設定',
                 onTap: () {
-                  // 之後再導到對應頁面，現在先不做事
                   Navigator.of(context).pop(); // 關掉抽屜就好
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const ProfilePage()),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+
+              // 🛡️ 新增：我的駐靈地 Card
+              _DrawerCard(
+                icon: Icons.castle_rounded,
+                title: '我的駐靈地',
+                subtitle: '進行次元連結與資產管理',
+                onTap: () {
+                  Navigator.of(context).pop(); // 先關掉抽屜
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const MyHousesPage()),
                   );
                 },
               ),
@@ -52,7 +67,6 @@ class HomeDrawerPage extends StatelessWidget {
                 title: '更多資訊',
                 subtitle: '關於Near與使用說明',
                 onTap: () {
-                  // 之後再導到對應頁面，現在先不做事
                   Navigator.of(context).pop();
                 },
               ),

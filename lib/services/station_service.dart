@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:geolocator/geolocator.dart';
 import '../classes/station.dart';
@@ -84,4 +85,23 @@ class StationService {
   }
 
   static double _deg2rad(double deg) => deg * math.pi / 180.0;
+
+  // 🛡️ 新增：透過 ID 尋找特定站點
+  static Station? getStationById(String id) {
+    try {
+      // 呼叫你現有的 getAllStations() 方法
+      final List<Station> allStations = getAllStations();
+
+      // 尋找符合 ID 的站點
+      for (var station in allStations) {
+        if (station.id == id) {
+          return station;
+        }
+      }
+      return null; // 找不到則回傳 null
+    } catch (e) {
+      debugPrint("Error finding station by ID: $e");
+      return null;
+    }
+  }
 }

@@ -14,15 +14,26 @@ import '../services/mascot_service.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/mirage_note_widget.dart';
 import '../widgets/pixel_canvas_widget.dart';
-import '../widgets/report_dialog.dart'; // Make sure to import the canvas widget
+import '../widgets/report_dialog.dart';
+// 🛡️ 引入剛剛建立的駐靈地獨立頁面
+import '../widgets/station_house_widget.dart';
 
-// Enum to manage different features/views inside the station
-enum StationViewMode { chat, canvas, mascot, mirage }
+// 🛡️ 新增 house 枚舉
+enum StationViewMode { chat, canvas, mascot, mirage, house }
 
 class ChatRoomPage extends StatefulWidget {
   final Station station;
 
-  const ChatRoomPage({super.key, required this.station});
+  // 🌌 次元連結專用參數
+  final bool isDimensionalConnection;
+  final DateTime? dimensionalEndTime;
+
+  const ChatRoomPage({
+    super.key,
+    required this.station,
+    this.isDimensionalConnection = false,
+    this.dimensionalEndTime,
+  });
 
   @override
   State<ChatRoomPage> createState() => _ChatRoomPageState();
@@ -55,17 +66,26 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   // Mascot tracking variables
   late MascotService _mascotService;
   StreamSubscription? _mascotSubscription;
-  bool _hasMascotBuff = false; // True if daily feeds >= AppData.MascotFullLimit
+  bool _hasMascotBuff = false;
+
+  // 次元連結的倒數計時狀態
+  int _dimensionalSecondsLeft = 0;
+  Timer? _dimensionalTimer;
 
   @override
   void initState() {
     super.initState();
     _chatroomService = ChatroomService(stationId: widget.station.id);
     _loadStream();
-    _startLocationCheckTimer();
+
+    // 雙軌制：判斷是物理到達還是次元連結
+    if (widget.isDimensionalConnection && widget.dimensionalEndTime != null) {
+      _startDimensionalTimer();
+    } else {
+      _startLocationCheckTimer();
+    }
 
     _mascotService = MascotService(stationId: widget.station.id);
-    // Updated listener for single unified document
     _mascotSubscription = _mascotService.streamMascot().listen((snapshot) {
       if (snapshot.exists && snapshot.data() != null) {
         final data = snapshot.data() as Map<String, dynamic>;
@@ -100,6 +120,53 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     });
   }
 
+  // 🌌 次元連結的倒數計時邏輯
+  void _startDimensionalTimer() {
+    _dimensionalTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final now = DateTime.now();
+      if (now.isAfter(widget.dimensionalEndTime!)) {
+        timer.cancel();
+        _forceExitDimensional();
+      } else {
+        setState(() {
+          _dimensionalSecondsLeft = widget.dimensionalEndTime!
+              .difference(now)
+              .inSeconds;
+        });
+      }
+    });
+  }
+
+  void _forceExitDimensional() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('連結中斷'),
+        content: const Text('今日的次元連結時間 (10分鐘) 已耗盡，靈魂即將歸位。'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop(); // 關閉對話框
+              Navigator.of(context).pop(); // 退出聊天室
+            },
+            child: const Text(
+              '確認',
+              style: TextStyle(
+                color: Colors.purpleAccent,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _startLocationCheckTimer() {
     _locationCheckTimer = Timer.periodic(const Duration(seconds: 30), (timer) {
       _checkUserLocation();
@@ -107,6 +174,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   Future<void> _checkUserLocation() async {
+    // 🛡️ 如果是次元連結模式，絕對不會因為 GPS 距離被踢出去！
+    if (widget.isDimensionalConnection) return;
+
     Position? pos = await LocationService.getCurrentPosition();
     if (pos == null) return;
 
@@ -224,7 +294,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
   }
 
-  /// Displays the expandable bottom sheet containing all station features
   void _showToolList() {
     showModalBottomSheet(
       context: context,
@@ -250,10 +319,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     ),
                   ),
                 ),
+                // 🛡️ 新增第5個按鈕，維持 crossAxisCount: 4 讓它自然換行
                 GridView.count(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   crossAxisCount: 4,
+                  mainAxisSpacing: 12, // 新增行距
                   children: [
                     _buildToolItem(
                       icon: Icons.chat_bubble_rounded,
@@ -279,6 +350,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       mode: StationViewMode.mirage,
                       isActive: _currentView == StationViewMode.mirage,
                     ),
+                    // 🛡️ 新增：駐靈地選單按鈕
+                    _buildToolItem(
+                      icon: Icons.castle_rounded,
+                      label: '駐靈地',
+                      mode: StationViewMode.house,
+                      isActive: _currentView == StationViewMode.house,
+                    ),
                   ],
                 ),
               ],
@@ -296,6 +374,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     bool isActive = false,
     bool isLocked = false,
   }) {
+    // 特製駐靈地的顏色 (選取時為紫色，未選時為灰色/主題色)
+    Color activeColor = (mode == StationViewMode.house)
+        ? Colors.purpleAccent
+        : AppColors.primaryBlue;
+
     return GestureDetector(
       onTap: isLocked
           ? () => ScaffoldMessenger.of(
@@ -312,7 +395,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: isActive
-                  ? AppColors.primaryBlue
+                  ? activeColor
                   : (isLocked
                         ? Colors.grey.shade100
                         : AppColors.backgroundIvory),
@@ -325,7 +408,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               icon,
               color: isActive
                   ? Colors.white
-                  : (isLocked ? Colors.grey : AppColors.primaryBlue),
+                  : (isLocked ? Colors.grey : activeColor),
               size: 24,
             ),
           ),
@@ -350,24 +433,41 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     countdownTimer?.cancel();
     _locationCheckTimer?.cancel();
     _outOfRangeTimer?.cancel();
+    _dimensionalTimer?.cancel();
+    _mascotSubscription?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // 🌌 將秒數轉為 MM:SS 格式
+    String mmss =
+        '${(_dimensionalSecondsLeft ~/ 60).toString().padLeft(2, '0')}:${(_dimensionalSecondsLeft % 60).toString().padLeft(2, '0')}';
+
     return Scaffold(
       appBar: AppBar(
         title: Column(
           children: [
             Text(widget.station.nameZh, style: const TextStyle(fontSize: 16)),
-            Text(
-              widget.station.nameEn,
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppColors.textBody,
-                fontWeight: FontWeight.normal,
+            // 🌌 標題列改變，如果是次元連結則顯示倒數計時
+            if (widget.isDimensionalConnection)
+              Text(
+                '次元連結中... 剩餘 $mmss',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.purpleAccent,
+                  fontWeight: FontWeight.bold,
+                ),
+              )
+            else
+              Text(
+                widget.station.nameEn,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textBody,
+                  fontWeight: FontWeight.normal,
+                ),
               ),
-            ),
           ],
         ),
         centerTitle: true,
@@ -382,7 +482,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         onTap: () => FocusScope.of(context).unfocus(),
         child: Column(
           children: [
-            if (_isOutOfRange)
+            // 🛡️ 只有實體到達站點時，才會顯示「離開範圍」警告
+            if (_isOutOfRange && !widget.isDimensionalConnection)
               Container(
                 width: double.infinity,
                 color: AppColors.accentPink,
@@ -400,7 +501,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 ),
               ),
 
-            // Dynamic Content Switcher
+            // Dynamic Content Switcher (🛡️ 移除聊天室橫幅，改為使用 enum 控制)
             Expanded(child: _buildMainContent()),
 
             // Render text input field only when in chat view mode
@@ -435,16 +536,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   Widget _buildMainContent() {
     switch (_currentView) {
       case StationViewMode.mascot:
-        // Render the Mascot Widget
         return Center(child: MascotWidget(stationId: widget.station.id));
       case StationViewMode.canvas:
-        // Pass the buff status to halve the cooldown if active
         return PixelCanvasWidget(
           stationId: widget.station.id,
           hasMascotBuff: _hasMascotBuff,
         );
       case StationViewMode.mirage:
         return MirageNoteWidget(stationId: widget.station.id);
+      case StationViewMode.house:
+        // 🛡️ 新增：導向獨立的駐靈地展示元件
+        return StationHouseWidget(
+          stationId: widget.station.id,
+          stationName: widget.station.nameZh,
+        );
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(
@@ -549,21 +654,17 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 const SizedBox(width: 8),
               ],
               GestureDetector(
-                // 如果是自己發的訊息 (isMe)，長按無效 (回傳 null)
                 onLongPress: isMe
                     ? null
                     : () {
-                        // 加入強烈震動回饋，讓使用者知道觸發了隱藏功能
                         HapticFeedback.heavyImpact();
-
-                        // 一行程式碼呼叫我們寫好的共用檢舉視窗！
                         ReportDialog.show(
                           context: context,
                           reportedUserId: message.senderId,
                           stationId: widget.station.id,
-                          contentType: 'chat_message', // 標記為聊天訊息
-                          contentId: '', // 傳入訊息的 ID
-                          contentSummary: message.text, // 傳入文字快照當鐵證
+                          contentType: 'chat_message',
+                          contentId: '',
+                          contentSummary: message.text,
                         );
                       },
                 child: Container(
