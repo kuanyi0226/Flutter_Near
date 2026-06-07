@@ -147,7 +147,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         title: const Text('連結中斷'),
-        content: const Text('今日的次元連結時間 (10分鐘) 已耗盡，靈魂即將歸位。'),
+        content: const Text('今日的次元連結時間 (${AppData.DimTime}分鐘) 已耗盡，靈魂即將歸位。'),
         actions: [
           TextButton(
             onPressed: () {

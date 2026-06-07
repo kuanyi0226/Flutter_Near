@@ -8,6 +8,7 @@ class AppData {
 
   static int MascotFullLimit = 2;
   static const int CheckInCoin = 3;
+  static const int DimTime = 20; //Dimensional Connection Minutes
 
   static const String house_name = "星火小屋";
 }

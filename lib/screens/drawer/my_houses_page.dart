@@ -37,9 +37,22 @@ class MyHousesPage extends StatelessWidget {
           }
 
           final data = snapshot.data!.data() as Map<String, dynamic>? ?? {};
-          final List<dynamic> houses = data['houses'] ?? [];
 
-          if (houses.isEmpty) {
+          // 🛡️ 終極安全解析：先過濾出真正有效的房子資料
+          final rawHouses = data['houses'];
+          List<Map<String, dynamic>> validHouses = [];
+
+          if (rawHouses is List) {
+            for (var item in rawHouses) {
+              // 只把真正是 Map (物件) 的資料挑出來，過濾掉 "" 或 null 等髒資料
+              if (item is Map) {
+                validHouses.add(Map<String, dynamic>.from(item));
+              }
+            }
+          }
+
+          // 🛡️ 判斷「過濾後」的陣列是不是空的
+          if (validHouses.isEmpty) {
             return Center(
               child: Text(
                 '你目前還沒有任何${AppData.house_name}...\n去站點花費 100 站緣幣銘刻座標吧！',
@@ -49,20 +62,25 @@ class MyHousesPage extends StatelessWidget {
             );
           }
 
-          final Map<String, dynamic> dimEndMap =
-              (data['dimEnd'] as Map<String, dynamic>?) ?? {};
+          final rawDimEnd = data['dimEnd'];
+          final Map<String, dynamic> dimEndMap = (rawDimEnd is Map)
+              ? Map<String, dynamic>.from(rawDimEnd)
+              : {};
 
           return ListView.builder(
             key: const PageStorageKey('my_houses_list'),
-            itemCount: houses.length,
+            itemCount: validHouses.length, // 改用過濾後的長度
             padding: const EdgeInsets.all(16),
             itemBuilder: (context, index) {
-              // ✅ 每個 element 是 map
-              final houseMap = houses[index] as Map<String, dynamic>;
+              // 這裡拿到的絕對都是安全的 Map 資料了
+              final houseMap = validHouses[index];
               final stationId = (houseMap['stationId'] ?? '').toString().trim();
               final nameZh = (houseMap['nameZh'] ?? '未知站點').toString();
               final nameEn = (houseMap['nameEn'] ?? 'Unknown').toString();
-              final Timestamp? dimEnd = dimEndMap[stationId] as Timestamp?;
+
+              final Timestamp? dimEnd = dimEndMap[stationId] is Timestamp
+                  ? dimEndMap[stationId] as Timestamp
+                  : null;
 
               return _HouseTile(
                 key: ValueKey(stationId),
@@ -125,7 +143,9 @@ class _HouseTileState extends State<_HouseTile> {
       _secondsLeft = 0;
     } else {
       final endTime = widget.dimEnd!.toDate();
-      final startTime = endTime.subtract(const Duration(minutes: 10));
+      final startTime = endTime.subtract(
+        const Duration(minutes: AppData.DimTime),
+      );
 
       if (now.isBefore(endTime)) {
         _isAvailable = false;
@@ -151,7 +171,9 @@ class _HouseTileState extends State<_HouseTile> {
     final DateTime targetEndTime;
 
     if (_isAvailable) {
-      targetEndTime = DateTime.now().add(const Duration(minutes: 10));
+      targetEndTime = DateTime.now().add(
+        const Duration(minutes: AppData.DimTime),
+      );
       await HouseService.startDimensionalConnection(
         widget.stationId,
         targetEndTime,
@@ -163,7 +185,6 @@ class _HouseTileState extends State<_HouseTile> {
     }
 
     if (mounted) {
-      // ✅ 直接用 widget 上的資料組 Station，不需要 fetch
       final station = Station(
         id: widget.stationId,
         nameZh: widget.nameZh,
