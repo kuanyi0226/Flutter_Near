@@ -1,6 +1,7 @@
 // lib/screens/home_drawer_page.dart
 import 'package:flutter/material.dart';
 import 'package:near/materials/app_data.dart';
+import 'package:near/screens/drawer/information_page.dart';
 import 'package:near/screens/drawer/my_achievements_page.dart';
 import 'package:intl/intl.dart';
 
@@ -56,7 +57,7 @@ class HomeDrawerPage extends StatelessWidget {
                 title: '用戶中心',
                 subtitle: '查看個人資料與設定',
                 onTap: () {
-                  Navigator.of(context).pop(); // 關掉抽屜就好
+                  Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const ProfilePage()),
                   );
@@ -69,7 +70,7 @@ class HomeDrawerPage extends StatelessWidget {
                 title: '我的${AppData.house_name}',
                 subtitle: '進行次元連結與房產管理',
                 onTap: () {
-                  Navigator.of(context).pop(); // 先關掉抽屜
+                  Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const MyHousesPage()),
                   );
@@ -82,7 +83,7 @@ class HomeDrawerPage extends StatelessWidget {
                 title: '榮譽與成就',
                 subtitle: '目前的成就達成進度',
                 onTap: () {
-                  Navigator.of(context).pop(); // 先關掉抽屜
+                  Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => const MyAchievementsPage(),
@@ -99,6 +100,9 @@ class HomeDrawerPage extends StatelessWidget {
                 subtitle: '關於Near與使用說明',
                 onTap: () {
                   Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const InformationPage()),
+                  );
                 },
               ),
 
@@ -237,7 +241,7 @@ class _DailyCheckInButtonState extends State<DailyCheckInButton> {
               isSuccess
                   ? Icons.auto_awesome_rounded
                   : Icons.info_outline_rounded,
-              color: isSuccess ? Colors.yellowAccent : Colors.cyan,
+              color: AppColors.primaryBlue,
             ),
             const SizedBox(width: 8),
             Text(
@@ -264,7 +268,7 @@ class _DailyCheckInButtonState extends State<DailyCheckInButton> {
             child: const Text(
               '確定',
               style: TextStyle(
-                color: Colors.cyanAccent,
+                color: AppColors.primaryBlue,
                 fontWeight: FontWeight.bold,
               ),
             ),

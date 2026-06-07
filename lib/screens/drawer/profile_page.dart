@@ -341,12 +341,6 @@ class _ProfilePageState extends State<ProfilePage> {
               title: '通知設定',
               onTap: () => _showMessage('通知設定開發中...'),
             ),
-            const Divider(height: 1, indent: 56, color: Colors.black12),
-            _buildListTile(
-              icon: Icons.privacy_tip_rounded,
-              title: '隱私權與安全',
-              onTap: () => _showMessage('隱私權設定開發中...'),
-            ),
           ],
         ),
       ),
