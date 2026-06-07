@@ -112,7 +112,7 @@ class AchievementList {
     'house_count': AchievementConfig(
       id: 'house_count',
       title: '萬家燈火',
-      descriptionPrefix: '在任意站點購買 ',
+      descriptionPrefix: '購買 ',
       descriptionSuffix: ' 間${AppData.house_name}',
       tiers: [
         AchievementTier(targetProgress: 5, rewardCoin: 50, rewardTitle: '地產大亨'),

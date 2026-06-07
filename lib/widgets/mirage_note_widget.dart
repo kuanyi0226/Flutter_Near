@@ -566,12 +566,13 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     );
   }
 
+  // 🌟 這裡經過重構，加入 ScrollView 來解決過長字條導致溢出的問題
   Widget _buildReadNoteView() {
     final note = _openedNote!;
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(32.0),
+      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 24.0),
       decoration: BoxDecoration(
         gradient: RadialGradient(
           colors: note.isMascot
@@ -581,8 +582,8 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
         ),
       ),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
+          const SizedBox(height: 16),
           Text(
             note.showOnCover ? '來自: ${note.senderName}' : '來自: 神秘人',
             style: TextStyle(
@@ -594,35 +595,56 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
               letterSpacing: 2.0,
             ),
           ),
-          const SizedBox(height: 32),
-          Text(
-            note.content,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 20,
-              color: Colors.black87,
-              height: 1.6,
+          const SizedBox(height: 16),
+
+          // 🌟 核心修改區塊：讓文字內容可滑動，且短文時保持置中
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          note.content,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            color: Colors.black87,
+                            height: 1.6,
+                          ),
+                        ),
+                        // 🛡️ 圖騰展示區
+                        if (note.totemPixels != null) ...[
+                          const SizedBox(height: 32),
+                          const Text(
+                            '✦ 來自出發地的圖騰 ✦',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.purple,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 2.0,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTotemGrid(note.totemPixels!, 100),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
 
-          // 🛡️ 圖騰展示區
-          if (note.totemPixels != null) ...[
-            const SizedBox(height: 32),
-            const Text(
-              '✦ 來自出發地的圖騰 ✦',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.purple,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 2.0,
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildTotemGrid(note.totemPixels!, 100),
-          ],
+          const SizedBox(height: 24),
 
-          const SizedBox(height: 60),
-
+          // 下方按鈕區：固定在最下面，不會因為字數變多而被擠掉
           ElevatedButton.icon(
             onPressed: () => setState(() => _openedNote = null),
             icon: const Icon(Icons.local_fire_department, color: Colors.white),
@@ -641,7 +663,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             ),
           ),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
 
           if (!note.isMascot)
             OutlinedButton.icon(
