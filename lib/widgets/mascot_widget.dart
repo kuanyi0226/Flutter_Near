@@ -3,6 +3,7 @@
 import 'dart:async'; // 🛡️ 新增：為了使用 Timer
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
 import '../services/mascot_service.dart';
 import '../materials/app_data.dart';
@@ -343,6 +344,10 @@ class _MascotWidgetState extends State<MascotWidget>
 
                         // Show a floating SnackBar banner
                         if (context.mounted) {
+                          AchievementService.trackProgress(
+                            achievementId: 'mascot_feed_count',
+                            count: 1,
+                          );
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Row(

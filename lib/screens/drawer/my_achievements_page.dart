@@ -106,7 +106,7 @@ class _AchievementCardState extends State<_AchievementCard> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '🎉 Successfully claimed ${currentTier.rewardCoin} coins and title [${currentTier.rewardTitle}]!',
+              '成功獲得 ${currentTier.rewardCoin} 站緣幣和稱號：[${currentTier.rewardTitle}]',
             ),
             backgroundColor: Colors.green,
           ),

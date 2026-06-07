@@ -26,6 +26,29 @@ class AchievementList {
         ),
       ],
     ),
+    'mascot_feed_count': AchievementConfig(
+      id: 'mascot_feed_count',
+      title: '微光共鳴',
+      descriptionPrefix: '餵食光精靈 ',
+      descriptionSuffix: ' 次',
+      tiers: [
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 25,
+          rewardTitle: '餵光人',
+        ),
+        AchievementTier(
+          targetProgress: 500,
+          rewardCoin: 30,
+          rewardTitle: '精靈摯友',
+        ),
+        AchievementTier(
+          targetProgress: 1000,
+          rewardCoin: 80,
+          rewardTitle: '星芒守護者',
+        ),
+      ],
+    ),
     'pixel_count': AchievementConfig(
       id: 'pixel_count',
       title: '妙手丹青',
