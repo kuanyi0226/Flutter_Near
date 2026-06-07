@@ -3,6 +3,25 @@ import 'package:near/materials/app_data.dart';
 class AchievementList {
   // Global static configuration for tiered achievements
   static const Map<String, AchievementConfig> list = {
+    'daily_check_in': AchievementConfig(
+      id: 'daily_check_in',
+      title: '時光軌跡',
+      descriptionPrefix: '每日簽到天數達到 ',
+      descriptionSuffix: ' 次',
+      tiers: [
+        AchievementTier(targetProgress: 30, rewardCoin: 25, rewardTitle: '初遇者'),
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 50,
+          rewardTitle: '常駐旅人',
+        ),
+        AchievementTier(
+          targetProgress: 365,
+          rewardCoin: 100,
+          rewardTitle: '緣分收藏家',
+        ),
+      ],
+    ),
     'chat_count': AchievementConfig(
       id: 'chat_count',
       title: '滔滔不絕',

@@ -6,6 +6,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:near/classes/station_user.dart';
 import '../materials/app_data.dart';
 import 'dart:typed_data';
+import 'package:intl/intl.dart';
 
 class AuthService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -243,5 +244,62 @@ class AuthService {
     await _userCol.doc(user.uid).update({
       'paintDrops': FieldValue.increment(-1),
     });
+  }
+
+  static Future<bool> performDailyCheckIn() async {
+    bool isNewlyCheckedIn = false;
+    final user = AppData.stationUser;
+
+    if (user == null) return false;
+
+    DateTime now = DateTime.now();
+    String formattedDate = DateFormat('yyyyMMdd').format(now);
+
+    // Read official check-in document
+    DocumentSnapshot info = await _db
+        .collection('official')
+        .doc('daily_check_in')
+        .get();
+
+    try {
+      // Try to get today's array
+      List<dynamic> todaysUsers = info.get(formattedDate);
+
+      if (todaysUsers.contains(user.uid) == false) {
+        todaysUsers.add(user.uid);
+
+        // 1. Update official list
+        await _db.collection('official').doc('daily_check_in').update({
+          formattedDate: todaysUsers,
+        });
+
+        // 2. Increment user coins (+3)
+        await _db.collection('users').doc(user.uid).update({
+          'coin': FieldValue.increment(AppData.CheckInCoin),
+        });
+
+        isNewlyCheckedIn = true;
+      }
+    } catch (e) {
+      // Today's field doesn't exist yet (first user of the day)
+      List<dynamic> todaysUsers = [user.uid];
+
+      await _db.collection('official').doc('daily_check_in').set({
+        formattedDate: todaysUsers,
+      }, SetOptions(merge: true));
+
+      await _db.collection('users').doc(user.uid).update({
+        'coin': FieldValue.increment(3),
+      });
+
+      isNewlyCheckedIn = true;
+    }
+
+    // CRITICAL FIX: Always save today's date to local memory
+    // regardless of whether they just checked in or had already checked in.
+    // This ensures the button stays hidden across drawer rebuilds.
+    AppData.checkinDate = formattedDate;
+
+    return isNewlyCheckedIn;
   }
 }
