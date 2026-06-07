@@ -1,0 +1,114 @@
+import 'package:near/materials/app_data.dart';
+
+class AchievementList {
+  // Global static configuration for tiered achievements
+  static const Map<String, AchievementConfig> list = {
+    'chat_count': AchievementConfig(
+      id: 'chat_count',
+      title: '滔滔不絕',
+      descriptionPrefix: '在任意聊天室發言達到 ',
+      descriptionSuffix: ' 次',
+      tiers: [
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 25,
+          rewardTitle: '話匣子',
+        ),
+        AchievementTier(
+          targetProgress: 500,
+          rewardCoin: 25,
+          rewardTitle: '社交達人',
+        ),
+        AchievementTier(
+          targetProgress: 1000,
+          rewardCoin: 50,
+          rewardTitle: '派對動物',
+        ),
+      ],
+    ),
+    'pixel_count': AchievementConfig(
+      id: 'pixel_count',
+      title: '妙手丹青',
+      descriptionPrefix: '在圖騰畫布上塗鴉達到 ',
+      descriptionSuffix: ' 個像素',
+      tiers: [
+        AchievementTier(
+          targetProgress: 500,
+          rewardCoin: 100,
+          rewardTitle: '色彩學徒',
+        ),
+        AchievementTier(
+          targetProgress: 2000,
+          rewardCoin: 200,
+          rewardTitle: '色彩主宰',
+        ),
+        AchievementTier(
+          targetProgress: 10000,
+          rewardCoin: 500,
+          rewardTitle: '神筆馬良',
+        ),
+      ],
+    ),
+    'mirage_count': AchievementConfig(
+      id: 'mirage_count',
+      title: '幻象星海',
+      descriptionPrefix: '在世上的角落留下 ',
+      descriptionSuffix: ' 則幻象字條',
+      tiers: [
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 25,
+          rewardTitle: '秘密傾訴者',
+        ),
+        AchievementTier(
+          targetProgress: 500,
+          rewardCoin: 50,
+          rewardTitle: '幻象創造神',
+        ),
+      ],
+    ),
+    'house_count': AchievementConfig(
+      id: 'house_count',
+      title: '萬家燈火',
+      descriptionPrefix: '在任意站點購買 ',
+      descriptionSuffix: ' 間${AppData.house_name}',
+      tiers: [
+        AchievementTier(targetProgress: 5, rewardCoin: 50, rewardTitle: '地產大亨'),
+        AchievementTier(
+          targetProgress: 20,
+          rewardCoin: 100,
+          rewardTitle: '比屋連甍',
+        ),
+      ],
+    ),
+  };
+}
+
+// Represents a specific phase/tier of an achievement
+class AchievementTier {
+  final int targetProgress;
+  final int rewardCoin;
+  final String rewardTitle;
+
+  const AchievementTier({
+    required this.targetProgress,
+    required this.rewardCoin,
+    required this.rewardTitle,
+  });
+}
+
+class AchievementConfig {
+  final String id;
+  final String title;
+  final String descriptionPrefix;
+  final String descriptionSuffix;
+  final List<AchievementTier> tiers; // Array of progressive goals
+
+  const AchievementConfig({
+    required this.id,
+    required this.title,
+    required this.descriptionPrefix,
+    required this.descriptionSuffix,
+    required this.tiers,
+  });
+}

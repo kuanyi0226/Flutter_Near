@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // Added for snapshot listener
+import 'package:near/services/achievement_service.dart';
 import '../services/canvas_service.dart';
 import '../services/auth_service.dart'; // Added to call buy & consume methods
 import '../materials/app_colors.dart';
@@ -142,6 +143,10 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
 
         // Deduct drop from Firestore in background (No cooldown triggered!)
         AuthService.consumePaintDrop();
+        AchievementService.trackProgress(
+          achievementId: 'pixel_count',
+          count: 1,
+        );
       }
       // 2. If no premium drops, use the FREE (cooldown) paint drop
       else {
@@ -163,6 +168,10 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
           y: y,
           color: _selectedColor,
           userId: AppData.stationUser?.uid ?? 'unknown',
+        );
+        AchievementService.trackProgress(
+          achievementId: 'pixel_count',
+          count: 1,
         );
       }
     }

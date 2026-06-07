@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:near/services/achievement_service.dart';
 import '../services/mirage_note_service.dart';
 import '../classes/mirage_note.dart';
 import 'report_dialog.dart';
@@ -170,11 +171,40 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
 
   Future<void> _handleLeaveNote() async {
     final text = _contentController.text.trim();
-    if (text.isEmpty) return;
+
+    // 🛡️ 新增：驗證字數是否達到 20 字元
+    if (text.length < 20) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.error_outline_rounded, color: Colors.white),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    '字數不足，幻象無法凝聚...\n(目前 ${text.length} 字，還需 ${20 - text.length} 字)',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: Colors.orangeAccent.shade700,
+            behavior: SnackBarBehavior.floating, // 讓橫幅浮動，視覺更現代
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+      return;
+    }
 
     setState(() => _isLeavingNote = true);
     try {
       await _noteService.leaveNote(content: text, showOnCover: _showOnCover);
+      AchievementService.trackProgress(achievementId: 'mirage_count', count: 1);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -480,7 +510,8 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
               maxLines: null,
               keyboardType: TextInputType.multiline,
               decoration: const InputDecoration(
-                hintText: '寫下你想留在這個站點的秘密...\n(只限下一個撿到的人能看見)',
+                // 🛡️ 新增：更新提示文字提醒玩家需大於 20 字
+                hintText: '寫下你想留在這個站點的秘密...\n(只限下一個撿到的人能看見，請至少輸入 20 個字元)',
                 hintStyle: TextStyle(color: Colors.grey),
                 border: InputBorder.none,
               ),

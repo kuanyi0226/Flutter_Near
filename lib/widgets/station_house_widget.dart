@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../services/achievement_service.dart';
 import '../services/house_service.dart';
 import '../materials/app_data.dart';
 import '../materials/app_colors.dart';
@@ -79,6 +80,10 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
         widget.stationNameEn,
       );
       if (mounted) {
+        AchievementService.trackProgress(
+          achievementId: 'house_count',
+          count: 1,
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('置產成功！你已將靈魂銘刻於此 (剩餘站緣幣: $remainingCoins)'),

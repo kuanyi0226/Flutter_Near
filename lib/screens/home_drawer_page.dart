@@ -1,6 +1,7 @@
 // lib/screens/home_drawer_page.dart
 import 'package:flutter/material.dart';
 import 'package:near/materials/app_data.dart';
+import 'package:near/screens/drawer/my_achievements_page.dart';
 
 import '../materials/app_colors.dart';
 import '../widgets/my_text.dart';
@@ -50,11 +51,26 @@ class HomeDrawerPage extends StatelessWidget {
               _DrawerCard(
                 icon: Icons.castle_rounded,
                 title: '我的${AppData.house_name}',
-                subtitle: '進行次元連結與資產管理',
+                subtitle: '進行次元連結與房產管理',
                 onTap: () {
                   Navigator.of(context).pop(); // 先關掉抽屜
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const MyHousesPage()),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+
+              _DrawerCard(
+                icon: Icons.castle_rounded,
+                title: '榮譽與成就',
+                subtitle: '目前的成就達成進度',
+                onTap: () {
+                  Navigator.of(context).pop(); // 先關掉抽屜
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const MyAchievementsPage(),
+                    ),
                   );
                 },
               ),

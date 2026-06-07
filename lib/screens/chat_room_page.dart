@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
+import '../services/achievement_service.dart';
 import '../services/chatroom_service.dart';
 import '../services/location_service.dart';
 import '../materials/app_colors.dart';
@@ -271,6 +272,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         senderName: user.userName,
         senderImgUrl: user.imgUrl,
       );
+
+      AchievementService.trackProgress(achievementId: 'chat_count', count: 1);
 
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
