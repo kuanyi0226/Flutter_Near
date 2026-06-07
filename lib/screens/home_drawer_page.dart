@@ -40,6 +40,16 @@ class HomeDrawerPage extends StatelessWidget {
               DailyCheckInButton(),
               const SizedBox(height: 12),
 
+              // App Version
+              Padding(
+                padding: const EdgeInsets.only(left: 15),
+                child: Text(
+                  'Near ${AppData.app_version}',
+                  style: TextStyle(color: AppColors.textBody),
+                ),
+              ),
+              const SizedBox(height: 12),
+
               // 用戶中心 Card
               _DrawerCard(
                 icon: Icons.person_rounded,
