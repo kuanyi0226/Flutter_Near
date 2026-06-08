@@ -13,9 +13,10 @@ class ChatroomService {
     required String text,
     required String senderName,
     required String? senderImgUrl,
+    String? senderTitle,
   }) async {
-    final now = DateTime.now(); 
-    
+    final now = DateTime.now();
+
     // Use timestamp as document ID to guarantee uniqueness and order
     final String messageId = now.toUtc().millisecondsSinceEpoch.toString();
 
@@ -30,6 +31,7 @@ class ChatroomService {
       senderId: senderId,
       senderName: senderName,
       senderImgUrl: senderImgUrl,
+      senderTitle: senderTitle,
       sentTime: now,
     );
 
@@ -40,19 +42,26 @@ class ChatroomService {
   /// Reads messages from Firestore in real-time
   Stream<List<ChatMessage>> readMessages(int limit) {
     // 計算 24 小時前的時間點
-    final DateTime twentyFourHoursAgo = DateTime.now().subtract(const Duration(hours: 24));
+    final DateTime twentyFourHoursAgo = DateTime.now().subtract(
+      const Duration(hours: 24),
+    );
 
     return FirebaseFirestore.instance
         .collection('stations')
         .doc(stationId)
         .collection('messages')
         // 限制：只抓取送出時間 >= 24小時前的訊息
-        .where('sentTime', isGreaterThanOrEqualTo: Timestamp.fromDate(twentyFourHoursAgo))
+        .where(
+          'sentTime',
+          isGreaterThanOrEqualTo: Timestamp.fromDate(twentyFourHoursAgo),
+        )
         .orderBy('sentTime', descending: true)
         .limit(limit)
         .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => ChatMessage.fromJson(doc.data()))
-            .toList());
+        .map(
+          (snapshot) => snapshot.docs
+              .map((doc) => ChatMessage.fromJson(doc.data()))
+              .toList(),
+        );
   }
 }

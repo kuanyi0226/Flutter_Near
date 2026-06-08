@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
 import '../services/achievement_service.dart';
@@ -18,13 +19,10 @@ import '../widgets/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
 import '../widgets/station_house_widget.dart';
 
-// 🛡️ 新增 house 枚舉
 enum StationViewMode { chat, canvas, mascot, mirage, house }
 
 class ChatRoomPage extends StatefulWidget {
   final Station station;
-
-  // 🌌 次元連結專用參數
   final bool isDimensionalConnection;
   final DateTime? dimensionalEndTime;
 
@@ -78,7 +76,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _chatroomService = ChatroomService(stationId: widget.station.id);
     _loadStream();
 
-    // 雙軌制：判斷是物理到達還是次元連結
     if (widget.isDimensionalConnection && widget.dimensionalEndTime != null) {
       _startDimensionalTimer();
     } else {
@@ -90,7 +87,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (snapshot.exists && snapshot.data() != null) {
         final data = snapshot.data() as Map<String, dynamic>;
 
-        // --- Lazy Reset Logic for the Buff ---
         final lastFeedDate = data['lastFeedDate'] ?? '';
         if (lastFeedDate == _mascotService.todayString) {
           int dailyCount = data['dailyFeeds'] ?? 0;
@@ -100,7 +96,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             });
           }
         } else {
-          // Yesterday's buff has expired
           if (mounted) setState(() => _hasMascotBuff = false);
         }
       } else {
@@ -120,7 +115,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     });
   }
 
-  // 🌌 次元連結的倒數計時邏輯
   void _startDimensionalTimer() {
     _dimensionalTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
@@ -151,8 +145,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.of(context).pop(); // 關閉對話框
-              Navigator.of(context).pop(); // 退出聊天室
+              Navigator.of(context).pop();
+              Navigator.of(context).pop();
             },
             child: const Text(
               '確認',
@@ -174,7 +168,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   Future<void> _checkUserLocation() async {
-    // 🛡️ 如果是次元連結模式，絕對不會因為 GPS 距離被踢出去！
     if (widget.isDimensionalConnection) return;
 
     Position? pos = await LocationService.getCurrentPosition();
@@ -266,11 +259,29 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
     try {
       final user = AppData.stationUser!;
+
+      // 🌟 動態去 Firestore 抓取目前選定的稱號
+      String? currentTitle;
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      if (userDoc.exists && userDoc.data()!.containsKey('titles')) {
+        List<String> titles = List<String>.from(userDoc.data()!['titles']);
+        for (String t in titles) {
+          if (t.startsWith('[selected]')) {
+            currentTitle = t.replaceFirst('[selected]', '');
+            break;
+          }
+        }
+      }
+
       await _chatroomService.createMessage(
         senderId: user.uid,
         text: text,
         senderName: user.userName,
         senderImgUrl: user.imgUrl,
+        senderTitle: currentTitle, // 🌟 將稱號傳入
       );
 
       AchievementService.trackProgress(achievementId: 'chat_count', count: 1);
@@ -321,12 +332,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     ),
                   ),
                 ),
-                // 🛡️ 新增第5個按鈕，維持 crossAxisCount: 4 讓它自然換行
                 GridView.count(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   crossAxisCount: 4,
-                  mainAxisSpacing: 12, // 新增行距
+                  mainAxisSpacing: 12,
                   children: [
                     _buildToolItem(
                       icon: Icons.chat_bubble_rounded,
@@ -375,7 +385,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     bool isActive = false,
     bool isLocked = false,
   }) {
-    // 特製星火小屋的顏色 (選取時為紫色，未選時為灰色/主題色)
     Color activeColor = (mode == StationViewMode.house)
         ? Colors.purpleAccent
         : AppColors.primaryBlue;
@@ -387,7 +396,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             ).showSnackBar(const SnackBar(content: Text('Coming soon!')))
           : () {
               setState(() => _currentView = mode);
-              Navigator.pop(context); // Close the BottomSheet
+              Navigator.pop(context);
             },
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -441,7 +450,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 🌌 將秒數轉為 MM:SS 格式
     String mmss =
         '${(_dimensionalSecondsLeft ~/ 60).toString().padLeft(2, '0')}:${(_dimensionalSecondsLeft % 60).toString().padLeft(2, '0')}';
 
@@ -450,7 +458,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         title: Column(
           children: [
             Text(widget.station.nameZh, style: const TextStyle(fontSize: 16)),
-            // 🌌 標題列改變，如果是次元連結則顯示倒數計時
             if (widget.isDimensionalConnection)
               Text(
                 '次元連結中... 剩餘 $mmss',
@@ -475,7 +482,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.apps_rounded, color: AppColors.primaryBlue),
-            onPressed: _showToolList, // Open the tool list menu
+            onPressed: _showToolList,
           ),
         ],
       ),
@@ -483,7 +490,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         onTap: () => FocusScope.of(context).unfocus(),
         child: Column(
           children: [
-            // 🛡️ 只有實體到達站點時，才會顯示「離開範圍」警告
             if (_isOutOfRange && !widget.isDimensionalConnection)
               Container(
                 width: double.infinity,
@@ -502,15 +508,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 ),
               ),
 
-            // Dynamic Content Switcher (🛡️ 移除聊天室橫幅，改為使用 enum 控制)
             Expanded(child: _buildMainContent()),
 
-            // Render text input field only when in chat view mode
             if (_currentView == StationViewMode.chat) _buildInputArea(),
           ],
         ),
       ),
-
       floatingActionButton: Visibility(
         visible: !_isBottom && _currentView == StationViewMode.chat,
         child: Padding(
@@ -533,7 +536,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
-  /// Builds the main feature view based on selected view mode
   Widget _buildMainContent() {
     switch (_currentView) {
       case StationViewMode.mascot:
@@ -625,9 +627,43 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           if (!isMe)
             Padding(
               padding: const EdgeInsets.only(left: 12.0, bottom: 4.0),
-              child: Text(
-                message.senderName,
-                style: const TextStyle(fontSize: 12, color: AppColors.textBody),
+              // 🌟 將名稱與稱號包裝在一起
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message.senderName,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textBody,
+                    ),
+                  ),
+                  // 🌟 如果使用者有稱號，則顯示標籤
+                  if (message.senderTitle != null &&
+                      message.senderTitle!.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(top: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryBlue.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: AppColors.primaryBlue.withOpacity(0.5),
+                        ),
+                      ),
+                      child: Text(
+                        message.senderTitle!,
+                        style: const TextStyle(
+                          fontSize: 9, // 稍微縮小字體以配合聊天室比例
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryBlue,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
 

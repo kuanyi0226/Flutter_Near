@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../classes/station_user.dart';
 
 import '../../materials/app_colors.dart';
@@ -121,6 +122,94 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  Future<void> _handleSelectTitle(List<String> currentTitles) async {
+    if (currentTitles.isEmpty) {
+      _showMessage('目前沒有可用的稱號');
+      return;
+    }
+
+    final user = AppData.stationUser;
+    if (user == null) return;
+
+    List<String> rawTitles = currentTitles
+        .map((t) => t.replaceFirst('[selected]', ''))
+        .toList();
+    String currentlySelected = '';
+    for (String t in currentTitles) {
+      if (t.startsWith('[selected]')) {
+        currentlySelected = t.replaceFirst('[selected]', '');
+        break;
+      }
+    }
+
+    await showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('選擇稱號'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: rawTitles.length,
+              itemBuilder: (context, index) {
+                final title = rawTitles[index];
+                final isSelected = title == currentlySelected;
+                return ListTile(
+                  title: Text(
+                    title,
+                    style: TextStyle(
+                      color: isSelected
+                          ? AppColors.primaryBlue
+                          : AppColors.titleText,
+                      fontWeight: isSelected
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                    ),
+                  ),
+                  trailing: isSelected
+                      ? const Icon(
+                          Icons.check_circle,
+                          color: AppColors.primaryBlue,
+                        )
+                      : null,
+                  onTap: () async {
+                    Navigator.of(context).pop();
+                    if (!isSelected) {
+                      setState(() => _isLoading = true);
+                      try {
+                        List<String> newTitles = currentTitles.map((t) {
+                          String raw = t.replaceFirst('[selected]', '');
+                          return raw == title ? '[selected]$raw' : raw;
+                        }).toList();
+
+                        await FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(user.uid)
+                            .update({'titles': newTitles});
+                        _showMessage('稱號已更新');
+                      } catch (e) {
+                        _showMessage('更新失敗：$e');
+                      } finally {
+                        if (mounted) setState(() => _isLoading = false);
+                      }
+                    }
+                  },
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消', style: TextStyle(color: Colors.grey)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = AppData.stationUser;
@@ -145,20 +234,37 @@ class _ProfilePageState extends State<ProfilePage> {
           ? const Center(child: Text('無法取得使用者資料'))
           : Stack(
               children: [
-                SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 16,
-                  ),
-                  child: Column(
-                    children: [
-                      _buildProfileHeader(context, user),
-                      const SizedBox(height: 24),
-                      _buildWalletCard(user),
-                      const SizedBox(height: 24),
-                      _buildSettingsList(context),
-                    ],
-                  ),
+                StreamBuilder<DocumentSnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('users')
+                      .doc(user.uid)
+                      .snapshots(),
+                  builder: (context, snapshot) {
+                    List<String> titles = [];
+                    if (snapshot.hasData && snapshot.data!.exists) {
+                      final data =
+                          snapshot.data!.data() as Map<String, dynamic>?;
+                      if (data != null && data.containsKey('titles')) {
+                        titles = List<String>.from(data['titles'] ?? []);
+                      }
+                    }
+
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 16,
+                      ),
+                      child: Column(
+                        children: [
+                          _buildProfileHeader(context, user, titles),
+                          const SizedBox(height: 24),
+                          _buildWalletCard(user),
+                          const SizedBox(height: 24),
+                          _buildSettingsList(context, titles),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 if (_isLoading)
                   Container(
@@ -174,7 +280,19 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _buildProfileHeader(BuildContext context, StationUser user) {
+  Widget _buildProfileHeader(
+    BuildContext context,
+    StationUser user,
+    List<String> titles,
+  ) {
+    String displayTitle = '尚無稱號';
+    for (String t in titles) {
+      if (t.startsWith('[selected]')) {
+        displayTitle = t.replaceFirst('[selected]', '');
+        break;
+      }
+    }
+
     return Column(
       children: [
         GestureDetector(
@@ -229,6 +347,26 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
         const SizedBox(height: 8),
+
+        // 🌟 修改：套用全新的 Badge 樣式，並全數轉換為 primaryBlue
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            color: AppColors.primaryBlue.withOpacity(0.15),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.primaryBlue.withOpacity(0.5)),
+          ),
+          child: Text(
+            displayTitle,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: AppColors.primaryBlue,
+            ),
+          ),
+        ),
+
         GestureDetector(
           onTap: () {
             Clipboard.setData(ClipboardData(text: user.uid));
@@ -319,8 +457,7 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  // ✅ 修正：用 Material + ClipRRect 取代 Container，讓 ListTile ink splash 正常顯示
-  Widget _buildSettingsList(BuildContext context) {
+  Widget _buildSettingsList(BuildContext context, List<String> titles) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
       child: Material(
@@ -334,6 +471,12 @@ class _ProfilePageState extends State<ProfilePage> {
               icon: Icons.edit_rounded,
               title: '編輯個人暱稱',
               onTap: _handleEditName,
+            ),
+            const Divider(height: 1, indent: 56, color: Colors.black12),
+            _buildListTile(
+              icon: Icons.military_tech_rounded,
+              title: '選擇稱號',
+              onTap: () => _handleSelectTitle(titles),
             ),
             const Divider(height: 1, indent: 56, color: Colors.black12),
             _buildListTile(

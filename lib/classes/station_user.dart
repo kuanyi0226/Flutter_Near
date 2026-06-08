@@ -21,11 +21,6 @@ class StationUser {
   }
 
   Map<String, dynamic> toJson() {
-    return {
-      'uid': uid,
-      'userName': userName,
-      'imgUrl': imgUrl,
-      'coin': coin,
-    };
+    return {'uid': uid, 'userName': userName, 'imgUrl': imgUrl, 'coin': coin};
   }
 }
