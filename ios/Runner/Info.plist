@@ -51,7 +51,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>We need your location to find nearby chat stations.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Near需要您的同意才能使用麥克風</string>
+	<string>Near需要您的同意才能使用麥克風來錄製聲音給其他旅人</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Near需要您的同意才能讀取相簿</string>
 	<key>UIApplicationSceneManifest</key>

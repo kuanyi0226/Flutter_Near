@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:near/services/achievement_service.dart';
+import '../materials/app_data.dart';
 import '../services/mirage_note_service.dart';
 import '../classes/mirage_note.dart';
 import 'report_dialog.dart';
@@ -173,7 +174,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     final text = _contentController.text.trim();
 
     // 🛡️ 新增：驗證字數是否達到 20 字元
-    if (text.length < 20) {
+    if (text.length < AppData.MirageNoteLength) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -183,7 +184,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    '字數不足，幻象無法凝聚...\n(目前 ${text.length} 字，還需 ${20 - text.length} 字)',
+                    '字數不足，幻象無法凝聚...\n(目前 ${text.length} 字，還需 ${AppData.MirageNoteLength - text.length} 字)',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -510,8 +511,9 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
               maxLines: null,
               keyboardType: TextInputType.multiline,
               decoration: const InputDecoration(
-                // 🛡️ 新增：更新提示文字提醒玩家需大於 20 字
-                hintText: '寫下你想留在這個站點的秘密...\n(只限下一個撿到的人能看見，請至少輸入 20 個字元)',
+                // 🛡️ 新增：更新提示文字提醒玩家需大於 ?? 字
+                hintText:
+                    '寫下你想留在這個站點的秘密...\n(只限下一個撿到的人能看見，請至少輸入 ${AppData.MirageNoteLength} 個字元)',
                 hintStyle: TextStyle(color: Colors.grey),
                 border: InputBorder.none,
               ),

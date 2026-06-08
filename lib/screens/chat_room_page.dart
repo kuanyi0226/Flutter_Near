@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
+import 'package:near/widgets/radio_widget.dart';
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
 import '../services/achievement_service.dart';
@@ -19,7 +20,7 @@ import '../widgets/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
 import '../widgets/station_house_widget.dart';
 
-enum StationViewMode { chat, canvas, mascot, mirage, house }
+enum StationViewMode { chat, canvas, mascot, mirage, house, radio }
 
 class ChatRoomPage extends StatefulWidget {
   final Station station;
@@ -368,6 +369,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       mode: StationViewMode.house,
                       isActive: _currentView == StationViewMode.house,
                     ),
+                    _buildToolItem(
+                      icon: Icons.radio,
+                      label: '收音機',
+                      mode: StationViewMode.radio,
+                      isActive: _currentView == StationViewMode.radio,
+                    ),
                   ],
                 ),
               ],
@@ -553,6 +560,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           stationNameZh: widget.station.nameZh,
           stationNameEn: widget.station.nameEn,
         );
+      case StationViewMode.radio:
+        return RadioWidget(stationId: widget.station.id);
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(

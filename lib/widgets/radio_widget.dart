@@ -1,0 +1,404 @@
+// lib/widgets/radio_widget.dart
+
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:record/record.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import '../services/radio_service.dart';
+import '../materials/app_data.dart';
+import '../materials/app_colors.dart';
+
+class RadioWidget extends StatefulWidget {
+  final String stationId;
+
+  const RadioWidget({super.key, required this.stationId});
+
+  @override
+  State<RadioWidget> createState() => _RadioWidgetState();
+}
+
+class _RadioWidgetState extends State<RadioWidget>
+    with TickerProviderStateMixin {
+  late RadioService _radioService;
+
+  final AudioPlayer _mainAudioPlayer = AudioPlayer();
+  final AudioPlayer _staticAudioPlayer = AudioPlayer();
+
+  final AudioRecorder _audioRecorder = AudioRecorder();
+  String? _recordFilePath;
+  String? _noiseUrl;
+  bool _isPlaying = false;
+
+  bool _isRecording = false;
+  int _recordSeconds = 0;
+  Timer? _recordTimer;
+
+  double _knobRotation = 0.0;
+  double _tuningProgress = 0.0;
+  bool _isTuning = false;
+
+  late AnimationController _flickerController;
+  final Random _random = Random();
+
+  @override
+  void initState() {
+    super.initState();
+    _radioService = RadioService(stationId: widget.stationId);
+    _preloadNoiseUrl();
+
+    _mainAudioPlayer.onPlayerComplete.listen((_) {
+      if (mounted) setState(() => _isPlaying = false);
+    });
+
+    _flickerController =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 100),
+        )..addStatusListener((status) {
+          if (_isTuning && status == AnimationStatus.completed) {
+            _flickerController.duration = Duration(
+              milliseconds: 50 + _random.nextInt(150),
+            );
+            _flickerController.reverse();
+          } else if (_isTuning && status == AnimationStatus.dismissed) {
+            _flickerController.forward();
+          }
+        });
+  }
+
+  Future<void> _preloadNoiseUrl() async {
+    try {
+      _noiseUrl = await FirebaseStorage.instance
+          .ref('radio/noise.m4a')
+          .getDownloadURL();
+    } catch (e) {
+      debugPrint('Error preloading white noise from storage: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _mainAudioPlayer.dispose();
+    _staticAudioPlayer.dispose();
+    _audioRecorder.dispose();
+    _recordTimer?.cancel();
+    _flickerController.dispose();
+    super.dispose();
+  }
+
+  void _onKnobPanUpdate(DragUpdateDetails details) {
+    if (_isTuning || _isRecording) return;
+
+    if (_isPlaying) {
+      _mainAudioPlayer.stop();
+      _isPlaying = false;
+    }
+
+    setState(() {
+      // 🌟 旋鈕變順暢：提高靈敏度，往左就往左，往右就往右
+      _knobRotation += details.delta.dx * 0.03;
+      _tuningProgress += details.delta.dx.abs();
+    });
+
+    // 降低觸發門檻讓轉台更即時
+    if (_tuningProgress > 250) {
+      _tuningProgress = 0;
+      _tuneRadio();
+    }
+  }
+
+  Future<void> _tuneRadio() async {
+    setState(() => _isTuning = true);
+    _flickerController.forward();
+    final userId = AppData.stationUser?.uid ?? '';
+
+    try {
+      if (_noiseUrl != null) {
+        await _staticAudioPlayer.setReleaseMode(ReleaseMode.loop);
+        await _staticAudioPlayer.play(UrlSource(_noiseUrl!), volume: 0.6);
+      }
+
+      final futures = await Future.wait([
+        _radioService.canTuneRadio(userId),
+        Future.delayed(Duration(milliseconds: 1000 + _random.nextInt(1000))),
+      ]);
+
+      bool canTune = futures[0] as bool;
+
+      if (!canTune) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('收音機過熱... 本站點今天已轉台 ${AppData.RadioUseLimit} 次。'),
+            ),
+          );
+        }
+        await _staticAudioPlayer.stop();
+        _stopTuningEffect();
+        return;
+      }
+
+      String audioUrl = await _radioService.getTunedAudioUrl();
+
+      await _staticAudioPlayer.stop();
+      await _mainAudioPlayer.play(UrlSource(audioUrl));
+
+      if (mounted) setState(() => _isPlaying = true);
+    } catch (e) {
+      debugPrint('Radio tuning exception: $e');
+      await _staticAudioPlayer.stop();
+    } finally {
+      _stopTuningEffect();
+    }
+  }
+
+  void _stopTuningEffect() {
+    if (mounted) {
+      setState(() => _isTuning = false);
+      _flickerController.stop();
+      _flickerController.value = 0.0;
+    }
+  }
+
+  Future<void> _startRecording() async {
+    if (await _audioRecorder.hasPermission()) {
+      final dir = await getTemporaryDirectory();
+      _recordFilePath = '${dir.path}/radio_temp.m4a';
+
+      // 🌟 保留清晰的收音設定，確保不會變成一團糊糊的電流聲
+      final config = const RecordConfig(
+        encoder: AudioEncoder.aacLc,
+        bitRate: 64000,
+        sampleRate: 44100,
+        numChannels: 1,
+      );
+
+      await _audioRecorder.start(config, path: _recordFilePath!);
+
+      setState(() {
+        _isRecording = true;
+        _recordSeconds = 0;
+      });
+
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) return;
+        setState(() => _recordSeconds++);
+        if (_recordSeconds >= 5) {
+          _stopRecordingAndUpload();
+        }
+      });
+    }
+  }
+
+  Future<void> _stopRecordingAndUpload() async {
+    if (!_isRecording) return;
+
+    _recordTimer?.cancel();
+    final path = await _audioRecorder.stop();
+    setState(() => _isRecording = false);
+
+    if (path != null && AppData.stationUser != null) {
+      try {
+        await _radioService.uploadStationRecord(path, AppData.stationUser!.uid);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('全域廣播訊號已發射。'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('Failed to submit broadcast: $e');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 380,
+      padding: const EdgeInsets.all(24.0),
+      decoration: const BoxDecoration(
+        color: Color(0xFF2C2C2C),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+      ),
+      child: Column(
+        children: [
+          Container(
+            height: 120,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.grey.shade800, width: 3),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // 🌟 加上 FittedBox 防止 108 掉下去
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: const Text(
+                    '88  92  96  100  104  108',
+                    style: TextStyle(
+                      color: Colors.white54,
+                      letterSpacing: 6,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+
+                Positioned(
+                  bottom: -10,
+                  child: Transform.rotate(
+                    // 🌟 物理優化：使用 sin() 讓指針完美地左右來回掃描，絕不會整根翻轉過去
+                    angle: sin(_knobRotation) * 0.7,
+                    alignment: Alignment.bottomCenter,
+                    child: Container(
+                      width: 2,
+                      height: 80,
+                      color: Colors.redAccent,
+                    ),
+                  ),
+                ),
+
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  child: AnimatedBuilder(
+                    animation: _flickerController,
+                    builder: (context, child) {
+                      double opacity = _isPlaying
+                          ? 1.0
+                          : (_isTuning ? _flickerController.value : 0.2);
+                      return Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.redAccent.withOpacity(opacity),
+                              boxShadow: opacity > 0.5
+                                  ? [
+                                      BoxShadow(
+                                        color: Colors.redAccent,
+                                        blurRadius: 8,
+                                      ),
+                                    ]
+                                  : [],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'TUNE',
+                            style: TextStyle(
+                              color: Colors.redAccent.withOpacity(opacity),
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const Spacer(),
+
+          GestureDetector(
+            onPanUpdate: _onKnobPanUpdate,
+            child: Transform.rotate(
+              angle: _knobRotation,
+              child: Container(
+                width: 80,
+                height: 80,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.grey.shade800,
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black54,
+                      blurRadius: 10,
+                      offset: Offset(0, 5),
+                    ),
+                  ],
+                  gradient: RadialGradient(
+                    center: const Alignment(-0.2, -0.2),
+                    radius: 0.8,
+                    colors: [Colors.grey.shade600, Colors.grey.shade900],
+                  ),
+                ),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    width: 4,
+                    height: 12,
+                    color: Colors.white54,
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+          const Text(
+            '← 左右滑動旋鈕來搜索訊號 →',
+            style: TextStyle(color: Colors.grey, fontSize: 12),
+          ),
+
+          const Spacer(),
+
+          GestureDetector(
+            onLongPress: _startRecording,
+            onLongPressUp: _stopRecordingAndUpload,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: _isRecording ? 70 : 60,
+              height: _isRecording ? 70 : 60,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _isRecording ? Colors.red : Colors.red.shade900,
+                border: Border.all(color: Colors.white24, width: 2),
+                boxShadow: _isRecording
+                    ? [
+                        BoxShadow(
+                          color: Colors.red.withOpacity(0.5),
+                          blurRadius: 15,
+                          spreadRadius: 5,
+                        ),
+                      ]
+                    : [],
+              ),
+              child: Center(
+                child: _isRecording
+                    ? Text(
+                        '00:0$_recordSeconds',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      )
+                    : const Icon(Icons.mic, color: Colors.white),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '長按發送語音留言 (最高 5 秒)',
+            style: TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
