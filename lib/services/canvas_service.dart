@@ -43,7 +43,7 @@ class CanvasService {
     required Color color,
     required String userId,
   }) async {
-    // 將 Color 轉為 ARGB Hex 字串 (例如: FFFF0000 代表紅色)
+    // Convert Color to ARGB Hex string
     String colorHex = color.value
         .toRadixString(16)
         .padLeft(8, '0')
@@ -55,6 +55,8 @@ class CanvasService {
         'pixels': {pixelKey: colorHex},
         'lastUpdated': FieldValue.serverTimestamp(),
         'lastContributors': FieldValue.arrayUnion([userId]),
+        // IMPORTANT: Increment the counter for every pixel placed
+        'modificationCount': FieldValue.increment(1),
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint("Error setting pixel: $e");

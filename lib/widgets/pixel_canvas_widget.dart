@@ -2,23 +2,23 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart'; // Added for snapshot listener
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:near/services/achievement_service.dart';
 import '../services/canvas_service.dart';
-import '../services/auth_service.dart'; // Added to call buy & consume methods
+import '../services/auth_service.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 
 class PixelCanvasWidget extends StatefulWidget {
   final String stationId;
   final int gridSize;
-  final bool hasMascotBuff; // Flag to determine if the station buff is active
+  final bool hasMascotBuff;
 
   const PixelCanvasWidget({
     super.key,
     required this.stationId,
     this.gridSize = 100,
-    this.hasMascotBuff = false, // Default to false
+    this.hasMascotBuff = false,
   });
 
   @override
@@ -27,9 +27,8 @@ class PixelCanvasWidget extends StatefulWidget {
 
 class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   late CanvasService _canvasService;
-  StreamSubscription<DocumentSnapshot>? _userSub; // Listener for user drops
+  StreamSubscription<DocumentSnapshot>? _userSub;
 
-  // Palette colors for the canvas
   final List<Color> _palette = [
     Colors.black,
     Colors.white,
@@ -42,31 +41,23 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   ];
   Color _selectedColor = Colors.black;
 
-  // Cooldown state variables
   bool _isCooldown = false;
   int _cooldownSeconds = 0;
   Timer? _timer;
 
-  // Inventory & UI states
   int _currentPaintDrops = 0;
-  bool _isBuying = false; // Prevents spam clicking the buy button
+  bool _isBuying = false;
 
-  // Dynamic cooldown property
-  int get _activeCooldown {
-    return widget.hasMascotBuff ? 90 : 180;
-  }
+  int get _activeCooldown => widget.hasMascotBuff ? 90 : 180;
 
   @override
   void initState() {
     super.initState();
     _canvasService = CanvasService(stationId: widget.stationId);
-    _resumeCooldown(); // Check for existing cooldown when widget initializes
-
-    // Listen to user's paint drops in real-time
+    _resumeCooldown();
     _listenToUserDrops();
   }
 
-  /// Establish a real-time connection to the user's document for accurate drops tracking
   void _listenToUserDrops() {
     final user = AppData.stationUser;
     if (user != null) {
@@ -84,24 +75,19 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     }
   }
 
-  /// Checks if there is an active cooldown remaining from a previous visit
   void _resumeCooldown() {
     final remaining = CanvasService.getRemainingCooldown(
       widget.stationId,
       _activeCooldown,
     );
-    if (remaining > 0) {
-      _startTimer(remaining);
-    }
+    if (remaining > 0) _startTimer(remaining);
   }
 
-  /// Starts the free paint cooldown timer
   void _startTimer(int seconds) {
     setState(() {
       _isCooldown = true;
       _cooldownSeconds = seconds;
     });
-
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
@@ -118,51 +104,45 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     });
   }
 
-  /// Handles tap events on the canvas to place a pixel
+  /// 彈出歷史回溯播放視窗
+  void _showHistoryDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => _HistoryPlaybackDialog(
+        stationId: widget.stationId,
+        gridSize: widget.gridSize,
+      ),
+    );
+  }
+
   void _onCanvasTap(TapUpDetails details, BoxConstraints constraints) {
-    // Calculate grid coordinates based on tap location
     final double cellSize = constraints.maxWidth / widget.gridSize;
     final int x = (details.localPosition.dx / cellSize).floor();
     final int y = (details.localPosition.dy / cellSize).floor();
 
-    // Ensure the tap is within the valid grid boundaries
     if (x >= 0 && x < widget.gridSize && y >= 0 && y < widget.gridSize) {
-      // 1. Check if user has PREMIUM (purchased) paint drops
       if (_currentPaintDrops > 0) {
-        // Optimistic UI update for immediate response
-        setState(() {
-          _currentPaintDrops--;
-        });
-
+        setState(() => _currentPaintDrops--);
         _canvasService.setPixel(
           x: x,
           y: y,
           color: _selectedColor,
           userId: AppData.stationUser?.uid ?? 'unknown',
         );
-
-        // Deduct drop from Firestore in background (No cooldown triggered!)
         AuthService.consumePaintDrop();
         AchievementService.trackProgress(
           achievementId: 'pixel_count',
           count: 1,
         );
-      }
-      // 2. If no premium drops, use the FREE (cooldown) paint drop
-      else {
+      } else {
         if (_isCooldown) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('免費顏料準備中，請再等 $_cooldownSeconds 秒...')),
+            SnackBar(content: Text('免費顏料準備中...剩餘 $_cooldownSeconds 秒')),
           );
           return;
         }
-
-        // Record placement for global cooldown manager
         CanvasService.recordPlacement(widget.stationId);
-
-        // Start the free timer
         _startTimer(_activeCooldown);
-
         _canvasService.setPixel(
           x: x,
           y: y,
@@ -177,71 +157,54 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     }
   }
 
-  /// Shows a confirmation dialog before purchasing paint drops
   Future<void> _showPurchaseDialog() async {
-    // Optional: Prevent API call if we already know they have 0 coins locally
     final currentCoins = AppData.stationUser?.coin ?? 0;
     if (currentCoins < 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('站緣幣不足！快去餵食光精靈獲取吧'),
+          content: const Text('站緣幣不足！'),
           backgroundColor: AppColors.accentPink,
         ),
       );
       return;
     }
 
-    // Show the confirmation dialog
     final bool? confirm = await showDialog<bool>(
       context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: const Text(
-            '購買顏料',
-            style: TextStyle(fontWeight: FontWeight.bold),
+      builder: (context) => AlertDialog(
+        title: const Text(
+          '購買顏料',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: const Text('花費 1 枚站緣幣購買 10 滴無冷卻顏料？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
           ),
-          content: const Text('確定要花費 1 枚站緣幣，購買 10 滴無冷卻顏料嗎？'),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('確認'),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('取消', style: TextStyle(color: Colors.grey)),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primaryBlue,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              child: const Text('確認購買', style: TextStyle(color: Colors.white)),
-            ),
-          ],
-        );
-      },
+        ],
+      ),
     );
 
-    // If the user clicks "Confirm", proceed to buy
-    if (confirm == true) {
-      _handleBuyDrops();
-    }
+    if (confirm == true) _handleBuyDrops();
   }
 
-  /// Handler for the Buy Drops API call
   Future<void> _handleBuyDrops() async {
     setState(() => _isBuying = true);
     try {
-      // Get the remaining coins from the backend transaction
+      // 這裡要接住 AuthService 回傳的剩餘站緣幣數量
       final remainingCoins = await AuthService.buyPaintDrops();
 
       if (mounted) {
+        // 補回購買成功的底部 Banner
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('購買成功！獲得 10 滴無冷卻顏料 (剩餘站緣幣: $remainingCoins)'),
-            backgroundColor: Colors.green,
+            backgroundColor: Colors.green, // 成功時顯示綠色
             duration: const Duration(seconds: 3),
           ),
         );
@@ -251,21 +214,19 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: AppColors.accentPink,
+            backgroundColor: AppColors.accentPink, // 失敗時顯示紅色
           ),
         );
       }
     } finally {
-      if (mounted) {
-        setState(() => _isBuying = false);
-      }
+      if (mounted) setState(() => _isBuying = false);
     }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _userSub?.cancel(); // Important memory cleanup
+    _userSub?.cancel();
     super.dispose();
   }
 
@@ -273,13 +234,20 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Top Action Bar: Status & Store
         Container(
           color: Colors.white,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(
             children: [
-              // Free Drop Status (Cooldown indicator)
+              // 歷史回溯按鈕
+              IconButton(
+                onPressed: _showHistoryDialog,
+                icon: const Icon(
+                  Icons.history_toggle_off_rounded,
+                  color: Colors.orangeAccent,
+                ),
+                tooltip: '查看時光縮時',
+              ),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
@@ -301,8 +269,6 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                 ),
               ),
               const Spacer(),
-
-              // Inventory Display
               Text(
                 '💧 x $_currentPaintDrops',
                 style: const TextStyle(
@@ -312,19 +278,11 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                 ),
               ),
               const SizedBox(width: 12),
-              // Buy Button
               ElevatedButton.icon(
-                // ⬅️ Change onPressed to trigger the dialog first
                 onPressed: _isBuying ? null : _showPurchaseDialog,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primaryBlue,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 0,
-                  ),
-                  minimumSize: const Size(80, 32),
-                  elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
@@ -347,15 +305,13 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
             ],
           ),
         ),
-
-        // Palette Row
+        // Palette
         Container(
           color: Colors.white,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: _palette
                   .map(
                     (color) => GestureDetector(
@@ -373,14 +329,6 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                                 : Colors.transparent,
                             width: 3,
                           ),
-                          boxShadow: [
-                            if (_selectedColor == color)
-                              BoxShadow(
-                                color: color.withOpacity(0.5),
-                                blurRadius: 6,
-                                spreadRadius: 2,
-                              ),
-                          ],
                         ),
                       ),
                     ),
@@ -389,42 +337,20 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
             ),
           ),
         ),
-
-        // Slogan Text
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12.0, horizontal: 16.0),
-          child: Text(
-            '用顏料創造專屬於這個站點的圖騰吧！',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textBody,
-              letterSpacing: 1.2,
-            ),
-          ),
-        ),
-
-        // Canvas Main Body
+        // Canvas
         Expanded(
           child: StreamBuilder<Map<String, Color>>(
             stream: _canvasService.streamCanvas(),
             builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return const Center(child: Text('讀取畫布失敗'));
-              }
               final pixelMap = snapshot.data ?? {};
               return Center(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    // Maintain a square aspect ratio for the canvas
                     final canvasSize =
                         constraints.maxWidth < constraints.maxHeight
                         ? constraints.maxWidth
                         : constraints.maxHeight;
                     return InteractiveViewer(
-                      minScale: 1.0,
-                      maxScale: 10.0,
                       child: GestureDetector(
                         onTapUp: (details) => _onCanvasTap(
                           details,
@@ -460,7 +386,209 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   }
 }
 
-// Highly optimized custom painter for rendering the pixel grid
+// ============================================================================
+// 🕒 歷史回溯播放視窗部件
+// ============================================================================
+class _HistoryPlaybackDialog extends StatefulWidget {
+  final String stationId;
+  final int gridSize;
+
+  const _HistoryPlaybackDialog({
+    required this.stationId,
+    required this.gridSize,
+  });
+
+  @override
+  State<_HistoryPlaybackDialog> createState() => _HistoryPlaybackDialogState();
+}
+
+class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
+  List<Map<String, Color>> _frames = [];
+  int _currentFrameIndex = 0;
+  bool _isLoading = true;
+  bool _isPlaying = false;
+  Timer? _playbackTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchHistory();
+  }
+
+  /// 從 Firestore 抓取壓縮資料並還原為像素幀
+  Future<void> _fetchHistory() async {
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('stations')
+          .doc(widget.stationId)
+          .collection('canvas_history')
+          .orderBy('snapshotIndex', descending: false)
+          .get();
+
+      List<Map<String, Color>> decodedFrames = [];
+
+      for (var doc in snapshot.docs) {
+        String compressed = doc.data()['compressedData'] ?? "";
+        decodedFrames.add(_decompressRLE(compressed));
+      }
+
+      if (mounted) {
+        setState(() {
+          _frames = decodedFrames;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint("還原時光失敗: $e");
+    }
+  }
+
+  /// RLE 解壓縮演算法：還原 "Hex:Length" 字串為繪圖 Map
+  Map<String, Color> _decompressRLE(String rleData) {
+    Map<String, Color> pixelMap = {};
+    if (rleData.isEmpty) return pixelMap;
+
+    List<String> runs = rleData.split(',');
+    int totalIndex = 0;
+
+    for (var run in runs) {
+      List<String> parts = run.split(':');
+      if (parts.length != 2) continue;
+
+      String hexColor = parts[0];
+      int length = int.tryParse(parts[1]) ?? 0;
+
+      // 00000000 代表透明，不需存入 Map
+      if (hexColor != "00000000") {
+        Color color = Color(int.parse(hexColor, radix: 16));
+        for (int i = 0; i < length; i++) {
+          int x = (totalIndex + i) % widget.gridSize;
+          int y = (totalIndex + i) ~/ widget.gridSize;
+          pixelMap['${x}_$y'] = color;
+        }
+      }
+      totalIndex += length;
+    }
+    return pixelMap;
+  }
+
+  void _togglePlayback() {
+    setState(() {
+      _isPlaying = !_isPlaying;
+      if (_isPlaying) {
+        _currentFrameIndex = 0;
+        _playbackTimer = Timer.periodic(const Duration(milliseconds: 300), (
+          timer,
+        ) {
+          setState(() {
+            if (_currentFrameIndex < _frames.length - 1) {
+              _currentFrameIndex++;
+            } else {
+              _isPlaying = false;
+              timer.cancel();
+            }
+          });
+        });
+      } else {
+        _playbackTimer?.cancel();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _playbackTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Row(
+        children: [
+          Icon(Icons.history_rounded, color: Colors.orangeAccent),
+          SizedBox(width: 8),
+          Text(
+            '圖騰時光縮時',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 300,
+        // 🛡️ 移除原本的 height: 400，讓元件根據內容動態計算高度
+        child: _isLoading
+            ? const SizedBox(
+                height: 300, // 讀取時給一個預設高度比較好看
+                child: Center(
+                  child: CircularProgressIndicator(color: Colors.orangeAccent),
+                ),
+              )
+            : _frames.isEmpty
+            ? const SizedBox(
+                height: 300,
+                child: Center(
+                  child: Text(
+                    '此圖騰尚無時光快照',
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                ),
+              )
+            : SingleChildScrollView(
+                // 🛡️ 加入滾動視圖，確保在任何小螢幕手機都不會 Overflow
+                child: Column(
+                  mainAxisSize: MainAxisSize.min, // 🛡️ 讓 Column 只佔據需要的最小高度
+                  children: [
+                    // 歷史畫布展示區
+                    AspectRatio(
+                      aspectRatio: 1,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade100,
+                          border: Border.all(color: Colors.black12),
+                        ),
+                        child: CustomPaint(
+                          painter: CanvasPainter(
+                            gridSize: widget.gridSize,
+                            pixelMap: _frames[_currentFrameIndex],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      '快照進度: ${_currentFrameIndex + 1} / ${_frames.length}',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    Slider(
+                      value: _currentFrameIndex.toDouble(),
+                      min: 0,
+                      max: (_frames.length - 1).toDouble(),
+                      onChanged: (val) =>
+                          setState(() => _currentFrameIndex = val.toInt()),
+                      activeColor: Colors.orangeAccent,
+                    ),
+                    IconButton(
+                      onPressed: _togglePlayback,
+                      icon: Icon(
+                        _isPlaying
+                            ? Icons.pause_circle_filled
+                            : Icons.play_circle_filled,
+                        size: 48,
+                        color: Colors.orangeAccent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+// 繪圖引擎 (與主 Widget 共用)
 class CanvasPainter extends CustomPainter {
   final int gridSize;
   final Map<String, Color> pixelMap;
@@ -472,7 +600,6 @@ class CanvasPainter extends CustomPainter {
     final double cellSize = size.width / gridSize;
     final Paint paint = Paint()..style = PaintingStyle.fill;
 
-    // Draw active pixels only to save rendering cost
     pixelMap.forEach((key, color) {
       final parts = key.split('_');
       if (parts.length == 2) {
@@ -485,24 +612,6 @@ class CanvasPainter extends CustomPainter {
         );
       }
     });
-
-    // Draw light grid lines
-    final Paint gridPaint = Paint()
-      ..color = Colors.black.withOpacity(0.05)
-      ..strokeWidth = 0.5;
-
-    for (int i = 0; i <= gridSize; i++) {
-      canvas.drawLine(
-        Offset(i * cellSize, 0),
-        Offset(i * cellSize, size.height),
-        gridPaint,
-      );
-      canvas.drawLine(
-        Offset(0, i * cellSize),
-        Offset(size.width, i * cellSize),
-        gridPaint,
-      );
-    }
   }
 
   @override
