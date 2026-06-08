@@ -237,70 +237,86 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
         Container(
           color: Colors.white,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // 歷史回溯按鈕
-              IconButton(
+              TextButton.icon(
                 onPressed: _showHistoryDialog,
                 icon: const Icon(
                   Icons.history_toggle_off_rounded,
                   color: Colors.orangeAccent,
                 ),
-                tooltip: '查看時光縮時',
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: _isCooldown
-                      ? Colors.grey.shade200
-                      : AppColors.primaryBlue.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(
-                  _isCooldown ? '⏳ $_cooldownSeconds s' : '免費顏料就緒',
-                  style: TextStyle(
-                    color: _isCooldown ? Colors.grey : AppColors.primaryBlue,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '💧 x $_currentPaintDrops',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                  color: Colors.blueAccent,
-                ),
-              ),
-              const SizedBox(width: 12),
-              ElevatedButton.icon(
-                onPressed: _isBuying ? null : _showPurchaseDialog,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryBlue,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                icon: _isBuying
-                    ? const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : const Text('🪙', style: TextStyle(fontSize: 12)),
                 label: const Text(
-                  '買 10 滴',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  '時光縮時',
+                  style: TextStyle(
+                    color: Colors.orangeAccent,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
+              ),
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _isCooldown
+                          ? Colors.grey.shade200
+                          : AppColors.primaryBlue.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      _isCooldown ? '⏳ $_cooldownSeconds s' : '免費顏料就緒',
+                      style: TextStyle(
+                        color: _isCooldown
+                            ? Colors.grey
+                            : AppColors.primaryBlue,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '💧 x $_currentPaintDrops',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: Colors.blueAccent,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ElevatedButton.icon(
+                    onPressed: _isBuying ? null : _showPurchaseDialog,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryBlue,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    icon: _isBuying
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Text('🪙', style: TextStyle(fontSize: 12)),
+                    label: const Text(
+                      '買 10 滴',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -351,6 +367,8 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                         ? constraints.maxWidth
                         : constraints.maxHeight;
                     return InteractiveViewer(
+                      minScale: 0.1,
+                      maxScale: 50,
                       child: GestureDetector(
                         onTapUp: (details) => _onCanvasTap(
                           details,
@@ -598,6 +616,20 @@ class CanvasPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final double cellSize = size.width / gridSize;
+
+    final Paint gridPaint = Paint()
+      ..color = Colors.grey.withOpacity(0.3)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.5;
+
+    for (int i = 0; i <= gridSize; i++) {
+      double pos = i * cellSize;
+      // 畫垂直線
+      canvas.drawLine(Offset(pos, 0), Offset(pos, size.height), gridPaint);
+      // 畫水平線
+      canvas.drawLine(Offset(0, pos), Offset(size.width, pos), gridPaint);
+    }
+
     final Paint paint = Paint()..style = PaintingStyle.fill;
 
     pixelMap.forEach((key, color) {
