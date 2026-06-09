@@ -174,6 +174,7 @@ class _RadioWidgetState extends State<RadioWidget>
         bitRate: 64000,
         sampleRate: 44100,
         numChannels: 1,
+        autoGain: true,
       );
 
       await _audioRecorder.start(config, path: _recordFilePath!);
@@ -220,7 +221,7 @@ class _RadioWidgetState extends State<RadioWidget>
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 380,
+      height: 420, // 🌟 稍微把高度拉高到 420，騰出放文字的空間
       padding: const EdgeInsets.all(24.0),
       decoration: const BoxDecoration(
         color: Color(0xFF2C2C2C),
@@ -228,6 +229,18 @@ class _RadioWidgetState extends State<RadioWidget>
       ),
       child: Column(
         children: [
+          // 🌟 新增這段情境說明文字
+          const Text(
+            '這是一台舊世界的收音機，\n會收到來自世界各地的聲音，也可能只有噪音、\n每天使用次數有限，小心使用過熱',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white54, // 廢土風稍微暗一點的字體
+              fontSize: 13,
+              height: 1.5, // 增加行距讓排版更好看
+            ),
+          ),
+          const SizedBox(height: 16), // 與下方的頻率面板保持距離
+
           Container(
             height: 120,
             width: double.infinity,
