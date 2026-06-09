@@ -71,6 +71,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   int _dimensionalSecondsLeft = 0;
   Timer? _dimensionalTimer;
 
+  late Route _currentRoute;
+
   @override
   void initState() {
     super.initState();
@@ -103,6 +105,25 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         if (mounted) setState(() => _hasMascotBuff = false);
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 捕捉當前頁面路由
+    _currentRoute = ModalRoute.of(context)!;
+  }
+
+  // 安全退出方法
+  void _exitSafely() {
+    if (mounted) {
+      // 第一步：一直 pop，直到目前的頁面變回 ChatRoomPage 為止 (這會強制關閉所有 Dialog 與 BottomSheet)
+      Navigator.of(context).popUntil((route) => route == _currentRoute);
+      // 第二步：退出 ChatRoomPage 自己，回到 MyHousesPage 或主畫面
+      if (Navigator.canPop(context)) {
+        Navigator.of(context).pop();
+      }
+    }
   }
 
   void _loadStream() {
@@ -146,8 +167,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.of(context).pop();
-              Navigator.of(context).pop();
+              _exitSafely();
             },
             child: const Text(
               '確認',
@@ -199,9 +219,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
           if (_outOfRangeCountdown <= 0) {
             timer.cancel();
-            if (Navigator.canPop(context)) {
-              Navigator.of(context).pop();
-            }
+            _exitSafely();
           }
         });
       }
