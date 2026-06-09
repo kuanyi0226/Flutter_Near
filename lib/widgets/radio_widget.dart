@@ -97,13 +97,42 @@ class _RadioWidgetState extends State<RadioWidget>
       _isPlaying = false;
     }
 
+    // Knob center coordinates (Size is 80x80, so center is at 40, 40)
+    const double centerX = 40.0;
+    const double centerY = 40.0;
+
+    // Current and previous finger positions relative to the widget
+    final Offset currentPosition = details.localPosition;
+    final Offset previousPosition = currentPosition - details.delta;
+
+    // Calculate absolute angles using atan2
+    final double currentAngle = atan2(
+      currentPosition.dy - centerY,
+      currentPosition.dx - centerX,
+    );
+    final double previousAngle = atan2(
+      previousPosition.dy - centerY,
+      previousPosition.dx - centerX,
+    );
+
+    // Calculate the difference in angle
+    double deltaAngle = currentAngle - previousAngle;
+
+    // Handle the boundary wrap-around at -pi / pi to prevent jumping
+    if (deltaAngle > pi) {
+      deltaAngle -= 2 * pi;
+    } else if (deltaAngle < -pi) {
+      deltaAngle += 2 * pi;
+    }
+
     setState(() {
-      // 🌟 旋鈕變順暢：提高靈敏度，往左就往左，往右就往右
-      _knobRotation += details.delta.dx * 0.03;
-      _tuningProgress += details.delta.dx.abs();
+      // Add the true rotation delta
+      _knobRotation += deltaAngle;
+      // Convert angular movement into tuning progress
+      _tuningProgress += (deltaAngle.abs() * 100);
     });
 
-    // 降低觸發門檻讓轉台更即時
+    // Trigger radio tuning when progress reaches the threshold
     if (_tuningProgress > 250) {
       _tuningProgress = 0;
       _tuneRadio();
@@ -231,7 +260,7 @@ class _RadioWidgetState extends State<RadioWidget>
         children: [
           // 🌟 新增這段情境說明文字
           const Text(
-            '這是一台舊世界的收音機，\n會收到來自世界各地的聲音，也可能只有噪音、\n每天使用次數有限，小心使用過熱',
+            '這是一台舊世界的收音機，\n會收到來自世界各地的聲音，也可能只有噪音，\n每天使用次數有限，小心使用過熱',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.white54, // 廢土風稍微暗一點的字體
@@ -265,16 +294,28 @@ class _RadioWidgetState extends State<RadioWidget>
                   ),
                 ),
 
+                // Red tuning needle (Moves horizontally left and right)
                 Positioned(
-                  bottom: -10,
-                  child: Transform.rotate(
-                    // 🌟 物理優化：使用 sin() 讓指針完美地左右來回掃描，絕不會整根翻轉過去
-                    angle: sin(_knobRotation) * 0.7,
-                    alignment: Alignment.bottomCenter,
+                  bottom: 10,
+                  left: 20,
+                  right: 20,
+                  child: Align(
+                    // Map the infinite knob rotation to a -1.0 to 1.0 horizontal translation
+                    alignment: Alignment(sin(_knobRotation), 0.0),
                     child: Container(
                       width: 2,
-                      height: 80,
-                      color: Colors.redAccent,
+                      height: 70,
+                      decoration: const BoxDecoration(
+                        color: Colors.redAccent,
+                        // Added a subtle glow effect for the post-apocalyptic vibe
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.red,
+                            blurRadius: 4,
+                            spreadRadius: 1,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -407,7 +448,7 @@ class _RadioWidgetState extends State<RadioWidget>
           ),
           const SizedBox(height: 8),
           const Text(
-            '長按發送語音留言 (最高 5 秒)',
+            '長按發送語音留言 (最長 5 秒)',
             style: TextStyle(color: Colors.white54, fontSize: 12),
           ),
         ],
