@@ -123,6 +123,29 @@ class AchievementList {
         ),
       ],
     ),
+    'coffee_leave_count': AchievementConfig(
+      id: 'coffee_leave_count',
+      title: '苦澀與溫柔',
+      descriptionPrefix: '在咖啡廳拉花並留下 ',
+      descriptionSuffix: ' 杯咖啡',
+      tiers: [
+        AchievementTier(
+          targetProgress: 15,
+          rewardCoin: 25,
+          rewardTitle: '第一口暖意',
+        ),
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 50,
+          rewardTitle: '咖啡信使',
+        ),
+        AchievementTier(
+          targetProgress: 500,
+          rewardCoin: 100,
+          rewardTitle: '相遇調飲師',
+        ),
+      ],
+    ),
   };
 }
 

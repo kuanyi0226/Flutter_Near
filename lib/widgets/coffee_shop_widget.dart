@@ -6,6 +6,7 @@ import 'dart:math' as math; // 🌟 新增數學計算
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../materials/app_data.dart';
+import '../services/achievement_service.dart';
 import '../services/coffee_shop_service.dart';
 
 // ==========================================
@@ -168,6 +169,10 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
       );
 
       if (mounted) {
+        AchievementService.trackProgress(
+          achievementId: 'coffee_leave_count',
+          count: 1,
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('你將這杯特調留在了吧台上，將這份溫暖傳給下一位過客。'),
