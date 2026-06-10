@@ -41,7 +41,8 @@ class CoffeeShopWidget extends StatefulWidget {
   State<CoffeeShopWidget> createState() => _CoffeeShopWidgetState();
 }
 
-class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
+class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
+    with TickerProviderStateMixin {
   late CoffeeShopService _coffeeService;
   bool _isDrawing = false;
   bool _isViewing = false;
@@ -49,10 +50,35 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
   String? _viewingCoffeeId;
   final DrawingController _drawController = DrawingController();
 
+  late AnimationController _drinkAnimController;
+  late Animation<double> _liquidScaleAnimation;
+  late Animation<double> _liquidOpacityAnimation;
+  bool _isDrinkingProcess = false;
+
   @override
   void initState() {
     super.initState();
     _coffeeService = CoffeeShopService(stationId: widget.stationId);
+
+    _drinkAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    );
+    _liquidScaleAnimation = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _drinkAnimController, curve: Curves.easeInCubic),
+    );
+    _liquidOpacityAnimation = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: _drinkAnimController,
+        curve: const Interval(0.6, 1.0, curve: Curves.easeOut),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _drinkAnimController.dispose();
+    super.dispose();
   }
 
   // 🛒 嚴謹購買自助咖啡
@@ -69,6 +95,9 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
       );
       return;
     }
+
+    // 🌟 效能/安全修復：在 await 之前先快取 ScaffoldMessenger
+    final messenger = ScaffoldMessenger.of(context);
 
     final bool? confirm = await showDialog<bool>(
       context: context,
@@ -108,7 +137,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
       final remainingCoins = await _coffeeService.deductCoin(user.uid, price);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           SnackBar(
             content: Text('購買成功！獲得專屬拉花特調 (剩餘站緣幣: $remainingCoins)'),
             backgroundColor: Colors.green,
@@ -119,12 +148,14 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
         setState(() {
           _isDrawing = true;
           _isViewing = false;
+          _isDrinkingProcess = false;
           _drawController.clear();
+          _drinkAnimController.reset();
         });
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceAll('Exception: ', '')),
             backgroundColor: Colors.redAccent,
@@ -136,15 +167,18 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
 
   // 📤 留下咖啡
   Future<void> _leaveCoffee() async {
-    if (_drawController.points.isEmpty) return;
+    if (_drawController.points.isEmpty || _isDrinkingProcess) return;
     final user = AppData.stationUser;
     if (user == null) return;
+
+    // 🌟 效能/安全修復：在 await 之前先快取 ScaffoldMessenger
+    final messenger = ScaffoldMessenger.of(context);
 
     try {
       bool isFull = await _coffeeService.isTableFull();
       if (isFull) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          messenger.showSnackBar(
             SnackBar(
               content: Text(
                 '吧台已經放滿 ${CoffeeShopMenu.maxTableCapacity} 杯了！\n請先喝掉現有的咖啡才能放置新的。',
@@ -173,7 +207,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
           achievementId: 'coffee_leave_count',
           count: 1,
         );
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           const SnackBar(
             content: Text('你將這杯特調留在了吧台上，將這份溫暖傳給下一位過客。'),
             backgroundColor: Colors.brown,
@@ -186,28 +220,50 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
     }
   }
 
-  // ☕ 喝掉咖啡
+  // ☕ 喝掉咖啡 (🌟 安全修復版)
   Future<void> _drinkCoffee(bool isMine) async {
-    if (!isMine && _viewingCoffeeId != null) {
-      await _coffeeService.drinkOthersCoffee(_viewingCoffeeId!);
-    }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('品嚐了一杯溫暖的咖啡... 精神好多了。'),
-          backgroundColor: Colors.orange,
-        ),
-      );
-      setState(() {
-        _isDrawing = false;
-        _isViewing = false;
-        _drawController.clear();
-        _viewingCoffeeId = null;
-      });
+    if (_isDrinkingProcess) return;
+    setState(() {
+      _isDrinkingProcess = true;
+    });
+
+    // 🌟 效能/安全修復：在 await 之前先快取 ScaffoldMessenger
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      // 🌟 加上 .orCancel 防止玩家在播放動畫時退出頁面而崩潰
+      await _drinkAnimController.forward().orCancel;
+
+      if (!isMine && _viewingCoffeeId != null) {
+        await _coffeeService.drinkOthersCoffee(_viewingCoffeeId!);
+      }
+
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('品嚐了一杯溫暖的咖啡... 精神好多了。'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        setState(() {
+          _isDrawing = false;
+          _isViewing = false;
+          _isDrinkingProcess = false;
+          _drawController.clear();
+          _viewingCoffeeId = null;
+        });
+        _drinkAnimController.reset();
+      }
+    } on TickerCanceled {
+      // 動畫在播放時 Widget 被銷毀了 (玩家提早退出)，安全忽略錯誤
+    } catch (e) {
+      debugPrint("喝咖啡發生錯誤: $e");
     }
   }
 
   void _openOthersCoffee(DocumentSnapshot doc) {
+    if (_isDrinkingProcess) return;
+
     final data = doc.data() as Map<String, dynamic>;
     final String artJson = data['artJson'] ?? '[]';
     final List<dynamic> decoded = jsonDecode(artJson);
@@ -318,7 +374,6 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                 if (!snapshot.hasData) return const SizedBox();
                 final coffees = snapshot.data!.docs;
 
-                // ✅ 一次解析所有 artJson，不在 widget build 裡重複 decode
                 final List<_CoffeeData> coffeeDataList = coffees.map((doc) {
                   final data = doc.data() as Map<String, dynamic>;
                   final String artJson = data['artJson'] ?? '[]';
@@ -348,7 +403,6 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                       children: coffeeDataList.map((coffeeData) {
                         return GestureDetector(
                           onTap: () => _openOthersCoffee(coffeeData.doc),
-                          // ✅ 用輕量 widget 取代原本在 build 裡直接呼叫的 method
                           child: _MiniCoffeeCup(points: coffeeData.points),
                         );
                       }).toList(),
@@ -496,35 +550,51 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
               ),
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
-                child: ClipOval(
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      gradient: RadialGradient(
-                        colors: [Color(0xFF4E342E), Color(0xFF261410)],
-                        center: Alignment(-0.2, -0.2),
-                        radius: 0.8,
+                child: AnimatedBuilder(
+                  animation: _drinkAnimController,
+                  builder: (context, child) {
+                    return Transform.scale(
+                      scale: _liquidScaleAnimation.value,
+                      child: Opacity(
+                        opacity: _liquidOpacityAnimation.value,
+                        child: child,
                       ),
-                    ),
-                    child: GestureDetector(
-                      onPanUpdate: _isDrawing
-                          ? (details) =>
-                                _drawController.addPoint(details.localPosition)
-                          : null,
-                      onPanEnd: _isDrawing
-                          ? (details) => _drawController.addPoint(null)
-                          : null,
-                      child: AnimatedBuilder(
-                        animation: _drawController,
-                        builder: (context, child) {
-                          return CustomPaint(
-                            painter: LatteArtPainter(
-                              points: _drawController.points,
-                              scaleX: 1.0,
-                              scaleY: 1.0,
-                            ),
-                            size: const Size(double.infinity, double.infinity),
-                          );
-                        },
+                    );
+                  },
+                  child: ClipOval(
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        gradient: RadialGradient(
+                          colors: [Color(0xFF4E342E), Color(0xFF261410)],
+                          center: Alignment(-0.2, -0.2),
+                          radius: 0.8,
+                        ),
+                      ),
+                      child: GestureDetector(
+                        onPanUpdate: (_isDrawing && !_isDrinkingProcess)
+                            ? (details) => _drawController.addPoint(
+                                details.localPosition,
+                              )
+                            : null,
+                        onPanEnd: (_isDrawing && !_isDrinkingProcess)
+                            ? (details) => _drawController.addPoint(null)
+                            : null,
+                        child: AnimatedBuilder(
+                          animation: _drawController,
+                          builder: (context, child) {
+                            return CustomPaint(
+                              painter: LatteArtPainter(
+                                points: _drawController.points,
+                                scaleX: 1.0,
+                                scaleY: 1.0,
+                              ),
+                              size: const Size(
+                                double.infinity,
+                                double.infinity,
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -542,7 +612,9 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
               children: [
                 if (_isDrawing)
                   OutlinedButton.icon(
-                    onPressed: _drawController.clear,
+                    onPressed: _isDrinkingProcess
+                        ? null
+                        : _drawController.clear,
                     icon: const Icon(Icons.refresh, color: Colors.white),
                     label: const Text(
                       '重拉',
@@ -550,7 +622,9 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                     ),
                   ),
                 ElevatedButton.icon(
-                  onPressed: () => _drinkCoffee(_isDrawing),
+                  onPressed: _isDrinkingProcess
+                      ? null
+                      : () => _drinkCoffee(_isDrawing),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.brown.shade700,
                     foregroundColor: Colors.white,
@@ -560,7 +634,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                 ),
                 if (_isDrawing)
                   ElevatedButton.icon(
-                    onPressed: _leaveCoffee,
+                    onPressed: _isDrinkingProcess ? null : _leaveCoffee,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.amber.shade700,
                       foregroundColor: Colors.black,
@@ -570,10 +644,12 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                   ),
                 if (_isViewing)
                   OutlinedButton.icon(
-                    onPressed: () => setState(() {
-                      _isViewing = false;
-                      _drawController.clear();
-                    }),
+                    onPressed: _isDrinkingProcess
+                        ? null
+                        : () => setState(() {
+                            _isViewing = false;
+                            _drawController.clear();
+                          }),
                     icon: const Icon(Icons.close, color: Colors.white70),
                     label: const Text(
                       '放回桌上',
@@ -599,7 +675,7 @@ class _CoffeeData {
 }
 
 // ==========================================
-// ☕ 迷你咖啡杯 Widget（輕量渲染，不使用 blur）
+// ☕ 迷你咖啡杯 Widget
 // ==========================================
 class _MiniCoffeeCup extends StatelessWidget {
   final List<Offset?> points;
@@ -670,7 +746,6 @@ class _MiniCoffeeCup extends StatelessWidget {
                       colors: [Color(0xFF4E342E), Color(0xFF261410)],
                     ),
                   ),
-                  // ✅ 迷你杯專用輕量 Painter，無任何 blur
                   child: CustomPaint(
                     painter: MiniLatteArtPainter(points: points),
                     size: const Size(double.infinity, double.infinity),
@@ -686,7 +761,7 @@ class _MiniCoffeeCup extends StatelessWidget {
 }
 
 // ==========================================
-// 🖌️ 寫實液體流動拉花繪圖引擎（完整版，用於大畫布，完全不動）
+// 🖌️ 寫實液體流動拉花繪圖引擎
 // ==========================================
 class LatteArtPainter extends CustomPainter {
   final List<Offset?> points;
@@ -707,7 +782,6 @@ class LatteArtPainter extends CustomPainter {
       canvas.scale(scaleX, scaleY);
     }
 
-    // 🌟 1. 底層暈染畫筆 (較寬、軟、高度模糊)
     Paint foamBasePaint = Paint()
       ..color = const Color(0xFFFFF8E1).withOpacity(0.6)
       ..strokeCap = StrokeCap.round
@@ -715,7 +789,6 @@ class LatteArtPainter extends CustomPainter {
       ..style = PaintingStyle.fill
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0);
 
-    // 🌟 2. 上層濃稠畫筆 (較窄、輕度模糊)
     Paint foamCorePaint = Paint()
       ..color = const Color(0xFFFFFFFF).withOpacity(0.95)
       ..strokeCap = StrokeCap.round
@@ -785,12 +858,12 @@ class LatteArtPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant LatteArtPainter oldDelegate) {
-    return true; // 交由 AnimatedBuilder 精準控制重繪
+    return true;
   }
 }
 
 // ==========================================
-// 🖌️ 迷你拉花繪圖引擎（輕量版，用於吧台預覽，無 blur）
+// 🖌️ 迷你拉花繪圖引擎
 // ==========================================
 class MiniLatteArtPainter extends CustomPainter {
   final List<Offset?> points;
@@ -801,14 +874,11 @@ class MiniLatteArtPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (points.isEmpty) return;
 
-    // 縮放至迷你杯尺寸
     canvas.scale(41.0 / 268.0, 14.0 / 268.0);
 
-    // ✅ 無任何 blur，單一 stroke 畫筆，GPU 負擔極低
     final Paint paint = Paint()
       ..color = const Color(0xFFFFFFFF).withOpacity(0.88)
-      ..strokeWidth =
-          5.0 // 稍粗，縮放後視覺上約 1px，清晰可見
+      ..strokeWidth = 5.0
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
