@@ -54,6 +54,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
   late Animation<double> _liquidScaleAnimation;
   late Animation<double> _liquidOpacityAnimation;
   bool _isDrinkingProcess = false;
+  bool _isLeavingProcess = false;
 
   @override
   void initState() {
@@ -167,9 +168,20 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
 
   // 📤 留下咖啡
   Future<void> _leaveCoffee() async {
-    if (_drawController.points.isEmpty || _isDrinkingProcess) return;
+    if (_drawController.points.isEmpty ||
+        _isDrinkingProcess ||
+        _isLeavingProcess)
+      return;
+
+    setState(() {
+      _isLeavingProcess = true;
+    });
+
     final user = AppData.stationUser;
-    if (user == null) return;
+    if (user == null) {
+      setState(() => _isLeavingProcess = false);
+      return;
+    }
 
     // 🌟 效能/安全修復：在 await 之前先快取 ScaffoldMessenger
     final messenger = ScaffoldMessenger.of(context);
@@ -186,6 +198,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
               backgroundColor: Colors.redAccent,
             ),
           );
+          setState(() => _isLeavingProcess = false);
         }
         return;
       }
@@ -213,10 +226,16 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
             backgroundColor: Colors.brown,
           ),
         );
-        setState(() => _isDrawing = false);
+        setState(() {
+          _isDrawing = false;
+          _isLeavingProcess = false;
+        });
       }
     } catch (e) {
       debugPrint("留下咖啡失敗: $e");
+      if (mounted) {
+        setState(() => _isLeavingProcess = false);
+      }
     }
   }
 
@@ -520,7 +539,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
           ),
           const SizedBox(height: 10),
           Text(
-            _isViewing ? '喝掉它，或是將它留在桌上' : '用手指輕輕繪製，奶泡將如液體般有機流動',
+            _isViewing ? '喝掉它，或是將它留在桌上' : '用手指輕輕繪製，奶泡將絲滑流動',
             style: const TextStyle(color: Colors.white70, fontSize: 12),
           ),
 
@@ -622,7 +641,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
                     ),
                   ),
                 ElevatedButton.icon(
-                  onPressed: _isDrinkingProcess
+                  onPressed: _isDrinkingProcess || _isLeavingProcess
                       ? null
                       : () => _drinkCoffee(_isDrawing),
                   style: ElevatedButton.styleFrom(
@@ -634,7 +653,9 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
                 ),
                 if (_isDrawing)
                   ElevatedButton.icon(
-                    onPressed: _isDrinkingProcess ? null : _leaveCoffee,
+                    onPressed: (_isDrinkingProcess || _isLeavingProcess)
+                        ? null
+                        : _leaveCoffee,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.amber.shade700,
                       foregroundColor: Colors.black,
