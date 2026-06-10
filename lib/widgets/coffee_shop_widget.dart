@@ -2,7 +2,7 @@
 
 import 'dart:convert';
 import 'dart:ui';
-import 'dart:math' as math; // 🌟 新增數學計算
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../materials/app_data.dart';
@@ -270,7 +270,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                   ),
                 ),
                 Text(
-                  '來杯熱咖啡，歇會兒吧',
+                  '來杯熱咖啡，休息一下吧',
                   style: TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               ],
@@ -318,6 +318,19 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                 if (!snapshot.hasData) return const SizedBox();
                 final coffees = snapshot.data!.docs;
 
+                // ✅ 一次解析所有 artJson，不在 widget build 裡重複 decode
+                final List<_CoffeeData> coffeeDataList = coffees.map((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  final String artJson = data['artJson'] ?? '[]';
+                  final List<dynamic> decoded = jsonDecode(artJson);
+                  final List<Offset?> points = decoded.map((p) {
+                    if (p == null) return null;
+                    final map = p as Map<String, dynamic>;
+                    return Offset(map['x'].toDouble(), map['y'].toDouble());
+                  }).toList();
+                  return _CoffeeData(doc: doc, points: points);
+                }).toList();
+
                 return Column(
                   children: [
                     const SizedBox(height: 30),
@@ -332,12 +345,11 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       crossAxisAlignment: CrossAxisAlignment.end,
-                      children: coffees.map((doc) {
+                      children: coffeeDataList.map((coffeeData) {
                         return GestureDetector(
-                          onTap: () => _openOthersCoffee(doc),
-                          child: _buildMini3DCoffeeCup(
-                            (doc.data() as Map)['artJson'] ?? '[]',
-                          ),
+                          onTap: () => _openOthersCoffee(coffeeData.doc),
+                          // ✅ 用輕量 widget 取代原本在 build 裡直接呼叫的 method
+                          child: _MiniCoffeeCup(points: coffeeData.points),
                         );
                       }).toList(),
                     ),
@@ -434,93 +446,6 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
             const SizedBox(width: 16),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildMini3DCoffeeCup(String artJson) {
-    final List<dynamic> decoded = jsonDecode(artJson);
-    List<Offset?> parsedArt = decoded.map((p) {
-      if (p == null) return null;
-      final map = p as Map<String, dynamic>;
-      return Offset(map['x'].toDouble(), map['y'].toDouble());
-    }).toList();
-
-    return SizedBox(
-      width: 60,
-      height: 45,
-      child: Stack(
-        alignment: Alignment.bottomCenter,
-        children: [
-          Positioned(
-            right: 0,
-            top: 10,
-            child: Container(
-              width: 18,
-              height: 22,
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.white, width: 3),
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-          ),
-          Container(
-            width: 45,
-            height: 35,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [
-                  Color(0xFFFFFFFF),
-                  Color(0xFFB0BEC5),
-                  Color(0xFF78909C),
-                ],
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-              ),
-              borderRadius: const BorderRadius.vertical(
-                bottom: Radius.circular(22),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.6),
-                  blurRadius: 5,
-                  offset: const Offset(-2, 4),
-                ),
-              ],
-            ),
-          ),
-          Positioned(
-            top: 0,
-            child: Container(
-              width: 45,
-              height: 18,
-              decoration: BoxDecoration(
-                color: const Color(0xFFECEFF1),
-                shape: BoxShape.rectangle,
-                borderRadius: BorderRadius.circular(50),
-              ),
-              padding: const EdgeInsets.all(2.0),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(50),
-                child: Container(
-                  decoration: const BoxDecoration(
-                    gradient: RadialGradient(
-                      colors: [Color(0xFF4E342E), Color(0xFF261410)],
-                    ),
-                  ),
-                  child: CustomPaint(
-                    painter: LatteArtPainter(
-                      points: parsedArt,
-                      scaleX: 41.0 / 268.0,
-                      scaleY: 14.0 / 268.0,
-                    ),
-                    size: const Size(double.infinity, double.infinity),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -665,7 +590,103 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget> {
 }
 
 // ==========================================
-// 🖌️ 寫實液體流動拉花繪圖引擎
+// 內部資料結構
+// ==========================================
+class _CoffeeData {
+  final DocumentSnapshot doc;
+  final List<Offset?> points;
+  const _CoffeeData({required this.doc, required this.points});
+}
+
+// ==========================================
+// ☕ 迷你咖啡杯 Widget（輕量渲染，不使用 blur）
+// ==========================================
+class _MiniCoffeeCup extends StatelessWidget {
+  final List<Offset?> points;
+
+  const _MiniCoffeeCup({required this.points});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 60,
+      height: 45,
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          Positioned(
+            right: 0,
+            top: 10,
+            child: Container(
+              width: 18,
+              height: 22,
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.white, width: 3),
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+          Container(
+            width: 45,
+            height: 35,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [
+                  Color(0xFFFFFFFF),
+                  Color(0xFFB0BEC5),
+                  Color(0xFF78909C),
+                ],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(22),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.6),
+                  blurRadius: 5,
+                  offset: const Offset(-2, 4),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            top: 0,
+            child: Container(
+              width: 45,
+              height: 18,
+              decoration: BoxDecoration(
+                color: const Color(0xFFECEFF1),
+                shape: BoxShape.rectangle,
+                borderRadius: BorderRadius.circular(50),
+              ),
+              padding: const EdgeInsets.all(2.0),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(50),
+                child: Container(
+                  decoration: const BoxDecoration(
+                    gradient: RadialGradient(
+                      colors: [Color(0xFF4E342E), Color(0xFF261410)],
+                    ),
+                  ),
+                  // ✅ 迷你杯專用輕量 Painter，無任何 blur
+                  child: CustomPaint(
+                    painter: MiniLatteArtPainter(points: points),
+                    size: const Size(double.infinity, double.infinity),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ==========================================
+// 🖌️ 寫實液體流動拉花繪圖引擎（完整版，用於大畫布，完全不動）
 // ==========================================
 class LatteArtPainter extends CustomPainter {
   final List<Offset?> points;
@@ -687,28 +708,20 @@ class LatteArtPainter extends CustomPainter {
     }
 
     // 🌟 1. 底層暈染畫筆 (較寬、軟、高度模糊)
-    // 模擬奶泡開散到咖啡液面下的暈染層
     Paint foamBasePaint = Paint()
-      ..color = const Color(0xFFFFF8E1)
-          .withOpacity(0.6) // 象牙白、半透明
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle
-          .fill // 🌟 改用填充模式，堆疊有機形狀
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0); // 🌟 重度模糊
-
-    // 🌟 2. 上層濃稠畫筆 (較窄、 firmer、輕度模糊)
-    // 模擬剛倒下去、浮在表面較為濃稠的奶泡核心
-    Paint foamCorePaint = Paint()
-      ..color = const Color(0xFFFFFFFF)
-          .withOpacity(0.95) // 純白、不透明
+      ..color = const Color(0xFFFFF8E1).withOpacity(0.6)
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.fill
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.8); // 輕度模糊
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0);
 
-    // 🌟 核心：液體流動渲染邏輯
-    // 不再使用 Path 畫硬線，而是「堆疊一連串具有方向性的有機奶泡單元」
+    // 🌟 2. 上層濃稠畫筆 (較窄、輕度模糊)
+    Paint foamCorePaint = Paint()
+      ..color = const Color(0xFFFFFFFF).withOpacity(0.95)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.fill
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.8);
 
     Offset? lastPoint;
 
@@ -716,62 +729,33 @@ class LatteArtPainter extends CustomPainter {
       final currentPoint = points[i];
 
       if (currentPoint == null) {
-        lastPoint = null; // 斷筆
+        lastPoint = null;
         continue;
       }
 
-      // 如果有上一點，計算滑動的角度與方向
       if (lastPoint != null) {
         final double dx = currentPoint.dx - lastPoint.dx;
         final double dy = currentPoint.dy - lastPoint.dy;
 
-        // 🌟 3D 拉花魔法：動態開散算法
-        // 我們不在每一點畫圓，而是根據滑動方向畫一個「水滴狀 (Teardrop)」或「有機花瓣狀」的 Path。
-        // 這模擬了奶泡倒下去時被液體張力拉扯、有機開散的過程。
+        final double angle = math.atan2(dy, dx);
+        final double distance = math.sqrt(dx * dx + dy * dy);
 
-        final double angle = math.atan2(dy, dx); // 計算滑動角度
-        final double distance = math.sqrt(dx * dx + dy * dy); // 滑動距離
-
-        // 🌟 有機奶泡單元路徑構建
         Path foamUnitPath = Path();
 
-        // 基本形狀參數
-        double unitWidth = 12.0; // 奶泡單元的基礎寬度
-        double unitLength = distance * 1.2; // 奶泡單元的長度與滑動距離連動，模擬拉扯感
-
-        // 限制單元大小，防止滑動太快時形狀過大
+        double unitWidth = 12.0;
+        double unitLength = distance * 1.2;
         unitLength = unitLength.clamp(unitWidth * 1.0, unitWidth * 2.5);
 
-        // 🌟 構建具有方向性、斜視角的有機水滴路徑
-        // 這是一個 2D 橢圓形，沿著 dx, dy 進行旋轉與壓扁，形成拉花特有的有機水滴。
-
-        // 使用 Bezier 曲線構建有機橢圓
-        // 這裡需要手刻一個斜視角的橢圓 (或稱做舊時代的「水滴」)
         final double cosAngle = math.cos(angle);
         final double sinAngle = math.sin(angle);
 
-        // 構建一個有機形狀 Path (例如：16x16 的有機橢圓)
-        // 並將其原點移至 currentPoint
-
-        // 簡單的 3D 模擬橢圓 (斜視角)：長度是 dx, dy 方向，寬度是 perpendicular 方向
-
-        // 計算垂直於角度的方向向量
         final double perpX = -sinAngle;
         final double perpY = cosAngle;
 
-        // 🌟 堆疊雙層奶泡路徑 (創造層次與暈染)
-        // 我們將同一串有機 Path 用不同的畫筆畫兩次，創造出內濃外淡的寫實液體融合感
+        canvas.save();
+        canvas.translate(currentPoint.dx, currentPoint.dy);
+        canvas.rotate(angle);
 
-        // 🌟 繪製單個「奶泡單元」 (花瓣/水滴)
-        // 為了極致效能，我們不用 Path 堆疊幾百個 Path (這會爆炸)，
-        // 而是直接在 canvas 上 draw 橢圓，手機 GPU 渲染這個最快。
-
-        canvas.save(); // 🌟 保存狀態
-        canvas.translate(currentPoint.dx, currentPoint.dy); // 將畫布原點移至該點
-        canvas.rotate(angle); // 旋轉畫布至滑動方向
-
-        // 在本地座標 (0,0) 繪製有機水滴 (用橢圓模擬)
-        // 🌟 底層暈染單元 (較大、高度模糊)
         canvas.drawOval(
           Rect.fromCenter(
             center: const Offset(0, 0),
@@ -780,7 +764,6 @@ class LatteArtPainter extends CustomPainter {
           ),
           foamBasePaint,
         );
-        // 🌟 上層濃稠單元 (較小、中心濃)
         canvas.drawOval(
           Rect.fromCenter(
             center: const Offset(0, 0),
@@ -790,9 +773,8 @@ class LatteArtPainter extends CustomPainter {
           foamCorePaint,
         );
 
-        canvas.restore(); // 🌟 還原畫布
+        canvas.restore();
       } else {
-        // 第一筆或斷筆後的第一點，畫一個圓形奶滴即可
         canvas.drawCircle(currentPoint, 7.0, foamBasePaint);
         canvas.drawCircle(currentPoint, 4.0, foamCorePaint);
       }
@@ -804,5 +786,54 @@ class LatteArtPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant LatteArtPainter oldDelegate) {
     return true; // 交由 AnimatedBuilder 精準控制重繪
+  }
+}
+
+// ==========================================
+// 🖌️ 迷你拉花繪圖引擎（輕量版，用於吧台預覽，無 blur）
+// ==========================================
+class MiniLatteArtPainter extends CustomPainter {
+  final List<Offset?> points;
+
+  const MiniLatteArtPainter({required this.points});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) return;
+
+    // 縮放至迷你杯尺寸
+    canvas.scale(41.0 / 268.0, 14.0 / 268.0);
+
+    // ✅ 無任何 blur，單一 stroke 畫筆，GPU 負擔極低
+    final Paint paint = Paint()
+      ..color = const Color(0xFFFFFFFF).withOpacity(0.88)
+      ..strokeWidth =
+          5.0 // 稍粗，縮放後視覺上約 1px，清晰可見
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    final Path path = Path();
+    bool penDown = false;
+
+    for (final point in points) {
+      if (point == null) {
+        penDown = false;
+        continue;
+      }
+      if (!penDown) {
+        path.moveTo(point.dx, point.dy);
+        penDown = true;
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant MiniLatteArtPainter oldDelegate) {
+    return oldDelegate.points != points;
   }
 }
