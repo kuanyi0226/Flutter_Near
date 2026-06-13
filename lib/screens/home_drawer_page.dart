@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:near/materials/app_data.dart';
 import 'package:near/screens/drawer/information_page.dart';
+import 'package:near/screens/drawer/mailbox_page.dart';
 import 'package:near/screens/drawer/my_achievements_page.dart';
 import 'package:intl/intl.dart';
 
@@ -91,6 +92,21 @@ class HomeDrawerPage extends StatelessWidget {
                   );
                 },
               ),
+              const SizedBox(height: 12),
+
+              // 信箱 Card
+              _DrawerCard(
+                icon: Icons.mail,
+                title: '信箱',
+                subtitle: '官方公告與私人郵件',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const MailboxPage()),
+                  );
+                },
+              ),
+
               const SizedBox(height: 12),
 
               // 更多資訊 Card

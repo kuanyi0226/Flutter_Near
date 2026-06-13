@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../materials/app_data.dart';
 import '../services/achievement_service.dart';
 import '../services/coffee_shop_service.dart';
+import '../services/mail_service.dart';
 
 // ==========================================
 // 🚀 高效能液體流動繪圖控制器
@@ -48,6 +49,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
   bool _isViewing = false;
   String? _viewingSenderName;
   String? _viewingCoffeeId;
+  String? _viewingSenderId; // thank you letter
   final DrawingController _drawController = DrawingController();
 
   late AnimationController _drinkAnimController;
@@ -239,28 +241,85 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
     }
   }
 
-  // ☕ 喝掉咖啡 (🌟 安全修復版)
+  // ☕ 喝掉咖啡 (🌟 加入回信系統與完美安全防護)
   Future<void> _drinkCoffee(bool isMine) async {
     if (_isDrinkingProcess) return;
-    setState(() {
-      _isDrinkingProcess = true;
-    });
+    setState(() => _isDrinkingProcess = true);
 
-    // 🌟 效能/安全修復：在 await 之前先快取 ScaffoldMessenger
+    // 🌟 絕對安全防護：將 Context 依賴元件全部提早提取，避免 await 導致崩潰
     final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    // 快取目標資訊，避免被重置
+    final String? targetCoffeeId = _viewingCoffeeId;
+    final String? targetUserId = _viewingSenderId;
+    final String? targetUserName = _viewingSenderName;
+    final String myName = AppData.stationUser?.userName ?? '過客';
 
     try {
-      // 🌟 加上 .orCancel 防止玩家在播放動畫時退出頁面而崩潰
+      // 1. 播放喝下去的動畫
       await _drinkAnimController.forward().orCancel;
 
-      if (!isMine && _viewingCoffeeId != null) {
-        await _coffeeService.drinkOthersCoffee(_viewingCoffeeId!);
+      // 2. 如果是別人的咖啡，處理感謝信邏輯
+      if (!isMine && targetCoffeeId != null && targetUserId != null) {
+        // 🌟 先從後端刪除這杯咖啡，防止其他人同時搶喝
+        await _coffeeService.drinkOthersCoffee(targetCoffeeId);
+
+        // 如果 Widget 沒被銷毀，彈出感謝信視窗
+        if (mounted) {
+          final TextEditingController textCtrl = TextEditingController();
+          final String? customMessage = await showDialog<String>(
+            context: context,
+            barrierDismissible: false, // 強制用戶點擊按鈕
+            builder: (ctx) => AlertDialog(
+              backgroundColor: const Color(0xFF3E2723),
+              title: Text(
+                '要給 $targetUserName 留句話嗎？',
+                style: const TextStyle(color: Colors.amber),
+              ),
+              content: TextField(
+                controller: textCtrl,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  hintText: '留空將發送預設感謝...',
+                  hintStyle: TextStyle(color: Colors.white38),
+                  enabledBorder: UnderlineInputBorder(
+                    borderSide: BorderSide(color: Colors.white24),
+                  ),
+                  focusedBorder: UnderlineInputBorder(
+                    borderSide: BorderSide(color: Colors.amber),
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, textCtrl.text),
+                  child: const Text(
+                    '寄出',
+                    style: TextStyle(
+                      color: Colors.amber,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+
+          // 調用我們寫好的郵件 Service 發送信件
+          await MailService.sendCoffeeThankYou(
+            targetUserId: targetUserId,
+            senderName: myName,
+            customMessage: customMessage,
+          );
+        }
       }
 
+      // 3. 完成後的 UI 收尾
       if (mounted) {
         messenger.showSnackBar(
           const SnackBar(
-            content: Text('品嚐了一杯溫暖的咖啡... 精神好多了。'),
+            content: Text('品嚐了一杯溫暖的咖啡，並將心意寄了出去...'),
             backgroundColor: Colors.orange,
           ),
         );
@@ -270,13 +329,17 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
           _isDrinkingProcess = false;
           _drawController.clear();
           _viewingCoffeeId = null;
+          _viewingSenderId = null; // 重置
         });
         _drinkAnimController.reset();
       }
     } on TickerCanceled {
-      // 動畫在播放時 Widget 被銷毀了 (玩家提早退出)，安全忽略錯誤
+      // 玩家在動畫期間退出頁面，安全忽略
     } catch (e) {
       debugPrint("喝咖啡發生錯誤: $e");
+      if (mounted) {
+        setState(() => _isDrinkingProcess = false);
+      }
     }
   }
 
@@ -297,6 +360,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
       _isViewing = true;
       _viewingSenderName = data['senderName'] ?? '神秘客';
       _viewingCoffeeId = doc.id;
+      _viewingSenderId = data['senderId'] ?? '';
     });
     _drawController.setPoints(parsedArt);
   }
