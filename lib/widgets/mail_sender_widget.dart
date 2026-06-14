@@ -258,7 +258,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
                           ),
                           const SizedBox(height: 16),
                           Text(
-                            'TRANSMITTING...',
+                            '傳送中...',
                             style: TextStyle(
                               color: Colors.cyanAccent.withOpacity(0.8),
                               fontFamily: 'monospace',
@@ -438,7 +438,11 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
   // 階段 2：調頻鎖定 (逼真軍用電台)
   // ------------------------------------------
   Widget _buildStep2RadioTuning() {
-    return Padding(
+    // 🌟 偵測鍵盤狀態以動態調整間距
+    final bool isKeyboardUp = MediaQuery.of(context).viewInsets.bottom > 0;
+
+    // 🌟 修改：將 Padding 替換為 SingleChildScrollView，解決鍵盤彈出時的溢出問題
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -453,9 +457,11 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               letterSpacing: 2,
             ),
           ),
-          const SizedBox(height: 20),
 
-          // 🌟 終端機 LCD 螢幕 (輸入名稱)
+          // 🌟 修改：動態縮減間距
+          SizedBox(height: isKeyboardUp ? 12 : 20),
+
+          // 終端機 LCD 螢幕 (輸入名稱)
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -483,16 +489,18 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               ),
               textAlign: TextAlign.center,
               decoration: const InputDecoration(
-                hintText: '輸入倖存者名稱',
+                hintText: '輸入收件人名稱',
                 hintStyle: TextStyle(color: Color(0xFF1E3A1E)), // 暗綠色提示
                 border: InputBorder.none,
                 isDense: true,
               ),
             ),
           ),
-          const SizedBox(height: 30),
 
-          // 🌟 實體齒輪撥盤模組
+          // 🌟 修改：動態縮減間距
+          SizedBox(height: isKeyboardUp ? 20 : 30),
+
+          // 實體齒輪撥盤模組
           Container(
             padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 10),
             decoration: BoxDecoration(
@@ -547,12 +555,14 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               ],
             ),
           ),
-          const Spacer(),
 
-          // 🌟 工業級發射按鈕
+          // 🌟 修改：拔除 Spacer()！改用動態 SizedBox 推開距離
+          SizedBox(height: isKeyboardUp ? 24 : 40),
+
+          // 工業級發射按鈕
           SizedBox(
             width: double.infinity,
-            height: 56,
+            height: isKeyboardUp ? 48 : 56, // 🌟 鍵盤彈出時按鈕稍微變矮一點點
             child: ElevatedButton.icon(
               onPressed: _verifyCallSign,
               icon: const Icon(Icons.radar, color: Colors.white),
@@ -625,8 +635,11 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
   // 階段 3：撰寫與投遞 (綠色終端機畫布)
   // ------------------------------------------
   Widget _buildStep3Compose() {
-    return Padding(
-      padding: const EdgeInsets.all(24),
+    final bool isKeyboardUp = MediaQuery.of(context).viewInsets.bottom > 0;
+
+    // 🌟 學習幻象字條：將外層改為 SingleChildScrollView，讓畫面可以自由滾動不受壓迫
+    return SingleChildScrollView(
+      padding: EdgeInsets.all(isKeyboardUp ? 12.0 : 24.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -656,72 +669,73 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               ],
             ),
           ),
-          const SizedBox(height: 20),
+
+          SizedBox(height: isKeyboardUp ? 8 : 20),
 
           // 🌟 終端機文字編輯區
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0A140A), // 深綠螢幕背景
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: Colors.greenAccent.withOpacity(0.3),
-                  width: 2,
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0A140A), // 深綠螢幕背景
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: Colors.greenAccent.withOpacity(0.3),
+                width: 2,
+              ),
+              boxShadow: const [
+                BoxShadow(color: Colors.black87, blurRadius: 10),
+              ],
+            ),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _titleCtrl,
+                  style: const TextStyle(
+                    color: Colors.greenAccent,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                    fontFamily: 'monospace',
+                  ),
+                  decoration: const InputDecoration(
+                    hintText: '訊號主旨...',
+                    hintStyle: TextStyle(color: Color(0xFF1E3A1E)),
+                    enabledBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: Colors.greenAccent),
+                    ),
+                    focusedBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: Colors.white),
+                    ),
+                  ),
                 ),
-                boxShadow: const [
-                  BoxShadow(color: Colors.black87, blurRadius: 10),
-                ],
-              ),
-              child: Column(
-                children: [
-                  TextField(
-                    controller: _titleCtrl,
-                    style: const TextStyle(
-                      color: Colors.greenAccent,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                      fontFamily: 'monospace',
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: '訊號主旨...',
-                      hintStyle: TextStyle(color: Color(0xFF1E3A1E)),
-                      enabledBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(color: Colors.greenAccent),
-                      ),
-                      focusedBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(color: Colors.white),
-                      ),
-                    ),
+                const SizedBox(height: 12),
+
+                // 🌟 學習幻象字條：拔除 Expanded 與 expands:true，改用 minLines 控制基本高度
+                TextField(
+                  controller: _contentCtrl,
+                  style: const TextStyle(
+                    color: Colors.greenAccent,
+                    height: 1.6,
+                    fontFamily: 'monospace',
                   ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: _contentCtrl,
-                      style: const TextStyle(
-                        color: Colors.greenAccent,
-                        height: 1.6,
-                        fontFamily: 'monospace',
-                      ),
-                      maxLines: null,
-                      expands: true,
-                      decoration: const InputDecoration(
-                        hintText: '撰寫你要傳遞的內容...',
-                        hintStyle: TextStyle(color: Color(0xFF1E3A1E)),
-                        border: InputBorder.none,
-                      ),
-                    ),
+                  minLines: 6, // 給予一個舒適的初始行數高度
+                  maxLines: null, // 允許無限往下長
+                  keyboardType: TextInputType.multiline, // 啟用多行模式
+                  decoration: const InputDecoration(
+                    hintText: '撰寫你要傳遞的內容...',
+                    hintStyle: TextStyle(color: Color(0xFF1E3A1E)),
+                    border: InputBorder.none,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 20),
 
-          // 🌟 重工業警告發送按鈕
+          SizedBox(height: isKeyboardUp ? 8 : 20),
+
+          // 重工業警告發送按鈕
           SizedBox(
             width: double.infinity,
-            height: 56,
+            height: isKeyboardUp ? 48 : 56,
             child: ElevatedButton.icon(
               onPressed: _sendMail,
               icon: const Icon(Icons.send, color: Colors.black),
@@ -737,9 +751,9 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: _selectedEnvelope == 'pinkHeart'
                     ? Colors.pinkAccent
-                    : Colors.amber, // 按鈕顏色隨信封變化
+                    : Colors.amber,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(4), // 方正的軍規按鈕
+                  borderRadius: BorderRadius.circular(4),
                 ),
                 elevation: 8,
               ),
