@@ -1,6 +1,7 @@
 // lib/services/mail_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../materials/app_data.dart';
+import '../classes/station_user.dart';
 
 /// 定義信件類型（擴充性極高）
 enum MailType {
@@ -40,7 +41,7 @@ class MailService {
     });
   }
 
-  /// 🌟 2. 將信件標記為已讀 (區分全服與私人)
+  /// 2. 將信件標記為已讀 (區分全服與私人)
   static Future<void> markAsRead(String mailId, bool isGlobal) async {
     final uid = AppData.stationUser?.uid;
     if (uid == null) return;
@@ -56,7 +57,7 @@ class MailService {
     }
   }
 
-  /// 🌟 3. 刪除信件 (區分全服與私人)
+  /// 3. 刪除信件 (區分全服與私人)
   static Future<void> deleteMail(String mailId, bool isGlobal) async {
     final uid = AppData.stationUser?.uid;
     if (uid == null) return;
@@ -70,5 +71,77 @@ class MailService {
       // 私人信件：直接從資料庫刪除
       await _myMailboxRef(uid).doc(mailId).delete();
     }
+  }
+
+  // ==========================================
+  // 📻 荒野呼號與私訊系統
+  // ==========================================
+
+  /// 🌟 4. 驗證呼號是否有效，若有效則回傳目標 UID
+  /// 此設計能極大化減少 Firebase 讀取次數，一次 Query 即可確認
+  static Future<String?> verifyCallSign(
+    String userName,
+    String callSign,
+  ) async {
+    final snap = await _db
+        .collection('users')
+        .where('userName', isEqualTo: userName)
+        .where('callSign', isEqualTo: callSign)
+        .limit(1)
+        .get();
+
+    if (snap.docs.isNotEmpty) {
+      return snap.docs.first.id;
+    }
+    return null;
+  }
+
+  /// 🌟 5. 安全扣款並發送私人信件 (綁定 Transaction 防止超扣)
+  static Future<void> sendPrivateMail({
+    required String targetUserId,
+    required String title,
+    required String content,
+    required int cost,
+    required String envelopeType,
+  }) async {
+    final user = AppData.stationUser;
+    if (user == null) throw Exception('未登入');
+
+    int newCoinBalance = 0;
+    final docRef = _db.collection('users').doc(user.uid);
+
+    // Step A: 安全扣除站緣幣
+    await _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) throw Exception('找不到您的使用者資料');
+
+      final currentCoin = snapshot.data()?['coin'] ?? 0;
+      if (currentCoin < cost) {
+        throw Exception('站緣幣不足，無法購買該款訊號紙。');
+      }
+
+      newCoinBalance = currentCoin - cost;
+      transaction.update(docRef, {'coin': FieldValue.increment(-cost)});
+    });
+
+    // Step B: 更新本地狀態
+    AppData.stationUser = StationUser(
+      uid: user.uid,
+      userName: user.userName,
+      imgUrl: user.imgUrl,
+      coin: newCoinBalance,
+    );
+
+    // Step C: 投遞信件到對方信箱
+    await _myMailboxRef(targetUserId).add({
+      'type': MailType.userMsg.name,
+      'senderId': user.uid,
+      'senderName': user.userName,
+      'title': title,
+      'content': content,
+      'envelopeType': envelopeType, // 儲存信封樣式 (basic, pinkHeart)
+      'isRead': false,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
   }
 }

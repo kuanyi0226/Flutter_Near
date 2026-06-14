@@ -80,7 +80,7 @@ class HomeDrawerPage extends StatelessWidget {
               const SizedBox(height: 12),
 
               _DrawerCard(
-                icon: Icons.castle_rounded,
+                icon: Icons.star,
                 title: '榮譽與成就',
                 subtitle: '目前的成就達成進度',
                 onTap: () {

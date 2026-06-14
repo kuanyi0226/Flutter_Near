@@ -15,6 +15,7 @@ class MailItem {
   final DateTime createdAt;
   final bool isGlobal;
   final String type;
+  final String envelopeType;
 
   MailItem({
     required this.id,
@@ -25,7 +26,91 @@ class MailItem {
     required this.createdAt,
     required this.isGlobal,
     required this.type,
+    required this.envelopeType,
   });
+}
+
+/// 🌟 新增：結構化信紙樣式管理器（高擴充性設計，方便日後添加新款式）
+class EnvelopeConfig {
+  final Color backgroundColor;
+  final Color titleColor;
+  final Color subtitleColor;
+  final Color closeButtonBorderColor;
+  final Color closeButtonTextColor;
+  final Color unreadBorderColor;
+  final Color unreadDotColor;
+  final IconData leadingIcon;
+  final Color iconColor;
+  final bool hasHeartWatermark;
+
+  const EnvelopeConfig({
+    required this.backgroundColor,
+    required this.titleColor,
+    required this.subtitleColor,
+    required this.closeButtonBorderColor,
+    required this.closeButtonTextColor,
+    required this.unreadBorderColor,
+    required this.unreadDotColor,
+    required this.leadingIcon,
+    required this.iconColor,
+    this.hasHeartWatermark = false,
+  });
+
+  /// 依據信紙種類、郵件類型、已讀狀態與全域狀態快速獲取配置
+  static EnvelopeConfig getConfig({
+    required String envelopeType,
+    required String mailType,
+    required bool isRead,
+    required bool isGlobal,
+  }) {
+    final bool isPinkHeart = envelopeType == 'pinkHeart';
+
+    // 1. 基礎信紙主題色系配置
+    Color bg = isPinkHeart ? const Color(0xFF2E151B) : const Color(0xFF1B110E);
+    Color title = isPinkHeart ? Colors.pinkAccent : Colors.amber;
+    Color subtitle = isPinkHeart && !isRead
+        ? Colors.pink.shade200
+        : Colors.amber.shade200;
+    Color closeBorder = isPinkHeart
+        ? Colors.pinkAccent.withOpacity(0.3)
+        : Colors.white24;
+    Color closeText = isPinkHeart ? Colors.pink.shade100 : Colors.white54;
+    Color unreadBorder = isPinkHeart
+        ? Colors.pinkAccent.withOpacity(0.5)
+        : Colors.amber.withOpacity(0.3);
+    Color unreadDot = isPinkHeart ? Colors.pinkAccent : Colors.redAccent;
+
+    // 2. 依據郵件本質決定左側 Icon 與高亮色彩
+    IconData ic;
+    Color icColor;
+
+    if (mailType == MailType.reward.name) {
+      ic = Icons.card_giftcard;
+      icColor = isRead ? Colors.white38 : Colors.greenAccent;
+    } else if (mailType == MailType.system.name) {
+      ic = Icons.campaign;
+      icColor = isRead ? Colors.white38 : Colors.redAccent;
+    } else if (isPinkHeart) {
+      ic = Icons.favorite;
+      icColor = isRead ? Colors.white38 : Colors.pinkAccent;
+    } else {
+      ic = Icons.mail;
+      icColor = isRead ? Colors.white38 : Colors.amber;
+    }
+
+    return EnvelopeConfig(
+      backgroundColor: bg,
+      titleColor: title,
+      subtitleColor: subtitle,
+      closeButtonBorderColor: closeBorder,
+      closeButtonTextColor: closeText,
+      unreadBorderColor: unreadBorder,
+      unreadDotColor: unreadDot,
+      leadingIcon: ic,
+      iconColor: icColor,
+      hasHeartWatermark: isPinkHeart,
+    );
+  }
 }
 
 class MailboxPage extends StatelessWidget {
@@ -36,122 +121,10 @@ class MailboxPage extends StatelessWidget {
       MailService.markAsRead(mail.id, mail.isGlobal);
     }
 
-    final dateStr = DateFormat('yyyy-MM-dd HH:mm').format(mail.createdAt);
-    final messenger = ScaffoldMessenger.of(context);
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1B110E),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-            top: 30,
-            left: 24,
-            right: 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (mail.isGlobal)
-                    Container(
-                      margin: const EdgeInsets.only(right: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.red.shade900,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: const Text(
-                        '官方',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  Expanded(
-                    child: Text(
-                      mail.title,
-                      style: const TextStyle(
-                        color: Colors.amber,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '寄件人: ${mail.senderName}\n時間: $dateStr',
-                style: const TextStyle(color: Colors.white54, fontSize: 12),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Divider(color: Colors.white24),
-              ),
-              Text(
-                mail.content,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  height: 1.6,
-                ),
-              ),
-              const SizedBox(height: 40),
-
-              // 🌟 底部操作按鈕區
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Colors.white24),
-                        foregroundColor: Colors.white54,
-                      ),
-                      child: const Text('關閉郵件'),
-                    ),
-                  ),
-                  // 🌟 判斷：如果不是獎勵信件，才顯示刪除按鈕
-                  if (mail.type != MailType.reward.name) ...[
-                    const SizedBox(width: 8),
-                    // 🌟 優化：改成低調的 TextButton，不再喧賓奪主
-                    TextButton.icon(
-                      onPressed: () async {
-                        await MailService.deleteMail(mail.id, mail.isGlobal);
-                        if (context.mounted) Navigator.pop(context);
-                        messenger.showSnackBar(
-                          const SnackBar(
-                            content: Text('信件已徹底銷毀'),
-                            backgroundColor: Colors.brown,
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      label: const Text('刪除'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.white38, // 幽暗的灰色
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
+    // 🌟 修改：不再使用 BottomSheet，直接導向全新獨立的信件詳細頁面
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => MailDetailPage(mail: mail)),
     );
   }
 
@@ -226,6 +199,7 @@ class MailboxPage extends StatelessWidget {
                             DateTime.now(),
                         isGlobal: true,
                         type: data['type'] ?? MailType.system.name,
+                        envelopeType: data['envelopeType'] ?? 'basic',
                       ),
                     );
                   }
@@ -244,6 +218,7 @@ class MailboxPage extends StatelessWidget {
                             DateTime.now(),
                         isGlobal: false,
                         type: data['type'] ?? MailType.userMsg.name,
+                        envelopeType: data['envelopeType'] ?? 'basic',
                       ),
                     );
                   }
@@ -266,11 +241,18 @@ class MailboxPage extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final mail = allMails[index];
 
+                      // 🌟 調用結構化配置
+                      final config = EnvelopeConfig.getConfig(
+                        envelopeType: mail.envelopeType,
+                        mailType: mail.type,
+                        isRead: mail.isRead,
+                        isGlobal: mail.isGlobal,
+                      );
+
                       return Dismissible(
                         key: Key(mail.id),
                         direction: DismissDirection.endToStart,
                         confirmDismiss: (direction) async {
-                          // 🌟 防呆 1：未讀信件無法被滑動刪除
                           if (!mail.isRead) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -278,9 +260,8 @@ class MailboxPage extends StatelessWidget {
                                 backgroundColor: Colors.redAccent,
                               ),
                             );
-                            return false; // 阻擋刪除動作
+                            return false;
                           }
-                          // 🌟 防呆 2：獎勵信件無法被滑動刪除
                           if (mail.type == MailType.reward.name) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -288,9 +269,9 @@ class MailboxPage extends StatelessWidget {
                                 backgroundColor: Colors.redAccent,
                               ),
                             );
-                            return false; // 阻擋刪除動作
+                            return false;
                           }
-                          return true; // 允許刪除動作
+                          return true;
                         },
                         background: Container(
                           alignment: Alignment.centerRight,
@@ -314,7 +295,7 @@ class MailboxPage extends StatelessWidget {
                             side: BorderSide(
                               color: mail.isRead
                                   ? Colors.transparent
-                                  : Colors.amber.withOpacity(0.3),
+                                  : config.unreadBorderColor,
                             ),
                           ),
                           margin: const EdgeInsets.only(bottom: 12),
@@ -326,18 +307,8 @@ class MailboxPage extends StatelessWidget {
                             leading: Stack(
                               children: [
                                 Icon(
-                                  mail.type == MailType.reward.name
-                                      ? Icons.card_giftcard
-                                      : mail.type == MailType.system.name
-                                      ? Icons.campaign
-                                      : Icons.mail,
-                                  color: mail.isRead
-                                      ? Colors.white38
-                                      : (mail.type == MailType.reward.name
-                                            ? Colors.greenAccent
-                                            : mail.isGlobal
-                                            ? Colors.redAccent
-                                            : Colors.amber),
+                                  config.leadingIcon,
+                                  color: config.iconColor,
                                   size: 30,
                                 ),
                                 if (!mail.isRead)
@@ -347,8 +318,8 @@ class MailboxPage extends StatelessWidget {
                                     child: Container(
                                       width: 10,
                                       height: 10,
-                                      decoration: const BoxDecoration(
-                                        color: Colors.redAccent,
+                                      decoration: BoxDecoration(
+                                        color: config.unreadDotColor,
                                         shape: BoxShape.circle,
                                       ),
                                     ),
@@ -371,7 +342,7 @@ class MailboxPage extends StatelessWidget {
                               child: Text(
                                 mail.senderName,
                                 style: TextStyle(
-                                  color: Colors.amber.shade200,
+                                  color: config.subtitleColor,
                                   fontSize: 12,
                                 ),
                               ),
@@ -387,6 +358,208 @@ class MailboxPage extends StatelessWidget {
             },
           );
         },
+      ),
+    );
+  }
+}
+
+/// 🌟 新增：獨立信件詳細閱讀頁面 (Push Route Pattern)
+class MailDetailPage extends StatelessWidget {
+  final MailItem mail;
+  const MailDetailPage({super.key, required this.mail});
+
+  @override
+  Widget build(BuildContext context) {
+    final dateStr = DateFormat('yyyy-MM-dd HH:mm').format(mail.createdAt);
+    final messenger = ScaffoldMessenger.of(context);
+
+    // 獲取結構化樣式
+    final config = EnvelopeConfig.getConfig(
+      envelopeType: mail.envelopeType,
+      mailType: mail.type,
+      isRead: mail.isRead,
+      isGlobal: mail.isGlobal,
+    );
+
+    return Scaffold(
+      backgroundColor: config.backgroundColor,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+      ),
+      body: Stack(
+        children: [
+          // 🌟 核心修改：將愛心浮水印不透明度調高至明顯的 0.12
+          if (config.hasHeartWatermark) ...[
+            Positioned(
+              top: -10,
+              right: -20,
+              child: Icon(
+                Icons.favorite,
+                size: 160,
+                color: Colors.pinkAccent.withOpacity(0.12),
+              ),
+            ),
+            Positioned(
+              bottom: 140,
+              left: -40,
+              child: Icon(
+                Icons.favorite,
+                size: 130,
+                color: Colors.pinkAccent.withOpacity(0.12),
+              ),
+            ),
+            Positioned(
+              top: 260,
+              right: 50,
+              child: Icon(
+                Icons.favorite,
+                size: 90,
+                color: Colors.pinkAccent.withOpacity(0.12),
+              ),
+            ),
+            Positioned(
+              bottom: 30,
+              right: 30,
+              child: Icon(
+                Icons.favorite,
+                size: 60,
+                color: Colors.pinkAccent.withOpacity(0.12),
+              ),
+            ),
+          ],
+
+          // 信件主體內容
+          Padding(
+            padding: const EdgeInsets.only(
+              left: 24,
+              right: 24,
+              bottom: 24,
+              top: 10,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (mail.isGlobal)
+                      Container(
+                        margin: const EdgeInsets.only(right: 8, top: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade900,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          '官方',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: Text(
+                        mail.title,
+                        style: TextStyle(
+                          color: config.titleColor,
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '寄件人: ${mail.senderName}\n時間: $dateStr',
+                  style: const TextStyle(
+                    color: Colors.white54,
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Divider(color: Colors.white12),
+                ),
+
+                // 內文滾動區域
+                Expanded(
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      child: Text(
+                        mail.content,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          height: 1.6,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                // 底部低調控制列
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(
+                            color: config.closeButtonBorderColor,
+                          ),
+                          foregroundColor: config.closeButtonTextColor,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: const Text('關閉郵件'),
+                      ),
+                    ),
+                    if (mail.type != MailType.reward.name) ...[
+                      const SizedBox(width: 12),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await MailService.deleteMail(mail.id, mail.isGlobal);
+                          if (context.mounted) Navigator.pop(context);
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text('信件已徹底銷毀'),
+                              backgroundColor: Colors.brown,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: const Text('刪除'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white38,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

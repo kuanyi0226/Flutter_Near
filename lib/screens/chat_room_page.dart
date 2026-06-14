@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
 import 'package:near/widgets/coffee_shop_widget.dart';
+import 'package:near/widgets/mail_sender_widget.dart';
 import 'package:near/widgets/radio_widget.dart';
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
@@ -21,7 +22,16 @@ import '../widgets/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
 import '../widgets/station_house_widget.dart';
 
-enum StationViewMode { chat, canvas, mascot, mirage, house, radio, coffee }
+enum StationViewMode {
+  chat,
+  canvas,
+  mascot,
+  mirage,
+  house,
+  radio,
+  coffee,
+  mail,
+}
 
 class ChatRoomPage extends StatefulWidget {
   final Station station;
@@ -400,6 +410,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       mode: StationViewMode.coffee,
                       isActive: _currentView == StationViewMode.coffee,
                     ),
+                    _buildToolItem(
+                      icon: Icons.mail,
+                      label: '荒野通訊局',
+                      mode: StationViewMode.mail,
+                      isActive: _currentView == StationViewMode.mail,
+                    ),
                   ],
                 ),
               ],
@@ -589,6 +605,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return RadioWidget(stationId: widget.station.id);
       case StationViewMode.coffee:
         return CoffeeShopWidget(stationId: widget.station.id);
+      case StationViewMode.mail:
+        return MailSenderWidget();
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(

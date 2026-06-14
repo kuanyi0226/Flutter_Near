@@ -7,6 +7,7 @@ import 'package:near/classes/station_user.dart';
 import '../materials/app_data.dart';
 import 'dart:typed_data';
 import 'package:intl/intl.dart';
+import 'dart:math' as math;
 
 class AuthService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -28,12 +29,29 @@ class AuthService {
     if (snap.exists) {
       // User exists, load data and update AppData
       final data = snap.data()!;
+
+      // 🌟 惰性初始化：檢查舊玩家是否有呼號，沒有則立刻補發
+      if (!data.containsKey('callSign')) {
+        final String newCallSign = math.Random()
+            .nextInt(10000)
+            .toString()
+            .padLeft(4, '0');
+        await docRef.update({'callSign': newCallSign});
+        data['callSign'] = newCallSign; // 同步本地 Map 確保後續流程可用
+      }
+
       final info = StationUser.fromJson(data);
       AppData.stationUser = info;
       return info;
     } else {
       // New user, create default data
       final defaultName = userName ?? '匿名用戶';
+
+      // 🌟 為新註冊玩家生成專屬呼號
+      final String newCallSign = math.Random()
+          .nextInt(10000)
+          .toString()
+          .padLeft(4, '0');
 
       final info = StationUser(
         uid: uid,
@@ -42,7 +60,11 @@ class AuthService {
         coin: 0,
       );
 
-      await docRef.set(info.toJson());
+      // 🌟 確保寫入 Firestore 時包含 callSign 欄位
+      final Map<String, dynamic> payload = info.toJson();
+      payload['callSign'] = newCallSign;
+
+      await docRef.set(payload);
       AppData.stationUser = info;
       return info;
     }
@@ -94,9 +116,8 @@ class AuthService {
 
     return _loadOrCreateUserInfo(
       firebaseUser: user,
-      userName: '匿名用戶', // ⬅️ 強制設定為匿名用戶
-      imgUrl: user
-          .photoURL, // Optional: You can keep their Google avatar or set to null
+      userName: '匿名用戶',
+      imgUrl: user.photoURL,
     );
   }
 
@@ -108,7 +129,19 @@ class AuthService {
     final doc = await _userCol.doc(user.uid).get();
     if (!doc.exists) return null;
 
-    final info = StationUser.fromJson(doc.data()!);
+    final data = doc.data()!;
+
+    // 🌟 同樣在開啟 App 讀取快取時檢查是否缺漏呼號
+    if (!data.containsKey('callSign')) {
+      final String newCallSign = math.Random()
+          .nextInt(10000)
+          .toString()
+          .padLeft(4, '0');
+      await _userCol.doc(user.uid).update({'callSign': newCallSign});
+      data['callSign'] = newCallSign;
+    }
+
+    final info = StationUser.fromJson(data);
     AppData.stationUser = info;
     return info;
   }
@@ -136,7 +169,7 @@ class AuthService {
     // 2. 更新本地 AppData
     AppData.stationUser = StationUser(
       uid: user.uid,
-      userName: newName, // 更新為新暱稱
+      userName: newName,
       imgUrl: user.imgUrl,
       coin: user.coin,
     );
@@ -147,28 +180,23 @@ class AuthService {
     final user = AppData.stationUser;
     if (user == null) return;
 
-    // 1. 設定 Firebase Storage 路徑: storage/userImg/{uid}.jpg
     final storageRef = FirebaseStorage.instance.ref().child(
       'userImg/${user.uid}.jpg',
     );
 
-    // 2. 上傳 byte 資料並指定格式為 image/jpeg
     final uploadTask = await storageRef.putData(
       imageBytes,
       SettableMetadata(contentType: 'image/jpeg'),
     );
 
-    // 3. 取得公開下載網址
     final downloadUrl = await uploadTask.ref.getDownloadURL();
 
-    // 4. 更新 Firestore 的 imgUrl
     await _userCol.doc(user.uid).update({'imgUrl': downloadUrl});
 
-    // 5. 更新本地 AppData
     AppData.stationUser = StationUser(
       uid: user.uid,
       userName: user.userName,
-      imgUrl: downloadUrl, // 更新為新圖片網址
+      imgUrl: downloadUrl,
       coin: user.coin,
     );
   }
@@ -179,12 +207,10 @@ class AuthService {
     if (user == null) return 0;
 
     try {
-      // 1. Update Firestore securely using FieldValue.increment
       await _userCol.doc(user.uid).update({
         'coin': FieldValue.increment(amount),
       });
 
-      // 2. Update local AppData state to immediately reflect on the UI
       AppData.stationUser = StationUser(
         uid: user.uid,
         userName: user.userName,
@@ -204,7 +230,7 @@ class AuthService {
     if (user == null) throw Exception('使用者未登入');
 
     final docRef = _userCol.doc(user.uid);
-    int newCoinBalance = 0; // Variable to store the new balance
+    int newCoinBalance = 0;
 
     await _db.runTransaction((transaction) async {
       final snapshot = await transaction.get(docRef);
@@ -212,19 +238,17 @@ class AuthService {
 
       final currentCoin = snapshot.data()?['coin'] ?? 0;
       if (currentCoin < 1) {
-        throw Exception('站緣幣不足！快去餵食光精靈吧'); // Ensure they have at least 1 coin
+        throw Exception('站緣幣不足！快去餵食光精靈吧');
       }
 
-      newCoinBalance = currentCoin - 1; // Calculate the remaining coins
+      newCoinBalance = currentCoin - 1;
 
-      // Deduct 1 coin, add 10 paint drops atomically
       transaction.update(docRef, {
         'coin': FieldValue.increment(-1),
         'paintDrops': FieldValue.increment(10),
       });
     });
 
-    // Update local AppData cache
     AppData.stationUser = StationUser(
       uid: user.uid,
       userName: user.userName,
@@ -232,7 +256,7 @@ class AuthService {
       coin: newCoinBalance,
     );
 
-    return newCoinBalance; // Return the new balance to UI
+    return newCoinBalance;
   }
 
   /// Consume 1 paid paint drop
@@ -240,7 +264,6 @@ class AuthService {
     final user = AppData.stationUser;
     if (user == null) return;
 
-    // Securely decrement by 1 in background
     await _userCol.doc(user.uid).update({
       'paintDrops': FieldValue.increment(-1),
     });
@@ -255,25 +278,21 @@ class AuthService {
     DateTime now = DateTime.now();
     String formattedDate = DateFormat('yyyyMMdd').format(now);
 
-    // Read official check-in document
     DocumentSnapshot info = await _db
         .collection('official')
         .doc('daily_check_in')
         .get();
 
     try {
-      // Try to get today's array
       List<dynamic> todaysUsers = info.get(formattedDate);
 
       if (todaysUsers.contains(user.uid) == false) {
         todaysUsers.add(user.uid);
 
-        // 1. Update official list
         await _db.collection('official').doc('daily_check_in').update({
           formattedDate: todaysUsers,
         });
 
-        // 2. Increment user coins (+3)
         await _db.collection('users').doc(user.uid).update({
           'coin': FieldValue.increment(AppData.CheckInCoin),
         });
@@ -281,7 +300,6 @@ class AuthService {
         isNewlyCheckedIn = true;
       }
     } catch (e) {
-      // Today's field doesn't exist yet (first user of the day)
       List<dynamic> todaysUsers = [user.uid];
 
       await _db.collection('official').doc('daily_check_in').set({
@@ -295,11 +313,7 @@ class AuthService {
       isNewlyCheckedIn = true;
     }
 
-    // CRITICAL FIX: Always save today's date to local memory
-    // regardless of whether they just checked in or had already checked in.
-    // This ensures the button stays hidden across drawer rebuilds.
     AppData.checkinDate = formattedDate;
-
     return isNewlyCheckedIn;
   }
 }

@@ -241,11 +241,18 @@ class _ProfilePageState extends State<ProfilePage> {
                       .snapshots(),
                   builder: (context, snapshot) {
                     List<String> titles = [];
+                    String callSign = '0000'; // 🌟 預設呼號，防止載入空檔
+
                     if (snapshot.hasData && snapshot.data!.exists) {
                       final data =
                           snapshot.data!.data() as Map<String, dynamic>?;
-                      if (data != null && data.containsKey('titles')) {
-                        titles = List<String>.from(data['titles'] ?? []);
+                      if (data != null) {
+                        if (data.containsKey('titles')) {
+                          titles = List<String>.from(data['titles'] ?? []);
+                        }
+                        if (data.containsKey('callSign')) {
+                          callSign = data['callSign'].toString(); // 🌟 取出呼號
+                        }
                       }
                     }
 
@@ -256,7 +263,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                       child: Column(
                         children: [
-                          _buildProfileHeader(context, user, titles),
+                          // 🌟 將呼號參數傳遞給 Header
+                          _buildProfileHeader(context, user, titles, callSign),
                           const SizedBox(height: 24),
                           _buildWalletCard(user),
                           const SizedBox(height: 24),
@@ -280,10 +288,12 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  // 🌟 更新函式參數，接收呼號
   Widget _buildProfileHeader(
     BuildContext context,
     StationUser user,
     List<String> titles,
+    String callSign,
   ) {
     String displayTitle = '尚無稱號';
     for (String t in titles) {
@@ -292,6 +302,9 @@ class _ProfilePageState extends State<ProfilePage> {
         break;
       }
     }
+
+    // 🌟 組合出「名稱#呼號」的完整字串
+    final String fullCallSign = '${user.userName}#$callSign';
 
     return Column(
       children: [
@@ -348,7 +361,6 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 8),
 
-        // 🌟 修改：套用全新的 Badge 樣式，並全數轉換為 primaryBlue
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           margin: const EdgeInsets.only(bottom: 12),
@@ -367,10 +379,11 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
 
+        // 🌟 更新點擊事件，複製的是完整呼號
         GestureDetector(
           onTap: () {
-            Clipboard.setData(ClipboardData(text: user.uid));
-            _showMessage('已複製 UID');
+            Clipboard.setData(ClipboardData(text: fullCallSign));
+            _showMessage('已複製呼號：$fullCallSign');
           },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -383,19 +396,20 @@ class _ProfilePageState extends State<ProfilePage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(
-                  Icons.tag_rounded,
-                  size: 14,
+                  Icons.sensors_rounded, // 🌟 換成電波圖示，更符合「無線電呼號」感
+                  size: 16,
                   color: AppColors.bodyText,
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 6),
                 Text(
-                  'UID: ${user.uid.length > 8 ? '${user.uid.substring(0, 8)}...' : user.uid}',
+                  '呼號: $fullCallSign', // 🌟 顯示名稱與四碼呼號
                   style: const TextStyle(
-                    fontSize: 13,
+                    fontSize: 14,
                     color: AppColors.bodyText,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 const Icon(
                   Icons.copy_rounded,
                   size: 14,
