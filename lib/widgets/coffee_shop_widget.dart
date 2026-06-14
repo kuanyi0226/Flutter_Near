@@ -248,70 +248,74 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
 
     // 🌟 絕對安全防護：將 Context 依賴元件全部提早提取，避免 await 導致崩潰
     final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
 
     // 快取目標資訊，避免被重置
     final String? targetCoffeeId = _viewingCoffeeId;
     final String? targetUserId = _viewingSenderId;
     final String? targetUserName = _viewingSenderName;
+
+    // 🌟 取得自己的 UID，用來比對是不是喝到自己的咖啡
+    final String myUid = AppData.stationUser?.uid ?? '';
     final String myName = AppData.stationUser?.userName ?? '過客';
 
     try {
       // 1. 播放喝下去的動畫
       await _drinkAnimController.forward().orCancel;
 
-      // 2. 如果是別人的咖啡，處理感謝信邏輯
-      if (!isMine && targetCoffeeId != null && targetUserId != null) {
-        // 🌟 先從後端刪除這杯咖啡，防止其他人同時搶喝
+      // 2. 判斷：如果是從吧台上拿起來的咖啡 (!isMine 代表不是剛買正在拉花的)
+      if (!isMine && targetCoffeeId != null) {
+        // 無論這杯咖啡是誰的，只要被喝掉，都要先從吧台移除
         await _coffeeService.drinkOthersCoffee(targetCoffeeId);
 
-        // 如果 Widget 沒被銷毀，彈出感謝信視窗
-        if (mounted) {
-          final TextEditingController textCtrl = TextEditingController();
-          final String? customMessage = await showDialog<String>(
-            context: context,
-            barrierDismissible: false, // 強制用戶點擊按鈕
-            builder: (ctx) => AlertDialog(
-              backgroundColor: const Color(0xFF3E2723),
-              title: Text(
-                '要給 $targetUserName 留句話嗎？',
-                style: const TextStyle(color: Colors.amber),
-              ),
-              content: TextField(
-                controller: textCtrl,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  hintText: '留空將發送預設感謝...',
-                  hintStyle: TextStyle(color: Colors.white38),
-                  enabledBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: Colors.white24),
-                  ),
-                  focusedBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: Colors.amber),
-                  ),
+        // 🌟 核心修復：只有當咖啡的主人「不是」自己時，才跳出感謝信！
+        if (targetUserId != null && targetUserId != myUid) {
+          if (mounted) {
+            final TextEditingController textCtrl = TextEditingController();
+            final String? customMessage = await showDialog<String>(
+              context: context,
+              barrierDismissible: false, // 強制用戶點擊按鈕
+              builder: (ctx) => AlertDialog(
+                backgroundColor: const Color(0xFF3E2723),
+                title: Text(
+                  '要給 $targetUserName 留句話嗎？',
+                  style: const TextStyle(color: Colors.amber),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, textCtrl.text),
-                  child: const Text(
-                    '寄出',
-                    style: TextStyle(
-                      color: Colors.amber,
-                      fontWeight: FontWeight.bold,
+                content: TextField(
+                  controller: textCtrl,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    hintText: '留空將發送預設感謝...',
+                    hintStyle: TextStyle(color: Colors.white38),
+                    enabledBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: Colors.white24),
+                    ),
+                    focusedBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: Colors.amber),
                     ),
                   ),
                 ),
-              ],
-            ),
-          );
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, textCtrl.text),
+                    child: const Text(
+                      '寄出',
+                      style: TextStyle(
+                        color: Colors.amber,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
 
-          // 調用我們寫好的郵件 Service 發送信件
-          await MailService.sendCoffeeThankYou(
-            targetUserId: targetUserId,
-            senderName: myName,
-            customMessage: customMessage,
-          );
+            // 寄出感謝信給對方
+            await MailService.sendCoffeeThankYou(
+              targetUserId: targetUserId,
+              senderName: myName,
+              customMessage: customMessage,
+            );
+          }
         }
       }
 
@@ -319,7 +323,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
       if (mounted) {
         messenger.showSnackBar(
           const SnackBar(
-            content: Text('品嚐了一杯溫暖的咖啡，並將心意寄了出去...'),
+            content: Text('品嚐了一杯溫暖的咖啡...'),
             backgroundColor: Colors.orange,
           ),
         );
