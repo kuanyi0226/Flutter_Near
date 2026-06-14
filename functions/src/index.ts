@@ -108,8 +108,8 @@ export const snapshotCanvasRLE = onDocumentUpdated("stations/{stationId}/canvas/
   const count = afterData.modificationCount || 0;
   const beforeCount = beforeData.modificationCount || 0;
 
-  // 當修改次數突破 100 的倍數，且確定有實際增長時，觸發壓縮
-  if (count > 0 && count % 100 === 0 && count !== beforeCount) {
+  // 當修改次數突破 300 的倍數，且確定有實際增長時，觸發壓縮
+  if (count > 0 && count % 300 === 0 && count !== beforeCount) {
     const pixelsMap = afterData.pixels || {};
     const gridSize = 100; // 固定 100x100 畫布
 
