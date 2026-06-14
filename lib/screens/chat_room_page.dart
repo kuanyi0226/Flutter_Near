@@ -484,6 +484,68 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  // 🌟 新增：長按訊息時跳出的小工具清單
+  void _showMessageMenu(ChatMessage message, bool isMe) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 功能 1：複製訊息 (所有人都可用)
+              ListTile(
+                leading: const Icon(
+                  Icons.copy_rounded,
+                  color: AppColors.primaryBlue,
+                ),
+                title: const Text('複製訊息'),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: message.text));
+                  Navigator.pop(context); // 關閉面板
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('訊息已複製'),
+                      backgroundColor: AppColors.primaryBlue,
+                    ),
+                  );
+                },
+              ),
+
+              // 功能 2：檢舉訊息 (只能檢舉別人的)
+              if (!isMe)
+                ListTile(
+                  leading: const Icon(
+                    Icons.report_rounded,
+                    color: Colors.redAccent,
+                  ),
+                  title: const Text(
+                    '檢舉此訊息',
+                    style: TextStyle(color: Colors.redAccent),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context); // 先關閉面板
+                    // 呼叫原有的檢舉視窗
+                    ReportDialog.show(
+                      context: context,
+                      reportedUserId: message.senderId,
+                      stationId: widget.station.id,
+                      contentType: 'chat_message',
+                      contentId: '',
+                      contentSummary: message.text,
+                    );
+                  },
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   void dispose() {
     _scrollController.dispose();
@@ -745,19 +807,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 const SizedBox(width: 8),
               ],
               GestureDetector(
-                onLongPress: isMe
-                    ? null
-                    : () {
-                        HapticFeedback.heavyImpact();
-                        ReportDialog.show(
-                          context: context,
-                          reportedUserId: message.senderId,
-                          stationId: widget.station.id,
-                          contentType: 'chat_message',
-                          contentId: '',
-                          contentSummary: message.text,
-                        );
-                      },
+                onLongPress: () {
+                  HapticFeedback.heavyImpact();
+                  _showMessageMenu(message, isMe);
+                },
                 child: Container(
                   constraints: BoxConstraints(
                     maxWidth: MediaQuery.of(context).size.width * 0.7,
