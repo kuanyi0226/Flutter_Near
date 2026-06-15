@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:near/widgets/promo_carousel_widget.dart';
 import 'dart:ui';
 import '../materials/app_colors.dart'; // 確保路徑正確
 import './screens/station_selection_page.dart'; // 確保路徑正確
@@ -52,12 +53,12 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 30),
 
               // Illustration/Hero Banner
-              _buildHeroBanner(),
+              PromoCarouselWidget(),
               const SizedBox(height: 40),
 
               // Welcome Text
               const Text(
-                '與\n鄰近的人相遇',
+                '與鄰近的人相遇',
                 style: TextStyle(
                   fontSize: 32,
                   fontWeight: FontWeight.bold,
