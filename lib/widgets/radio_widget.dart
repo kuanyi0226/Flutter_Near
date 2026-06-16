@@ -336,7 +336,9 @@ class _RadioWidgetState extends State<RadioWidget>
                             height: 8,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: Colors.redAccent.withOpacity(opacity),
+                              color: Colors.redAccent.withValues(
+                                alpha: opacity,
+                              ),
                               boxShadow: opacity > 0.5
                                   ? [
                                       BoxShadow(
@@ -351,7 +353,9 @@ class _RadioWidgetState extends State<RadioWidget>
                           Text(
                             'TUNE',
                             style: TextStyle(
-                              color: Colors.redAccent.withOpacity(opacity),
+                              color: Colors.redAccent.withValues(
+                                alpha: opacity,
+                              ),
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
                             ),
@@ -425,7 +429,7 @@ class _RadioWidgetState extends State<RadioWidget>
                 boxShadow: _isRecording
                     ? [
                         BoxShadow(
-                          color: Colors.red.withOpacity(0.5),
+                          color: Colors.red.withValues(alpha: 0.5),
                           blurRadius: 15,
                           spreadRadius: 5,
                         ),

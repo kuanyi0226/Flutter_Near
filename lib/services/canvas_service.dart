@@ -44,7 +44,8 @@ class CanvasService {
     required String userId,
   }) async {
     // Convert Color to ARGB Hex string
-    String colorHex = color.value
+    String colorHex = color
+        .toARGB32()
         .toRadixString(16)
         .padLeft(8, '0')
         .toUpperCase();

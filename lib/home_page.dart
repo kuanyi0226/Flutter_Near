@@ -143,7 +143,7 @@ class HomePage extends StatelessWidget {
             Positioned.fill(
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: Container(color: Colors.white.withOpacity(0.1)),
+                child: Container(color: Colors.white.withValues(alpha: 0.1)),
               ),
             ),
             // Decorative Icons

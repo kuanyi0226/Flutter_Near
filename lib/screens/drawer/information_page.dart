@@ -200,10 +200,12 @@ class _InformationPageState extends State<InformationPage> {
 
                             // 組合成功提示字串
                             List<String> rewardTexts = [];
-                            if (rewards['coin']! > 0)
+                            if (rewards['coin']! > 0) {
                               rewardTexts.add('${rewards['coin']} 枚站緣幣');
-                            if (rewards['paintDrops']! > 0)
+                            }
+                            if (rewards['paintDrops']! > 0) {
                               rewardTexts.add('${rewards['paintDrops']} 滴顏料');
+                            }
 
                             _showMessage(
                               '兌換成功！獲得 ${rewardTexts.join(' 及 ')} 🎉',

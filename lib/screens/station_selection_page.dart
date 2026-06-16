@@ -32,7 +32,7 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
   Future<void> _initializePage() async {
     // 1. Load the JSON data into memory
     await StationService.ensureLoaded();
-    
+
     // 2. Do an initial fetch for location and nearby stations
     await _updateNearbyStations();
 
@@ -49,7 +49,8 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
     try {
       // 1. 先檢查基本定位權限
       LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
         if (mounted) {
           setState(() {
             _hasPermission = false;
@@ -66,7 +67,7 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
         if (mounted) {
           setState(() {
             // 故意設為 false，讓畫面顯示錯誤訊息與 Retry 按鈕
-            _hasPermission = false; 
+            _hasPermission = false;
             _errorMessage = '請允許「準確位置」，Near才能精準為您尋找附近站點。';
             _isLoading = false;
           });
@@ -76,7 +77,7 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
 
       // 3. 權限與精確度都完美通過，開始真實定位
       Position? currentPos = await LocationService.getCurrentPosition();
-      
+
       if (currentPos == null) {
         if (mounted) {
           setState(() {
@@ -90,7 +91,10 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
 
       // 成功取得定位，計算距離過濾站點
       List<Station> allStations = StationService.getAllStations();
-      List<Station> inRangeStations = StationService.getStationsInRange(currentPos, allStations);
+      List<Station> inRangeStations = StationService.getStationsInRange(
+        currentPos,
+        allStations,
+      );
 
       if (mounted) {
         setState(() {
@@ -134,19 +138,20 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
             _errorMessage = '權限已被永久拒絕。請至系統設定中開啟定位權限並重試。';
           });
         }
-        return; 
+        return;
       }
 
       // 2. 基本權限通過後，檢查「準確位置」狀態
-      if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) {
+      if (permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always) {
         var accuracy = await Geolocator.getLocationAccuracy();
-        
+
         if (accuracy == LocationAccuracyStatus.reduced) {
           // 🌟 關鍵：根據平台進行分流處理
           if (Platform.isIOS) {
             // iOS 支持彈出臨時準確位置請求
             accuracy = await Geolocator.requestTemporaryFullAccuracy(
-              purposeKey: "PreciseLocationForNear", 
+              purposeKey: "PreciseLocationForNear",
             );
           } else if (Platform.isAndroid) {
             // Android 12+ 升級精確定位的方式：再次要求一次權限即可
@@ -168,7 +173,6 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
 
         // 3. 權限與精確度都完美通過，開始抓取附近站點
         await _updateNearbyStations();
-        
       } else {
         if (mounted) {
           setState(() {
@@ -207,10 +211,7 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('附近站點'),
-        centerTitle: true,
-      ),
+      appBar: AppBar(title: const Text('附近站點'), centerTitle: true),
       body: _buildBody(),
     );
   }
@@ -232,7 +233,11 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.location_off_rounded, size: 60, color: Colors.grey),
+              const Icon(
+                Icons.location_off_rounded,
+                size: 60,
+                color: Colors.grey,
+              ),
               const SizedBox(height: 16),
               Text(
                 _errorMessage,
@@ -248,7 +253,10 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                child: const Text('重試/打開設定(App/開啟定位準確位置)', style: TextStyle(color: Colors.white)),
+                child: const Text(
+                  '重試/打開設定(App/開啟定位準確位置)',
+                  style: TextStyle(color: Colors.white),
+                ),
               ),
             ],
           ),
@@ -293,7 +301,7 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -319,10 +327,13 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.primaryBlue.withOpacity(0.1),
+                    color: AppColors.primaryBlue.withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.place_rounded, color: AppColors.primaryBlue),
+                  child: const Icon(
+                    Icons.place_rounded,
+                    color: AppColors.primaryBlue,
+                  ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(

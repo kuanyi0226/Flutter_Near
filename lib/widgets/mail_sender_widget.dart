@@ -248,7 +248,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
                 // 🌟 載入遮罩 (CRT 閃爍效果)
                 if (_isLoading)
                   Container(
-                    color: Colors.black.withOpacity(0.8),
+                    color: Colors.black.withValues(alpha: 0.8),
                     child: Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -260,7 +260,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
                           Text(
                             '傳送中...',
                             style: TextStyle(
-                              color: Colors.cyanAccent.withOpacity(0.8),
+                              color: Colors.cyanAccent.withValues(alpha: 0.8),
                               fontFamily: 'monospace',
                               fontWeight: FontWeight.bold,
                               letterSpacing: 4,
@@ -302,7 +302,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
                 color: Colors.black,
-                border: Border.all(color: Colors.amber.withOpacity(0.5)),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
@@ -361,7 +361,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: const Color(0xFF1A1A1A),
-          border: Border.all(color: color.withOpacity(0.3), width: 2),
+          border: Border.all(color: color.withValues(alpha: 0.3), width: 2),
           borderRadius: BorderRadius.circular(8),
           boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10)],
         ),
@@ -468,12 +468,12 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               color: const Color(0xFF0A140A), // 深墨綠
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: Colors.greenAccent.withOpacity(0.5),
+                color: Colors.greenAccent.withValues(alpha: 0.5),
                 width: 2,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.greenAccent.withOpacity(0.1),
+                  color: Colors.greenAccent.withValues(alpha: 0.1),
                   blurRadius: 10,
                 ),
               ],
@@ -646,7 +646,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: Colors.greenAccent.withOpacity(0.1),
+              color: Colors.greenAccent.withValues(alpha: 0.1),
               border: Border.all(color: Colors.greenAccent),
               borderRadius: BorderRadius.circular(4),
             ),
@@ -679,7 +679,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               color: const Color(0xFF0A140A), // 深綠螢幕背景
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: Colors.greenAccent.withOpacity(0.3),
+                color: Colors.greenAccent.withValues(alpha: 0.3),
                 width: 2,
               ),
               boxShadow: const [

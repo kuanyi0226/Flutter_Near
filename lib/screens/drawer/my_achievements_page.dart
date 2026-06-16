@@ -147,15 +147,15 @@ class _AchievementCardState extends State<_AchievementCard> {
         boxShadow: [
           BoxShadow(
             color: widget.isUnlocked && !widget.hasClaimedReward
-                ? Colors.purpleAccent.withOpacity(0.15)
-                : Colors.black.withOpacity(0.03),
+                ? Colors.purpleAccent.withValues(alpha: 0.15)
+                : Colors.black.withValues(alpha: 0.03),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
         ],
         border: Border.all(
           color: widget.isUnlocked && !widget.hasClaimedReward
-              ? Colors.purpleAccent.withOpacity(0.4)
+              ? Colors.purpleAccent.withValues(alpha: 0.4)
               : Colors.transparent,
           width: 1.5,
         ),
@@ -170,7 +170,7 @@ class _AchievementCardState extends State<_AchievementCard> {
               height: 50,
               decoration: BoxDecoration(
                 color: widget.isUnlocked
-                    ? Colors.purpleAccent.withOpacity(0.12)
+                    ? Colors.purpleAccent.withValues(alpha: 0.12)
                     : Colors.grey.shade100,
                 shape: BoxShape.circle,
               ),

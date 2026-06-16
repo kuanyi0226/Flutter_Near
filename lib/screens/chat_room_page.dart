@@ -764,10 +764,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.primaryBlue.withOpacity(0.15),
+                        color: AppColors.primaryBlue.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(4),
                         border: Border.all(
-                          color: AppColors.primaryBlue.withOpacity(0.5),
+                          color: AppColors.primaryBlue.withValues(alpha: 0.5),
                         ),
                       ),
                       child: Text(
@@ -792,7 +792,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               if (!isMe) ...[
                 CircleAvatar(
                   radius: 16,
-                  backgroundColor: AppColors.primaryBlue.withOpacity(0.2),
+                  backgroundColor: AppColors.primaryBlue.withValues(alpha: 0.2),
                   backgroundImage: message.senderImgUrl != null
                       ? NetworkImage(message.senderImgUrl!)
                       : null,
@@ -832,13 +832,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     boxShadow: _hasMascotBuff
                         ? [
                             BoxShadow(
-                              color: Colors.purpleAccent.withOpacity(0.8),
+                              color: Colors.purpleAccent.withValues(alpha: 0.8),
                               blurRadius: 10,
                               offset: Offset.zero,
                               spreadRadius: 1,
                             ),
                             BoxShadow(
-                              color: Colors.cyanAccent.withOpacity(0.6),
+                              color: Colors.cyanAccent.withValues(alpha: 0.6),
                               blurRadius: 16,
                               offset: Offset.zero,
                               spreadRadius: 2,
@@ -882,7 +882,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         color: Colors.white,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 10,
             offset: const Offset(0, -4),
           ),

@@ -191,7 +191,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
                   boxShadow: [
                     BoxShadow(
                       color: (isMine ? Colors.purpleAccent : Colors.black)
-                          .withOpacity(0.3),
+                          .withValues(alpha: 0.3),
                       blurRadius: 8,
                       offset: const Offset(0, 4),
                     ),
@@ -233,8 +233,8 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
                 borderRadius: BorderRadius.circular(24),
                 boxShadow: [
                   BoxShadow(
-                    color: (isMine ? Colors.purple : Colors.cyan).withOpacity(
-                      0.4,
+                    color: (isMine ? Colors.purple : Colors.cyan).withValues(
+                      alpha: 0.4,
                     ),
                     blurRadius: 20,
                     spreadRadius: 2,
@@ -242,7 +242,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
                   ),
                 ],
                 border: Border.all(
-                  color: Colors.white.withOpacity(0.3),
+                  color: Colors.white.withValues(alpha: 0.3),
                   width: 2,
                 ),
               ),
@@ -260,7 +260,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
             width: 100,
             height: 10,
             decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.2),
+              color: Colors.black.withValues(alpha: 0.2),
               borderRadius: BorderRadius.circular(50),
             ),
           ),

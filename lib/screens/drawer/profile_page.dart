@@ -276,7 +276,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
                 if (_isLoading)
                   Container(
-                    color: Colors.black.withOpacity(0.3),
+                    color: Colors.black.withValues(alpha: 0.3),
                     child: const Center(
                       child: CircularProgressIndicator(
                         color: AppColors.primaryBlue,
@@ -317,7 +317,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 width: 100,
                 height: 100,
                 decoration: BoxDecoration(
-                  color: AppColors.primaryBlue.withOpacity(0.1),
+                  color: AppColors.primaryBlue.withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                   image: user.imgUrl != null && user.imgUrl!.isNotEmpty
                       ? DecorationImage(
@@ -365,9 +365,11 @@ class _ProfilePageState extends State<ProfilePage> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           margin: const EdgeInsets.only(bottom: 12),
           decoration: BoxDecoration(
-            color: AppColors.primaryBlue.withOpacity(0.15),
+            color: AppColors.primaryBlue.withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppColors.primaryBlue.withOpacity(0.5)),
+            border: Border.all(
+              color: AppColors.primaryBlue.withValues(alpha: 0.5),
+            ),
           ),
           child: Text(
             displayTitle,

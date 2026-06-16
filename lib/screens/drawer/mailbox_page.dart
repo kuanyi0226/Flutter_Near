@@ -72,12 +72,12 @@ class EnvelopeConfig {
         ? Colors.pink.shade200
         : Colors.amber.shade200;
     Color closeBorder = isPinkHeart
-        ? Colors.pinkAccent.withOpacity(0.3)
+        ? Colors.pinkAccent.withValues(alpha: 0.3)
         : Colors.white24;
     Color closeText = isPinkHeart ? Colors.pink.shade100 : Colors.white54;
     Color unreadBorder = isPinkHeart
-        ? Colors.pinkAccent.withOpacity(0.5)
-        : Colors.amber.withOpacity(0.3);
+        ? Colors.pinkAccent.withValues(alpha: 0.5)
+        : Colors.amber.withValues(alpha: 0.3);
     Color unreadDot = isPinkHeart ? Colors.pinkAccent : Colors.redAccent;
 
     // 2. 依據郵件本質決定左側 Icon 與高亮色彩
@@ -287,7 +287,7 @@ class MailboxPage extends StatelessWidget {
                         },
                         child: Card(
                           color: mail.isRead
-                              ? Colors.brown.shade900.withOpacity(0.5)
+                              ? Colors.brown.shade900.withValues(alpha: 0.5)
                               : Colors.brown.shade800,
                           elevation: mail.isRead ? 0 : 4,
                           shape: RoundedRectangleBorder(
@@ -398,7 +398,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 160,
-                color: Colors.pinkAccent.withOpacity(0.12),
+                color: Colors.pinkAccent.withValues(alpha: 0.12),
               ),
             ),
             Positioned(
@@ -407,7 +407,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 130,
-                color: Colors.pinkAccent.withOpacity(0.12),
+                color: Colors.pinkAccent.withValues(alpha: 0.12),
               ),
             ),
             Positioned(
@@ -416,7 +416,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 90,
-                color: Colors.pinkAccent.withOpacity(0.12),
+                color: Colors.pinkAccent.withValues(alpha: 0.12),
               ),
             ),
             Positioned(
@@ -425,7 +425,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 60,
-                color: Colors.pinkAccent.withOpacity(0.12),
+                color: Colors.pinkAccent.withValues(alpha: 0.12),
               ),
             ),
           ],

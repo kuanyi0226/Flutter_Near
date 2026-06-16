@@ -265,7 +265,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                     decoration: BoxDecoration(
                       color: _isCooldown
                           ? Colors.grey.shade200
-                          : AppColors.primaryBlue.withOpacity(0.1),
+                          : AppColors.primaryBlue.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Text(
@@ -618,7 +618,7 @@ class CanvasPainter extends CustomPainter {
     final double cellSize = size.width / gridSize;
 
     final Paint gridPaint = Paint()
-      ..color = Colors.grey.withOpacity(0.3)
+      ..color = Colors.grey.withValues(alpha: 0.3)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.5;
 

@@ -6,7 +6,7 @@ import '../classes/announcement.dart';
 import 'dart:ui';
 
 class PromoCarouselWidget extends StatefulWidget {
-  const PromoCarouselWidget({Key? key}) : super(key: key);
+  const PromoCarouselWidget({super.key});
 
   @override
   State<PromoCarouselWidget> createState() => _PromoCarouselWidgetState();
@@ -169,20 +169,26 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                               if (ad.imageUrl.isNotEmpty)
                                 Positioned.fill(
                                   child: Container(
-                                    color: Colors.black.withOpacity(0.4),
+                                    color: Colors.black.withValues(alpha: 0.4),
                                   ),
                                 ),
 
                               // 🌟 第二層：原本完整顯示的主圖
-                              Image.network(
-                                ad.imageUrl,
-                                fit: BoxFit.contain, // 主圖保持不裁切
-                                errorBuilder: (context, error, stackTrace) =>
-                                    Image.asset(
-                                      'assets/images/login_icon_cover.jpg',
+                              ad.imageUrl.isNotEmpty
+                                  ? Image.network(
+                                      ad.imageUrl,
+                                      fit: BoxFit.contain, // 主圖保持不裁切
+                                      errorBuilder:
+                                          (context, error, stackTrace) =>
+                                              Image.asset(
+                                                'assets/imgs/lighthouse.jpg',
+                                                fit: BoxFit.cover,
+                                              ),
+                                    )
+                                  : Image.asset(
+                                      'assets/imgs/lighthouse.jpg',
                                       fit: BoxFit.cover,
                                     ),
-                              ),
 
                               // 🌟 第三層：文字介紹 (保持原樣)
                               if (ad.description.isNotEmpty)
@@ -195,7 +201,7 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                                       vertical: 8,
                                       horizontal: 12,
                                     ),
-                                    color: Colors.black.withOpacity(0.6),
+                                    color: Colors.black.withValues(alpha: 0.6),
                                     child: Text(
                                       ad.description,
                                       style: const TextStyle(
@@ -225,7 +231,7 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                   bottom: 0,
                   child: Center(
                     child: CircleAvatar(
-                      backgroundColor: Colors.black.withOpacity(0.4),
+                      backgroundColor: Colors.black.withValues(alpha: 0.4),
                       radius: 18,
                       child: IconButton(
                         padding: EdgeInsets.zero,
@@ -256,7 +262,7 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                   bottom: 0,
                   child: Center(
                     child: CircleAvatar(
-                      backgroundColor: Colors.black.withOpacity(0.4),
+                      backgroundColor: Colors.black.withValues(alpha: 0.4),
                       radius: 18,
                       child: IconButton(
                         padding: EdgeInsets.zero,

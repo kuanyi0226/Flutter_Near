@@ -172,8 +172,9 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
   Future<void> _leaveCoffee() async {
     if (_drawController.points.isEmpty ||
         _isDrinkingProcess ||
-        _isLeavingProcess)
+        _isLeavingProcess) {
       return;
+    }
 
     setState(() {
       _isLeavingProcess = true;
@@ -392,7 +393,10 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
               gradient: RadialGradient(
                 center: const Alignment(0, 1),
                 radius: 1.5,
-                colors: [Colors.orange.withOpacity(0.3), Colors.transparent],
+                colors: [
+                  Colors.orange.withValues(alpha: 0.3),
+                  Colors.transparent,
+                ],
               ),
             ),
             child: const Column(
@@ -446,7 +450,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.6),
+                  color: Colors.black.withValues(alpha: 0.6),
                   blurRadius: 20,
                   offset: const Offset(0, -10),
                 ),
@@ -523,7 +527,10 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
             end: Alignment.bottomRight,
           ),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.amber.withOpacity(0.3), width: 1.5),
+          border: Border.all(
+            color: Colors.amber.withValues(alpha: 0.3),
+            width: 1.5,
+          ),
           boxShadow: const [
             BoxShadow(
               color: Colors.black54,
@@ -629,7 +636,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.8),
+                    color: Colors.black.withValues(alpha: 0.8),
                     blurRadius: 30,
                     offset: const Offset(0, 15),
                   ),
@@ -809,7 +816,7 @@ class _MiniCoffeeCup extends StatelessWidget {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.6),
+                  color: Colors.black.withValues(alpha: 0.6),
                   blurRadius: 5,
                   offset: const Offset(-2, 4),
                 ),
@@ -872,14 +879,14 @@ class LatteArtPainter extends CustomPainter {
     }
 
     Paint foamBasePaint = Paint()
-      ..color = const Color(0xFFFFF8E1).withOpacity(0.6)
+      ..color = const Color(0xFFFFF8E1).withValues(alpha: 0.6)
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.fill
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0);
 
     Paint foamCorePaint = Paint()
-      ..color = const Color(0xFFFFFFFF).withOpacity(0.95)
+      ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.95)
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.fill
@@ -966,7 +973,7 @@ class MiniLatteArtPainter extends CustomPainter {
     canvas.scale(41.0 / 268.0, 14.0 / 268.0);
 
     final Paint paint = Paint()
-      ..color = const Color(0xFFFFFFFF).withOpacity(0.88)
+      ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.88)
       ..strokeWidth = 5.0
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round

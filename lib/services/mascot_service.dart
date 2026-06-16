@@ -30,7 +30,8 @@ class MascotService {
     return _mascotDoc.snapshots();
   }
 
-  Future<void> feedMascot(String userId) async {
+  // 加入 emotions 參數 (例如 {'blue': 20, 'red': 10...})
+  Future<void> feedMascot(String userId, Map<String, int> emotions) async {
     final today = todayString;
     bool shouldTriggerMigration = false;
 
@@ -38,13 +39,30 @@ class MascotService {
       await _firestore.runTransaction((transaction) async {
         final snapshot = await transaction.get(_mascotDoc);
 
+        // 🌟 定義情緒鍵值
+        final List<String> emoKeys = [
+          'emo_blue',
+          'emo_red',
+          'emo_yellow',
+          'emo_green',
+          'emo_white',
+          'emo_purple',
+        ];
+
         if (!snapshot.exists) {
-          transaction.set(_mascotDoc, {
+          Map<String, dynamic> newData = {
             'totalFeeds': 1,
             'dailyFeeds': 1,
             'lastFeedDate': today,
             'fedUsers': [userId],
-          });
+          };
+          // 寫入初始情緒
+          for (var key in emoKeys) {
+            String color = key.split('_')[1];
+            newData[key] = (emotions[color] ?? 0).toDouble();
+          }
+
+          transaction.set(_mascotDoc, newData);
 
           if (AppData.MascotFullLimit == 1) {
             shouldTriggerMigration = true;
@@ -58,13 +76,24 @@ class MascotService {
         final int totalFeeds = data['totalFeeds'] ?? 0;
         final int currentDailyFeeds = data['dailyFeeds'] ?? 0;
 
+        // 🌟 核心：計算 5% 衰減並加入新情緒
+        Map<String, dynamic> updatedEmotions = {};
+        for (var key in emoKeys) {
+          String color = key.split('_')[1];
+          double currentVal = (data[key] ?? 0.0).toDouble();
+          double newVal =
+              (currentVal * 0.95) + (emotions[color] ?? 0); // 衰減 5% + 注入量
+          updatedEmotions[key] = newVal;
+        }
+
         if (lastFeedDate != today) {
-          transaction.update(_mascotDoc, {
+          updatedEmotions.addAll({
             'totalFeeds': totalFeeds + 1,
             'dailyFeeds': 1,
             'lastFeedDate': today,
             'fedUsers': [userId],
           });
+          transaction.update(_mascotDoc, updatedEmotions);
 
           if (AppData.MascotFullLimit == 1) {
             shouldTriggerMigration = true;
@@ -73,11 +102,12 @@ class MascotService {
           if (!fedUsers.contains(userId)) {
             int newDailyFeeds = currentDailyFeeds + 1;
 
-            transaction.update(_mascotDoc, {
+            updatedEmotions.addAll({
               'totalFeeds': totalFeeds + 1,
               'dailyFeeds': FieldValue.increment(1),
               'fedUsers': FieldValue.arrayUnion([userId]),
             });
+            transaction.update(_mascotDoc, updatedEmotions);
 
             if (newDailyFeeds == AppData.MascotFullLimit) {
               shouldTriggerMigration = true;
