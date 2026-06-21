@@ -1,6 +1,7 @@
 // lib/services/auth_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:near/classes/station_user.dart';
@@ -26,6 +27,8 @@ class AuthService {
     final docRef = _userCol.doc(uid);
     final snap = await docRef.get();
 
+    await _updateFcmToken(uid);
+
     if (snap.exists) {
       // User exists, load data and update AppData
       final data = snap.data()!;
@@ -38,6 +41,12 @@ class AuthService {
             .padLeft(4, '0');
         await docRef.update({'callSign': newCallSign});
         data['callSign'] = newCallSign; // 同步本地 Map 確保後續流程可用
+      }
+
+      if (!data.containsKey('notification')) {
+        Map<String, dynamic> defaultNotif = {'mail': false};
+        await docRef.update({'notification': defaultNotif});
+        data['notification'] = defaultNotif;
       }
 
       final info = StationUser.fromJson(data);
@@ -53,11 +62,14 @@ class AuthService {
           .toString()
           .padLeft(4, '0');
 
+      Map<String, dynamic> defaultNotif = {'mail': false};
+
       final info = StationUser(
         uid: uid,
         userName: defaultName,
         imgUrl: null,
         coin: 0,
+        notification: defaultNotif,
       );
 
       // 🌟 確保寫入 Firestore 時包含 callSign 欄位
@@ -131,6 +143,8 @@ class AuthService {
 
     final data = doc.data()!;
 
+    await _updateFcmToken(user.uid);
+
     // 🌟 同樣在開啟 App 讀取快取時檢查是否缺漏呼號
     if (!data.containsKey('callSign')) {
       final String newCallSign = math.Random()
@@ -139,6 +153,12 @@ class AuthService {
           .padLeft(4, '0');
       await _userCol.doc(user.uid).update({'callSign': newCallSign});
       data['callSign'] = newCallSign;
+    }
+
+    if (!data.containsKey('notification')) {
+      Map<String, dynamic> defaultNotif = {'mail': false};
+      await _userCol.doc(user.uid).update({'notification': defaultNotif});
+      data['notification'] = defaultNotif;
     }
 
     final info = StationUser.fromJson(data);
@@ -315,5 +335,23 @@ class AuthService {
 
     AppData.checkinDate = formattedDate;
     return isNewlyCheckedIn;
+  }
+
+  // Firebase cloud messagings
+  static Future<void> _updateFcmToken(String uid) async {
+    try {
+      FirebaseMessaging messaging = FirebaseMessaging.instance;
+      // 請求推播權限 (iOS 需要，Android 13+ 也需要)
+      await messaging.requestPermission();
+
+      String? token = await messaging.getToken();
+      if (token != null) {
+        await _userCol.doc(uid).set({
+          'fcmToken': token,
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      print('FCM Token 獲取失敗: $e');
+    }
   }
 }

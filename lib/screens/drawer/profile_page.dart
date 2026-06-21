@@ -10,6 +10,7 @@ import '../../classes/station_user.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../services/auth_service.dart';
+import 'notification_settings_page.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -498,7 +499,14 @@ class _ProfilePageState extends State<ProfilePage> {
             _buildListTile(
               icon: Icons.notifications_rounded,
               title: '通知設定',
-              onTap: () => _showMessage('通知設定開發中...'),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const NotificationSettingsPage(),
+                  ),
+                ).then((_) => setState(() {})); // 返回時刷新畫面讀取最新設定
+              },
             ),
           ],
         ),

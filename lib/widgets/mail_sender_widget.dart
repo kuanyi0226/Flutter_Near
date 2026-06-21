@@ -690,6 +690,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               children: [
                 TextField(
                   controller: _titleCtrl,
+                  maxLength: 20,
                   style: const TextStyle(
                     color: Colors.greenAccent,
                     fontWeight: FontWeight.bold,
@@ -705,6 +706,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
                     focusedBorder: UnderlineInputBorder(
                       borderSide: BorderSide(color: Colors.white),
                     ),
+                    counterText: '',
                   ),
                 ),
                 const SizedBox(height: 12),

@@ -162,3 +162,60 @@ export const snapshotCanvasRLE = onDocumentUpdated("stations/{stationId}/canvas/
     }
   }
 });
+
+// ============================================================================
+// 功能四：私人信件 FCM 推播通知 (省錢防護機制)
+// ============================================================================
+export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{mailId}", async (event) => {
+  const snap = event.data;
+  if (!snap) return;
+
+  const mailData = snap.data();
+  // 在 Firebase v2 中，透過 event.params 取得路徑變數
+  const userId = event.params.userId;
+
+  try {
+    // 1. 獲取收件者的 User Document (一次讀取，由伺服器端執行最安全)
+    const userDoc = await db.collection("users").doc(userId).get();
+    if (!userDoc.exists) return;
+
+    const userData = userDoc.data();
+    if (!userData) return;
+    
+    // 2. 檢查是否有開啟通知，且具有 FCM Token
+    const wantsMailNotif = userData.notification && userData.notification.mail === true;
+    const fcmToken = userData.fcmToken;
+
+    if (wantsMailNotif && fcmToken) {
+      // 3. 根據信件類型設定通知內容
+      let notifTitle = "收到新信件";
+      let notifBody = "有人傳送了一則訊號給你。";
+
+      if (mailData.type === "coffeeThank") {
+        notifTitle = "收到咖啡感謝信 ☕";
+        notifBody = `${mailData.senderName || '過客'} 喝了你的咖啡並留下感謝！`;
+      } else if (mailData.type === "userMsg") {
+        notifTitle = `來自 ${mailData.senderName || '過客'} 的私訊`;
+        notifBody = mailData.title || "點擊查看信件內容";
+      }
+
+      // 4. 建立推播 Payload
+      const message = {
+        notification: {
+          title: notifTitle,
+          body: notifBody,
+        },
+        token: fcmToken,
+      };
+
+      // 5. 發送推播
+      await admin.messaging().send(message);
+      console.log(`[Notification] 已成功發送信件通知給用戶 ${userId}`);
+    } else {
+      console.log(`[Notification] 用戶 ${userId} 未開啟通知或無 Token，跳過推播。`);
+    }
+
+  } catch (error) {
+    console.error(`[Notification] 發送 FCM 失敗給用戶 ${userId}:`, error);
+  }
+});
