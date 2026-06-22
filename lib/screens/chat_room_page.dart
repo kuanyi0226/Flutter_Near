@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
 import 'package:near/widgets/coffee_shop_widget.dart';
+import 'package:near/widgets/gathering_field_widget.dart';
 import 'package:near/widgets/mail_sender_widget.dart';
 import 'package:near/widgets/radio_widget.dart';
 import '../classes/station.dart';
@@ -31,6 +32,7 @@ enum StationViewMode {
   radio,
   coffee,
   mail,
+  gather,
 }
 
 class ChatRoomPage extends StatefulWidget {
@@ -416,6 +418,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       mode: StationViewMode.mail,
                       isActive: _currentView == StationViewMode.mail,
                     ),
+                    _buildToolItem(
+                      icon: Icons.grain,
+                      label: '採集場',
+                      mode: StationViewMode.gather,
+                      isActive: _currentView == StationViewMode.gather,
+                    ),
                   ],
                 ),
               ],
@@ -669,6 +677,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return CoffeeShopWidget(stationId: widget.station.id);
       case StationViewMode.mail:
         return MailSenderWidget();
+      case StationViewMode.gather:
+        return GatheringFieldWidget(stationId: widget.station.id);
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(

@@ -4,6 +4,7 @@ class StationUser {
   final String? imgUrl;
   final int coin;
   final Map<String, dynamic> notification;
+  final Map<String, dynamic> energy;
 
   StationUser({
     required this.uid,
@@ -11,6 +12,7 @@ class StationUser {
     this.imgUrl,
     this.coin = 0,
     this.notification = const {'mail': false},
+    this.energy = const {'current': 100, 'lastUpdated': ''},
   });
 
   factory StationUser.fromJson(Map<String, dynamic> json) {
@@ -22,6 +24,9 @@ class StationUser {
       notification: json['notification'] != null
           ? Map<String, dynamic>.from(json['notification'])
           : {'mail': false},
+      energy: json['energy'] != null
+          ? Map<String, dynamic>.from(json['energy'])
+          : {'current': 100, 'lastUpdated': ''},
     );
   }
 
@@ -32,6 +37,7 @@ class StationUser {
       'imgUrl': imgUrl,
       'coin': coin,
       'notification': notification,
+      'energy': energy,
     };
   }
 }
