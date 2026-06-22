@@ -56,6 +56,14 @@ class InventoryDictionary {
       description:
           '這是一個魔幻的物體。中心是一顆冰冷的幾何結晶，結晶表面流動著發光的水珠，而最外圍環繞著一圈淡淡的彩色星霧。三種狀態完美和諧地結合在一起。',
     ),
+    '[material]wasteland_slag': InventoryItemDef(
+      id: '[material]wasteland_slag',
+      nameZh: '廢棄殘渣',
+      nameEn: 'Wasteland Slag',
+      imagePath: 'assets/img/collections/materials/wasteland_slag.png',
+      description:
+          '共鳴爐在臨界崩潰後的產物。原本散發微光的星塵此時已完全碳化，融熔成一塊表面坑窪、暗淡無光的焦黑礦渣，並散發著刺鼻的硫磺味與微弱的餘熱。無法進行進一步的煉金加工，是廢土上最常見的工業廢料。',
+    ),
   };
 
   // 取得道具定義，若查無此道具則回傳預設未知物品
@@ -65,7 +73,7 @@ class InventoryDictionary {
           id: id,
           nameZh: '未知遺物',
           nameEn: 'Unknown Artifact',
-          imagePath: 'assets/img/collections/materials/unknown.png',
+          imagePath: '',
           description: '被遺忘在廢土角落的神秘物品，其功能與來歷皆不可考。',
         );
   }

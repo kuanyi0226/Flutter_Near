@@ -3,7 +3,8 @@ import 'package:near/widgets/promo_carousel_widget.dart';
 import 'dart:ui';
 import '../materials/app_colors.dart'; // 確保路徑正確
 import './screens/station_selection_page.dart'; // 確保路徑正確
-import './screens/home_drawer_page.dart'; // 引入你的 Drawer 頁面
+import './screens/home_drawer_page.dart';
+import 'screens/workshop_page.dart'; // 引入你的 Drawer 頁面
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -117,6 +118,51 @@ class HomePage extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 20),
+
+              // 個人工作坊 Button
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: OutlinedButton(
+                  onPressed: () {
+                    // 記得在頂部 import 'package:near/screens/workshop_page.dart';
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const WorkshopPage(),
+                      ),
+                    );
+                  },
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(
+                      color: AppColors.primaryBlue,
+                      width: 2,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.build_circle_outlined,
+                        color: AppColors.primaryBlue,
+                      ),
+                      SizedBox(width: 10),
+                      Text(
+                        '進入個人工作坊',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primaryBlue,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20), // 保持底部的間距
             ],
           ),
         ),

@@ -146,6 +146,52 @@ class AchievementList {
         ),
       ],
     ),
+    'gather_lumen_sand_count': AchievementConfig(
+      id: 'gather_lumen_sand_count',
+      title: '光塵探勘',
+      descriptionPrefix: '在採集場採集到 ',
+      descriptionSuffix: ' 個微光源砂',
+      tiers: [
+        AchievementTier(
+          targetProgress: 200,
+          rewardCoin: 25,
+          rewardTitle: '採光新兵',
+        ),
+        AchievementTier(
+          targetProgress: 3000,
+          rewardCoin: 100,
+          rewardTitle: '採光專家',
+        ),
+        AchievementTier(
+          targetProgress: 8000,
+          rewardCoin: 200,
+          rewardTitle: '採光大師',
+        ),
+      ],
+    ),
+    'process_lumen_sand_count': AchievementConfig(
+      id: 'process_lumen_sand_count',
+      title: '微光煉成',
+      descriptionPrefix: '成功使用共鳴爐製作 ',
+      descriptionSuffix: ' 個微光源砂的加工品',
+      tiers: [
+        AchievementTier(
+          targetProgress: 50,
+          rewardCoin: 25,
+          rewardTitle: '微光加工學徒',
+        ),
+        AchievementTier(
+          targetProgress: 1500,
+          rewardCoin: 100,
+          rewardTitle: '微光加工專家',
+        ),
+        AchievementTier(
+          targetProgress: 4000,
+          rewardCoin: 200,
+          rewardTitle: '微光加工大師',
+        ),
+      ],
+    ),
   };
 }
 

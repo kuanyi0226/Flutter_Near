@@ -91,4 +91,71 @@ class GameCoreService {
       fieldPath: FieldValue.increment(amount),
     });
   }
+
+  // 專為工作坊打造的安全扣除機制 (同時扣幣、精力與多種材料)
+  static Future<void> consumeForCrafting({
+    required int coinCost,
+    required int energyCost,
+    required Map<String, int> requiredItems,
+  }) async {
+    final user = AppData.stationUser;
+    if (user == null) throw Exception('未登入');
+
+    final docRef = _db.collection('users').doc(user.uid);
+    String today = DateFormat('yyyyMMdd').format(DateTime.now());
+
+    int newEnergy = 0;
+    int newCoin = 0;
+
+    await _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) throw Exception('找不到使用者資料');
+
+      final data = snapshot.data()!;
+      final currentCoin = data['coin'] ?? 0;
+      final energyData = data['energy'] as Map<String, dynamic>?;
+      int currentEnergy = getCurrentEnergy(energyData);
+
+      if (currentCoin < coinCost) throw Exception('站緣幣不足。');
+      if (currentEnergy < energyCost) throw Exception('防護服能源不足。');
+
+      // 🌟 1. 取得最新的背包資料，並複製一份到本地 Map 進行操作
+      final invMap = Map<String, dynamic>.from(
+        data['inventory'] as Map<String, dynamic>? ?? {},
+      );
+
+      // 🌟 2. 檢查原料並在本地直接計算扣除後的數量
+      requiredItems.forEach((key, requiredQty) {
+        int currentQty = (invMap[key] as num?)?.toInt() ?? 0;
+        if (currentQty < requiredQty) throw Exception('原料不足，無法啟動共鳴爐。');
+
+        // 直接在記憶體中扣除數量
+        invMap[key] = currentQty - requiredQty;
+      });
+
+      newEnergy = currentEnergy - energyCost;
+      newCoin = currentCoin - coinCost;
+
+      // 🌟 3. 準備更新資料 (恢復為 Map<String, dynamic>)
+      Map<String, dynamic> updates = {
+        'coin': FieldValue.increment(-coinCost),
+        'energy': {'current': newEnergy, 'lastUpdated': today},
+        // 將更新後的背包 Map 完整覆蓋回去
+        // 因為在 Transaction 內，這操作是 100% 安全且不會被覆蓋的
+        'inventory': invMap,
+      };
+
+      transaction.update(docRef, updates);
+    });
+
+    // 更新本地狀態
+    AppData.stationUser = StationUser(
+      uid: user.uid,
+      userName: user.userName,
+      imgUrl: user.imgUrl,
+      coin: newCoin,
+      notification: user.notification,
+      energy: {'current': newEnergy, 'lastUpdated': today},
+    );
+  }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../materials/app_data.dart';
+import '../services/achievement_service.dart';
 import '../services/gathering_service.dart';
 import '../classes/station_user.dart';
 
@@ -146,7 +147,7 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
                     const SizedBox(height: 16),
                     if (maxQty == 0)
                       const Text(
-                        '>> 警告：動力爐枯竭，請等待明日重置 <<',
+                        '警告：精力耗盡，請等待明日重置',
                         style: TextStyle(
                           color: Colors.redAccent,
                           fontWeight: FontWeight.bold,
@@ -275,7 +276,7 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
                                         ).showSnackBar(
                                           const SnackBar(
                                             content: Text(
-                                              '採集器空投成功！',
+                                              '採集器放置成功！',
                                               style: TextStyle(
                                                 fontFamily: 'monospace',
                                               ),
@@ -365,10 +366,17 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
           slotIndex: index,
           slotData: slotData,
         );
+
+        final int gatheredQty = slotData['qty'] ?? 1;
+        AchievementService.trackProgress(
+          achievementId: 'gather_lumen_sand_count',
+          count: gatheredQty,
+        );
+
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              '回收完畢！物資已傳送至背包。',
+              '回收完畢！$gatheredQty 個微光源砂已儲存至背包。',
               style: TextStyle(fontFamily: 'monospace'),
             ),
           ),
