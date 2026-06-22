@@ -13,6 +13,7 @@ import '../services/auth_service.dart';
 import 'auth_page.dart';
 import './drawer/profile_page.dart';
 import './drawer/my_houses_page.dart';
+import 'drawer/inventory_page.dart';
 
 class HomeDrawerPage extends StatelessWidget {
   const HomeDrawerPage({super.key});
@@ -103,6 +104,21 @@ class HomeDrawerPage extends StatelessWidget {
                   Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const MailboxPage()),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 12),
+
+              // 背包
+              _DrawerCard(
+                icon: Icons.backpack_rounded, // 背包圖示
+                title: '背包',
+                subtitle: '檢視持有的遺物與物資',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const InventoryPage()),
                   );
                 },
               ),
