@@ -195,7 +195,7 @@ export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{m
         notifTitle = "收到咖啡感謝信 ☕";
         notifBody = `${mailData.senderName || '過客'} 喝了你的咖啡並留下感謝！`;
       } else if (mailData.type === "userMsg") {
-        notifTitle = `來自 ${mailData.senderName || '過客'} 的私訊`;
+        notifTitle = `來自 ${mailData.senderName || '過客'} 的信件`;
         notifBody = mailData.title || "點擊查看信件內容";
       }
 
