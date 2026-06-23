@@ -57,7 +57,7 @@ class _InventoryPageState extends State<InventoryPage> {
         List<MapEntry<String, int>> loadedMats = [];
         List<MapEntry<String, List<int>>> loadedMems = [];
         List<String> loadedAvatars = avatarsList
-            .map((e) => e.toString())
+            .map((e) => e.toString().replaceFirst('[selected]', ''))
             .toList();
 
         invMap.forEach((key, value) {

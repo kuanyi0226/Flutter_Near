@@ -125,6 +125,7 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  // 🌟 修改：加入「無稱號」選項的處理邏輯
   Future<void> _handleSelectTitle(List<String> currentTitles) async {
     if (currentTitles.isEmpty) {
       _showMessage('目前沒有可用的稱號');
@@ -154,9 +155,56 @@ class _ProfilePageState extends State<ProfilePage> {
             width: double.maxFinite,
             child: ListView.builder(
               shrinkWrap: true,
-              itemCount: rawTitles.length,
+              itemCount: rawTitles.length + 1, // 🌟 +1 給無稱號選項
               itemBuilder: (context, index) {
-                final title = rawTitles[index];
+                // 🌟 選項 0: 無稱號
+                if (index == 0) {
+                  final isSelected = currentlySelected.isEmpty;
+                  return ListTile(
+                    title: Text(
+                      '無稱號',
+                      style: TextStyle(
+                        color: isSelected
+                            ? AppColors.primaryBlue
+                            : AppColors.titleText,
+                        fontWeight: isSelected
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                      ),
+                    ),
+                    trailing: isSelected
+                        ? const Icon(
+                            Icons.check_circle,
+                            color: AppColors.primaryBlue,
+                          )
+                        : null,
+                    onTap: () async {
+                      Navigator.of(context).pop();
+                      if (!isSelected) {
+                        setState(() => _isLoading = true);
+                        try {
+                          // 拔除所有人的 selected 標籤
+                          List<String> newTitles = currentTitles
+                              .map((t) => t.replaceFirst('[selected]', ''))
+                              .toList();
+
+                          await FirebaseFirestore.instance
+                              .collection('users')
+                              .doc(user.uid)
+                              .update({'titles': newTitles});
+                          _showMessage('已卸下稱號');
+                        } catch (e) {
+                          _showMessage('更新失敗：$e');
+                        } finally {
+                          if (mounted) setState(() => _isLoading = false);
+                        }
+                      }
+                    },
+                  );
+                }
+
+                // 選項 1~N: 實際的稱號
+                final title = rawTitles[index - 1];
                 final isSelected = title == currentlySelected;
                 return ListTile(
                   title: Text(
@@ -213,18 +261,26 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  // 🌟 新增：處理英靈投影選擇的對話框邏輯
-  Future<void> _handleSelectAvatar(
-    List<String> unlockedAvatars,
-    String? currentAvatar,
-  ) async {
-    if (unlockedAvatars.isEmpty) {
+  // 🌟 修改：與稱號相同的 [selected] 邏輯
+  Future<void> _handleSelectAvatar(List<String> currentAvatars) async {
+    if (currentAvatars.isEmpty) {
       _showMessage('尚未解鎖任何英靈投影，請前往背包合成記憶殘片');
       return;
     }
 
     final user = AppData.stationUser;
     if (user == null) return;
+
+    List<String> rawAvatars = currentAvatars
+        .map((a) => a.replaceFirst('[selected]', ''))
+        .toList();
+    String currentlySelected = '';
+    for (String a in currentAvatars) {
+      if (a.startsWith('[selected]')) {
+        currentlySelected = a.replaceFirst('[selected]', '');
+        break;
+      }
+    }
 
     await showDialog(
       context: context,
@@ -235,12 +291,11 @@ class _ProfilePageState extends State<ProfilePage> {
             width: double.maxFinite,
             child: ListView.builder(
               shrinkWrap: true,
-              itemCount: unlockedAvatars.length + 1, // +1 是為了保留「無投影」的選項
+              itemCount: rawAvatars.length + 1, // +1 給無投影選項
               itemBuilder: (context, index) {
-                // 處理卸下投影的選項
+                // 🌟 選項 0: 無投影
                 if (index == 0) {
-                  final isSelected =
-                      currentAvatar == null || currentAvatar.isEmpty;
+                  final isSelected = currentlySelected.isEmpty;
                   return ListTile(
                     title: Text(
                       '無投影',
@@ -264,10 +319,14 @@ class _ProfilePageState extends State<ProfilePage> {
                       if (!isSelected) {
                         setState(() => _isLoading = true);
                         try {
+                          // 拔除所有人身上的 [selected]
+                          List<String> newAvatars = currentAvatars
+                              .map((a) => a.replaceFirst('[selected]', ''))
+                              .toList();
                           await FirebaseFirestore.instance
                               .collection('users')
                               .doc(user.uid)
-                              .update({'selectedAvatar': FieldValue.delete()});
+                              .update({'avatars': newAvatars});
                           _showMessage('已關閉英靈投影');
                         } catch (e) {
                           _showMessage('更新失敗：$e');
@@ -279,10 +338,10 @@ class _ProfilePageState extends State<ProfilePage> {
                   );
                 }
 
-                // 處理已解鎖的投影清單
-                final avatarId = unlockedAvatars[index - 1];
+                // 選項 1~N: 實際解鎖的投影
+                final avatarId = rawAvatars[index - 1];
                 final def = AvatarDictionary.get(avatarId);
-                final isSelected = currentAvatar == avatarId;
+                final isSelected = currentlySelected == avatarId;
 
                 return ListTile(
                   leading: CircleAvatar(
@@ -311,10 +370,14 @@ class _ProfilePageState extends State<ProfilePage> {
                     if (!isSelected) {
                       setState(() => _isLoading = true);
                       try {
+                        List<String> newAvatars = currentAvatars.map((a) {
+                          String raw = a.replaceFirst('[selected]', '');
+                          return raw == avatarId ? '[selected]$raw' : raw;
+                        }).toList();
                         await FirebaseFirestore.instance
                             .collection('users')
                             .doc(user.uid)
-                            .update({'selectedAvatar': avatarId});
+                            .update({'avatars': newAvatars});
                         _showMessage('已啟動英靈投影');
                       } catch (e) {
                         _showMessage('更新失敗：$e');
@@ -344,7 +407,6 @@ class _ProfilePageState extends State<ProfilePage> {
     if (user == null)
       return const Scaffold(body: Center(child: Text('無法取得使用者資料')));
 
-    // 🌟 將 StreamBuilder 提升至 Scaffold 外層，讓整個畫面(包括 AppBar 和背景)都能根據裝備中的英靈做出反應
     return StreamBuilder<DocumentSnapshot>(
       stream: FirebaseFirestore.instance
           .collection('users')
@@ -353,10 +415,11 @@ class _ProfilePageState extends State<ProfilePage> {
       builder: (context, snapshot) {
         List<String> titles = [];
         String callSign = '0000';
-        List<String> unlockedAvatars = [];
+
+        // 🌟 改變讀取邏輯：讀取含有 [selected] 標籤的陣列
+        List<String> currentAvatars = [];
         String? selectedAvatar;
 
-        // 讀取最新資料
         if (snapshot.hasData && snapshot.data!.exists) {
           final data = snapshot.data!.data() as Map<String, dynamic>?;
           if (data != null) {
@@ -364,15 +427,20 @@ class _ProfilePageState extends State<ProfilePage> {
               titles = List<String>.from(data['titles'] ?? []);
             if (data.containsKey('callSign'))
               callSign = data['callSign'].toString();
-            // 取出解鎖清單與當前裝備的投影
-            if (data.containsKey('avatars'))
-              unlockedAvatars = List<String>.from(data['avatars'] ?? []);
-            if (data.containsKey('selectedAvatar'))
-              selectedAvatar = data['selectedAvatar'] as String?;
+
+            // 解析 avatars 陣列找尋 [selected] 標籤
+            if (data.containsKey('avatars')) {
+              currentAvatars = List<String>.from(data['avatars'] ?? []);
+              for (String a in currentAvatars) {
+                if (a.startsWith('[selected]')) {
+                  selectedAvatar = a.replaceFirst('[selected]', '');
+                  break;
+                }
+              }
+            }
           }
         }
 
-        // 取得當前裝備英靈的詳細設定 (如果有的話)
         AvatarInfoDef? currentAvatarDef;
         if (selectedAvatar != null && selectedAvatar.isNotEmpty) {
           currentAvatarDef = AvatarDictionary.get(selectedAvatar);
@@ -398,7 +466,6 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                   iconTheme: const IconThemeData(color: AppColors.titleText),
                   actions: [
-                    // 🌟 只有在裝備了投影的情況下，才顯示右上角的放大純淨模式按鈕
                     if (currentAvatarDef != null)
                       IconButton(
                         icon: const Icon(
@@ -414,7 +481,6 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
           body: Stack(
             children: [
-              // 🌟 條件渲染：如果玩家有裝備投影，才顯示背景的火焰與殘影
               if (currentAvatarDef != null)
                 Positioned.fill(
                   child: Align(
@@ -432,7 +498,6 @@ class _ProfilePageState extends State<ProfilePage> {
                           scale: _isFocusMode ? 1.05 : 1.0,
                           child: AvatarProjectionWidget(
                             imagePath: currentAvatarDef.imagePath,
-                            // 🌟 從圖鑑字典中直接讀取該職業的專屬主題色
                             themeColor: currentAvatarDef.color,
                             width: 400,
                             height: 600,
@@ -444,7 +509,6 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                 ),
 
-              // UI 主要內容
               IgnorePointer(
                 ignoring: _isFocusMode,
                 child: AnimatedOpacity(
@@ -461,20 +525,14 @@ class _ProfilePageState extends State<ProfilePage> {
                         const SizedBox(height: 24),
                         _buildWalletCard(user),
                         const SizedBox(height: 24),
-                        // 🌟 把新的變數傳入 SettingsList 以供點擊選項時使用
-                        _buildSettingsList(
-                          context,
-                          titles,
-                          unlockedAvatars,
-                          selectedAvatar,
-                        ),
+                        // 🌟 把整個 currentAvatars 陣列傳進去供選單操作
+                        _buildSettingsList(context, titles, currentAvatars),
                       ],
                     ),
                   ),
                 ),
               ),
 
-              // 退出專注模式按鈕
               if (_isFocusMode)
                 Positioned(
                   top: 50,
@@ -486,7 +544,6 @@ class _ProfilePageState extends State<ProfilePage> {
                       return Opacity(
                         opacity: value,
                         child: IconButton(
-                          // 🌟 如果有英靈，退出按鈕也跟著換成專屬顏色
                           icon: Icon(
                             Icons.close_fullscreen_rounded,
                             color: currentAvatarDef?.color ?? Colors.cyanAccent,
@@ -699,12 +756,11 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  // 🌟 將解鎖的投影清單與當前狀態傳入 SettingsList 以供使用
+  // 🌟 將包含 [selected] 標籤的 currentAvatars 陣列傳入
   Widget _buildSettingsList(
     BuildContext context,
     List<String> titles,
-    List<String> unlockedAvatars,
-    String? selectedAvatar,
+    List<String> currentAvatars,
   ) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
@@ -727,11 +783,10 @@ class _ProfilePageState extends State<ProfilePage> {
               onTap: () => _handleSelectTitle(titles),
             ),
             const Divider(height: 1, indent: 56, color: Colors.black12),
-            // 🌟 插入新的「選擇英靈投影」選單按鈕
             _buildListTile(
               icon: Icons.auto_awesome_rounded,
               title: '選擇英靈投影',
-              onTap: () => _handleSelectAvatar(unlockedAvatars, selectedAvatar),
+              onTap: () => _handleSelectAvatar(currentAvatars),
             ),
             const Divider(height: 1, indent: 56, color: Colors.black12),
             _buildListTile(
