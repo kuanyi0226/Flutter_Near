@@ -22,6 +22,8 @@ import '../widgets/mirage_note_widget.dart';
 import '../widgets/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
 import '../widgets/station_house_widget.dart';
+import '../materials/avatar_info.dart';
+import '../widgets/avatar_projection_widget.dart';
 
 enum StationViewMode {
   chat,
@@ -85,6 +87,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   Timer? _dimensionalTimer;
 
   late Route _currentRoute;
+
+  String? _summonedAvatarId;
+  Timer? _summonTimer;
 
   @override
   void initState() {
@@ -292,18 +297,33 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     try {
       final user = AppData.stationUser!;
 
-      // 🌟 動態去 Firestore 抓取目前選定的稱號
       String? currentTitle;
+      String? currentAvatar; // 🌟 準備存放英靈 ID
+
       final userDoc = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
           .get();
-      if (userDoc.exists && userDoc.data()!.containsKey('titles')) {
-        List<String> titles = List<String>.from(userDoc.data()!['titles']);
-        for (String t in titles) {
-          if (t.startsWith('[selected]')) {
-            currentTitle = t.replaceFirst('[selected]', '');
-            break;
+
+      if (userDoc.exists) {
+        final data = userDoc.data()!;
+        if (data.containsKey('titles')) {
+          List<String> titles = List<String>.from(data['titles']);
+          for (String t in titles) {
+            if (t.startsWith('[selected]')) {
+              currentTitle = t.replaceFirst('[selected]', '');
+              break;
+            }
+          }
+        }
+        // 利用同一次讀取，順便解析是否裝備了英靈
+        if (data.containsKey('avatars')) {
+          List<String> avatars = List<String>.from(data['avatars']);
+          for (String a in avatars) {
+            if (a.startsWith('[selected]')) {
+              currentAvatar = a.replaceFirst('[selected]', '');
+              break;
+            }
           }
         }
       }
@@ -313,7 +333,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         text: text,
         senderName: user.userName,
         senderImgUrl: user.imgUrl,
-        senderTitle: currentTitle, // 🌟 將稱號傳入
+        senderTitle: currentTitle,
+        senderAvatar: currentAvatar,
       );
 
       AchievementService.trackProgress(achievementId: 'chat_count', count: 1);
@@ -492,7 +513,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
-  // 🌟 新增：長按訊息時跳出的小工具清單
+  // 長按訊息時跳出的小工具清單
   void _showMessageMenu(ChatMessage message, bool isMe) {
     showModalBottomSheet(
       context: context,
@@ -554,6 +575,17 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  void _summonAvatar(String avatarId) {
+    _summonTimer?.cancel(); // 如果已經有召喚的，先重置時間
+    setState(() {
+      _summonedAvatarId = avatarId;
+    });
+    // 3 秒後消失
+    _summonTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _summonedAvatarId = null);
+    });
+  }
+
   @override
   void dispose() {
     _scrollController.dispose();
@@ -562,6 +594,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _locationCheckTimer?.cancel();
     _outOfRangeTimer?.cancel();
     _dimensionalTimer?.cancel();
+    _summonTimer?.cancel();
     _mascotSubscription?.cancel();
     super.dispose();
   }
@@ -604,33 +637,66 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           ),
         ],
       ),
-      body: GestureDetector(
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: Column(
-          children: [
-            if (_isOutOfRange && !widget.isDimensionalConnection)
-              Container(
-                width: double.infinity,
-                color: AppColors.accentPink,
-                padding: const EdgeInsets.symmetric(
-                  vertical: 10,
-                  horizontal: 16,
-                ),
-                child: Text(
-                  '已離開站點範圍，將於 $_outOfRangeCountdown 秒後退出聊天室',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
+      body: Stack(
+        children: [
+          // 聊天室主體
+          GestureDetector(
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: Column(
+              children: [
+                if (_isOutOfRange && !widget.isDimensionalConnection)
+                  Container(
+                    width: double.infinity,
+                    color: AppColors.accentPink,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 10,
+                      horizontal: 16,
+                    ),
+                    child: Text(
+                      '已離開站點範圍，將於 $_outOfRangeCountdown 秒後退出聊天室',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
+                Expanded(child: _buildMainContent()),
+                if (_currentView == StationViewMode.chat) _buildInputArea(),
+              ],
+            ),
+          ),
+
+          // 英靈投影的覆蓋層 (全螢幕，忽略點擊以免擋住下面)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Center(
+                // AnimatedSwitcher 來接管出現與消失的動畫
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 600), // 動畫持續時間 (0.6秒)
+                  switchInCurve: Curves.easeOutCubic, // 出現時帶有呼吸感的緩動
+                  switchOutCurve: Curves.easeIn, // 消失時平滑淡出
+                  // 當 _summonedAvatarId 有值時顯示英靈，沒有值時顯示透明的 SizedBox
+                  child: _summonedAvatarId != null
+                      ? AvatarProjectionWidget(
+                          // AnimatedSwitcher 必須認得 Key，才知道要播切換動畫！
+                          key: ValueKey(_summonedAvatarId),
+                          imagePath: AvatarDictionary.get(
+                            _summonedAvatarId!,
+                          ).imagePath,
+                          themeColor: AvatarDictionary.get(
+                            _summonedAvatarId!,
+                          ).color,
+                          width: MediaQuery.of(context).size.width * 0.9,
+                          height: MediaQuery.of(context).size.height * 0.7,
+                          showSparks: true,
+                        )
+                      : const SizedBox.shrink(key: ValueKey('empty')),
                 ),
               ),
-
-            Expanded(child: _buildMainContent()),
-
-            if (_currentView == StationViewMode.chat) _buildInputArea(),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
       floatingActionButton: Visibility(
         visible: !_isBottom && _currentView == StationViewMode.chat,
@@ -800,19 +866,74 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               if (!isMe) ...[
-                CircleAvatar(
-                  radius: 16,
-                  backgroundColor: AppColors.primaryBlue.withValues(alpha: 0.2),
-                  backgroundImage: message.senderImgUrl != null
-                      ? NetworkImage(message.senderImgUrl!)
-                      : null,
-                  child: message.senderImgUrl == null
-                      ? const Icon(
-                          Icons.person,
-                          size: 20,
-                          color: AppColors.primaryBlue,
-                        )
-                      : null,
+                // 🌟 加入手勢偵測
+                GestureDetector(
+                  onTap: () {
+                    if (message.senderAvatar != null &&
+                        message.senderAvatar!.isNotEmpty) {
+                      _summonAvatar(message.senderAvatar!);
+                    }
+                  },
+                  // 🌟 使用 Stack 來疊加小神靈 Icon
+                  child: Stack(
+                    clipBehavior: Clip.none, // 允許小徽章稍微突出邊界，更有立體感
+                    children: [
+                      // 1. 原本的圓形大頭貼
+                      CircleAvatar(
+                        radius: 16,
+                        backgroundColor: AppColors.primaryBlue.withValues(
+                          alpha: 0.2,
+                        ),
+                        backgroundImage: message.senderImgUrl != null
+                            ? NetworkImage(message.senderImgUrl!)
+                            : null,
+                        child: message.senderImgUrl == null
+                            ? const Icon(
+                                Icons.person,
+                                size: 20,
+                                color: AppColors.primaryBlue,
+                              )
+                            : null,
+                      ),
+
+                      // 2. 判斷是否有英靈，有的話在左下角加上小神靈 icon
+                      if (message.senderAvatar != null &&
+                          message.senderAvatar!.isNotEmpty)
+                        Positioned(
+                          bottom: -2,
+                          left: -2,
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF161816), // 給一個深色底色，讓圖示跳出來
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                // 讀取英靈字典中的專屬顏色作為邊框與圖示顏色
+                                color: AvatarDictionary.get(
+                                  message.senderAvatar!,
+                                ).color.withOpacity(0.8),
+                                width: 0.5,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AvatarDictionary.get(
+                                    message.senderAvatar!,
+                                  ).color.withOpacity(0.5),
+                                  blurRadius: 4,
+                                ),
+                              ],
+                            ),
+                            child: Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 10,
+                              color: AvatarDictionary.get(
+                                message.senderAvatar!,
+                              ).color,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
                 const SizedBox(width: 8),
               ],

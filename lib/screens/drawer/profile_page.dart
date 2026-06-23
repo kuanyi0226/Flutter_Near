@@ -344,9 +344,17 @@ class _ProfilePageState extends State<ProfilePage> {
                 final isSelected = currentlySelected == avatarId;
 
                 return ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: Colors.transparent,
-                    backgroundImage: AssetImage(def.imagePath),
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      image: DecorationImage(
+                        image: AssetImage(def.imagePath),
+                        fit: BoxFit.cover,
+                        alignment: Alignment.topCenter,
+                      ),
+                    ),
                   ),
                   title: Text(
                     def.nameZh,

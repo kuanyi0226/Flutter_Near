@@ -8,6 +8,7 @@ class ChatMessage {
   final String? senderImgUrl;
   final DateTime sentTime;
   final String? senderTitle;
+  final String? senderAvatar;
 
   ChatMessage({
     required this.text,
@@ -16,6 +17,7 @@ class ChatMessage {
     this.senderImgUrl,
     required this.sentTime,
     this.senderTitle,
+    this.senderAvatar,
   });
 
   /// Converts Firestore JSON to ChatMessage object
@@ -27,6 +29,7 @@ class ChatMessage {
       senderImgUrl: json['senderImgUrl'],
       sentTime: (json['sentTime'] as Timestamp).toDate(),
       senderTitle: json['senderTitle'],
+      senderAvatar: json['senderAvatar'],
     );
   }
 
@@ -39,6 +42,7 @@ class ChatMessage {
       'senderImgUrl': senderImgUrl,
       'sentTime': Timestamp.fromDate(sentTime),
       'senderTitle': senderTitle,
+      'senderAvatar': senderAvatar,
     };
   }
 }

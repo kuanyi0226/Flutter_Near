@@ -14,10 +14,10 @@ class ChatroomService {
     required String senderName,
     required String? senderImgUrl,
     String? senderTitle,
+    String? senderAvatar, // 🌟 新增參數
   }) async {
     final now = DateTime.now();
 
-    // Use timestamp as document ID to guarantee uniqueness and order
     final String messageId = now.toUtc().millisecondsSinceEpoch.toString();
 
     final docMessage = FirebaseFirestore.instance
@@ -32,6 +32,7 @@ class ChatroomService {
       senderName: senderName,
       senderImgUrl: senderImgUrl,
       senderTitle: senderTitle,
+      senderAvatar: senderAvatar,
       sentTime: now,
     );
 
