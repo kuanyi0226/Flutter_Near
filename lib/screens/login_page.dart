@@ -145,9 +145,14 @@ class _LoginPageState extends State<LoginPage> {
                         const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
-                          child: OutlinedButton(
+                          child: OutlinedButton.icon(
                             onPressed: _loading ? null : _handleGoogleLogin,
-                            child: const Text('使用 Google 登入'),
+                            icon: Image.asset(
+                              'assets/img/google_icon.png',
+                              height: 24,
+                              width: 24,
+                            ),
+                            label: const Text('使用 Google 登入'),
                           ),
                         ),
 
