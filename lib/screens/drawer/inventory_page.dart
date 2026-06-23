@@ -353,7 +353,11 @@ class _InventoryPageState extends State<InventoryPage> {
         Positioned.fill(
           child: Padding(
             padding: const EdgeInsets.all(4.0),
-            child: Image.asset(def.imagePath, fit: BoxFit.cover),
+            child: Image.asset(
+              def.imagePath,
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+            ),
           ),
         ),
         // 🌟 集滿 50 個就不再顯示裂痕
@@ -535,7 +539,11 @@ class _InventoryPageState extends State<InventoryPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Image.asset(imagePath, fit: BoxFit.cover),
+                  Image.asset(
+                    imagePath,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.topCenter,
+                  ),
                   if (effectColor != null)
                     CustomPaint(painter: _CrackPainter(effectColor)),
                 ],

@@ -56,8 +56,13 @@ class RadioService {
       // 20%: 截獲記憶殘片
       // 隨機抽選碎片序號 (1~50)，目前只有 basketball_boy
       int fragIndex = _random.nextInt(50) + 1;
+
+      final List<String> memoryCharacters = ['basketball_boy', 'ballerina'];
+      String selectedCharacter =
+          memoryCharacters[_random.nextInt(memoryCharacters.length)];
+
       // 🌟 回傳一個特殊格式的字串給前端判定
-      return '[MEMORY]basketball_boy:$fragIndex';
+      return '[MEMORY]$selectedCharacter:$fragIndex';
     } else if (roll < 40) {
       // 20%: 播放官方/系統音檔
       return await _getRandomAudioFromFolder('radio/official');

@@ -250,6 +250,7 @@ class _RadioWidgetState extends State<RadioWidget>
                     image: DecorationImage(
                       image: AssetImage(def.imagePath),
                       fit: BoxFit.cover,
+                      alignment: Alignment.topCenter,
                     ),
                   ),
                 ),

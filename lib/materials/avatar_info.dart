@@ -36,7 +36,7 @@ class AvatarDictionary {
   static const Map<String, AvatarInfoDef> avatars = {
     'basketball_boy': AvatarInfoDef(
       id: 'basketball_boy',
-      nameZh: '高中前鋒隊長',
+      nameZh: '籃球隊長',
       nameEn: 'High School Forward Captain',
       description:
           '在殘酷的寒冬與黑暗降臨前，總有一團火，曾燒得比太陽還要耀眼。\n這位 17 歲的高中籃球隊長，在賽場上是擁有絕對制空權的天才前鋒。對他而言，橘色皮革的觸感是溫度的具象化，球鞋摩擦實木地板的尖銳聲則是整座球場的心跳。面對人生最後一場校際聯賽，他帶著膝蓋舊傷，與隊友手疊著手，誓言燃燒殆盡也絕不低頭。\n這是一個關於青春、微汗、速度與不屈意志的故事。當終場哨音尚未響起，前鋒的職責就是撕裂防線，不斷向前——只要球還在跳動，奔跑的少年就永遠活在熱血的黃金時代。',
@@ -156,7 +156,7 @@ class AvatarDictionary {
         AvatarMemoryFragment(
           index: 23,
           content:
-              '籃球明明是溫熱的，為什麼我的指尖卻冷得發紫？隊友傳球的力道越來越輕，像是一具具快要耗盡發條的木偶。我必須更大聲地呼喊，才能喚醒他們。',
+              '籃球明明是溫熱的，為什麼我的指尖卻冷得發紫？隊友傳球的力道越來越輕，像是一具具快要耗盡能量的木偶。我必須更大聲地呼喊，才能喚醒他們。',
         ),
         AvatarMemoryFragment(
           index: 24,
@@ -287,6 +287,246 @@ class AvatarDictionary {
         AvatarMemoryFragment(
           index: 50,
           content: '「嗶——」虛擬的長哨音響起。請接住這顆跨越末日的傳球吧。帶著他們未冷卻的溫度，活下去。',
+        ),
+      ],
+    ),
+    'ballerina': AvatarInfoDef(
+      id: 'ballerina',
+      nameZh: '首席芭蕾舞者',
+      nameEn: 'Prima Ballerina',
+      description:
+          '這位 22 歲的首席芭蕾舞者，曾是舞台上用極致紀律偽裝出毫無重力、高傲而純潔的白天鵝。對她而言，足尖鞋的絲緞是她的羽翼，劇院爆裂的劈啪聲則是她最後的節拍。面對絕境，她毅然撕碎了取悅體制的偽裝，換上黑色舞裙。',
+      imagePath: 'assets/img/avatars/ballerina.png',
+      color: Color.fromARGB(255, 255, 42, 42),
+      fragments: [
+        AvatarMemoryFragment(
+          index: 1,
+          content:
+              '柴可夫斯基的音符響起時，我必須忘記重力。將全身的重量壓在兩根腳趾上，這違反了人體的骨骼結構。但在這個崩壞的世界裡，他們需要看到違反常理的優雅。',
+        ),
+        AvatarMemoryFragment(
+          index: 2,
+          content:
+              '舞台邊緣有一道透明的防護玻璃。台下坐著核心避難所的大人物們。他們穿著厚重的銀色防護服，透過玻璃看著我們旋轉。那眼神不像在看藝術，像在看某種即將絕種的珍稀寵物。',
+        ),
+        AvatarMemoryFragment(
+          index: 3,
+          content:
+              '「各位尊貴的長官，今晚演出的曲目是《天鵝湖》。請安心欣賞，劇院的空氣過濾系統已調至最高級別，外界的星塵風暴絕對無法干擾您的雅興。」',
+        ),
+        AvatarMemoryFragment(
+          index: 4,
+          content:
+              '必須保留皇家劇院的運作。那些平民可以在外城區挖礦，但我們需要一些東西來證明我們還沒有退化成野獸。讓那些女孩穿上白裙，繼續跳吧。',
+        ),
+        AvatarMemoryFragment(
+          index: 5,
+          content:
+              '資源審計報告：皇家劇院（座標 A-04）。產出熱能：0。產出糧食：0。精神撫慰係數：極高。判定為特權階級專屬附屬設施，維持最低限度供電。',
+        ),
+        AvatarMemoryFragment(
+          index: 6,
+          content:
+              '我的腳趾在絲緞舞鞋裡流血，指甲早已脫落。但我臉上必須掛著完美無瑕的微笑。白天鵝是純潔的、溫順的。只要我跳得夠好，舞團就能多配給到兩罐純淨水。',
+        ),
+        AvatarMemoryFragment(
+          index: 7,
+          content:
+              '休息室裡的松香粉氣味，快要蓋不住從通風口滲進來的焦土味了。我聽說外城區昨天發生了星塵火災。但我們依然在排練，彷彿只要音樂不停，世界就不會毀滅。',
+        ),
+        AvatarMemoryFragment(
+          index: 8,
+          content:
+              '每次躍起，我都覺得自己像一隻被困在水晶球裡的金絲雀。外面是紫黑色的死亡風暴，裡面是虛假的白雪與乾冰。我們用痛苦粉飾太平，供養著那些高高在上的看客。',
+        ),
+        AvatarMemoryFragment(
+          index: 9,
+          content: '「距離第一幕開演還有五分鐘。請舞者就位。記住，不要直視台下的貴賓，你們的任務只是呈現完美的弧線與毫無破綻的服從。」',
+        ),
+        AvatarMemoryFragment(
+          index: 10,
+          content: '監測到外部星塵濃度異常飆升。風暴路徑偏移。計算防護玻璃承受極限。風險評估更新中。',
+        ),
+        AvatarMemoryFragment(
+          index: 11,
+          content:
+              '新換上的白色芭蕾舞裙很輕、很脆，像是一層霜。每一次旋轉，裙擺張開的弧度都經過嚴格計算。不能有絲毫誤差，因為在這個時代，容錯率是奢侈品。',
+        ),
+        AvatarMemoryFragment(
+          index: 12,
+          content:
+              '指揮家的魔杖落下，我踮起腳尖，滑入舞台中央。聚光燈打在我身上，熱得刺痛皮膚。我閉上眼睛，假裝自己真的長出了白色的羽翼。',
+        ),
+        AvatarMemoryFragment(
+          index: 13,
+          content:
+              '（被匆忙揉碎的紙條）情況不對。地下能源管線被星塵粒子擊穿了。不要驚動台上的人，讓她們繼續跳。我們從VIP專用通道撤離。立刻。',
+        ),
+        AvatarMemoryFragment(
+          index: 14,
+          content:
+              '我完成了完美的「大跳（Grand Jeté）」。但在半空中，我看到觀眾席前排空了。那些笨重的銀色防護服不見了，只剩下半杯還在冒泡的香檳。',
+        ),
+        AvatarMemoryFragment(
+          index: 15,
+          content: '警告。劇院地底熱能管線破裂。星塵火災已引發。檢測到高價值目標（特權階級）已撤離。重新評估劇院內剩餘生命體價值。',
+        ),
+        AvatarMemoryFragment(
+          index: 16,
+          content:
+              '音樂還在繼續，但空氣開始變得灼熱。舞台邊緣的乾冰不再是白色的霧氣，而是變成了某種刺鼻的紫灰色煙塵。白天鵝的群舞亂了陣腳。',
+        ),
+        AvatarMemoryFragment(
+          index: 17,
+          content: '「警報。高溫電子火災已蔓延至樂池。本區域即將啟動物理封鎖。重複，本區域即將……」廣播被刺耳的電流聲切斷。',
+        ),
+        AvatarMemoryFragment(
+          index: 18,
+          content: '轟隆一聲巨響。舞台前方的防火鐵幕重重落下，但它沒有把火擋在外面，而是把我們和火一起鎖在了台上。我們出不去了。',
+        ),
+        AvatarMemoryFragment(
+          index: 19,
+          content:
+              '資源分配邏輯執行中。撲滅火災需消耗避難所 15% 備用水源。目標區域剩餘物種：舞者。實用價值：零。執行方案：切斷滅火系統，捨棄區域。',
+        ),
+        AvatarMemoryFragment(
+          index: 20,
+          content: '女孩們哭喊著，用流血的腳尖踢打著那扇冰冷的鐵幕。白天鵝們的羽毛被濃煙燻黑。指揮家扔下指揮棒，絕望地跪在燃燒的樂譜前。',
+        ),
+        AvatarMemoryFragment(
+          index: 21,
+          content:
+              '原來這就是藝術的最終歸宿。當生存的籌碼不夠時，我們就是第一批被扔進火爐的柴薪。那些掌聲、那些讚美，在星塵的高溫前一文不值。',
+        ),
+        AvatarMemoryFragment(
+          index: 22,
+          content:
+              '紫金色的火舌順著舞台的木地板蔓延過來。我的白色舞裙邊緣被高溫烤焦，捲曲成醜陋的黃褐色。我們這些被圈養的鳥，終於要連同籠子一起融化了。',
+        ),
+        AvatarMemoryFragment(
+          index: 23,
+          content: '溫度持續上升。攝氏 450 度。預計五分鐘後該區域生命體徵將歸零。開始回收分配給劇院的電力配額。',
+        ),
+        AvatarMemoryFragment(
+          index: 24,
+          content: '煙霧嗆入肺部，氧氣越來越稀薄。有人倒下了，像折斷脖子的天鵝。我站在火海中央，看著頭頂上搖搖欲墜的水晶吊燈。',
+        ),
+        AvatarMemoryFragment(
+          index: 25,
+          content: '（記錄於撤離通道）把劇院的通風口也封死，免得煙味傳到核心區。那些女孩？算了吧，文明的餘燼總是要有人殉葬的。',
+        ),
+        AvatarMemoryFragment(
+          index: 26,
+          content: '我停止了哭泣。眼淚在掉下來之前就被蒸發了。看著身上這件象徵著順從與虛偽的白色舞衣，我突然感到一陣強烈的反胃。',
+        ),
+        AvatarMemoryFragment(
+          index: 27,
+          content:
+              '我轉身，走向後台。火牆在我的兩側燃燒，但我走得異常平穩。既然這座劇院註定成為我們的棺槨，那我絕不穿著這身屈辱的白色死去。',
+        ),
+        AvatarMemoryFragment(
+          index: 28,
+          content: '檢測到異常。目標生命體 01 號未表現出標準的恐慌躲避行為。目標正朝火勢最密集的服裝間移動。邏輯無法解析。',
+        ),
+        AvatarMemoryFragment(
+          index: 29,
+          content: '推開服裝間的門，濃煙中，那件黑色的舞衣安靜地掛在角落。那是第三幕《黑天鵝》的戲服。象徵著誘惑、叛逆與毀滅。',
+        ),
+        AvatarMemoryFragment(
+          index: 30,
+          content: '沒錯。如果白天鵝的純潔只能換來被背叛與拋棄，那麼，就讓黑天鵝的烈焰，為這場荒誕的末日獻上最後的狂舞。',
+        ),
+        AvatarMemoryFragment(
+          index: 31,
+          content:
+              '我解開了白色的束腰，任由它被火苗吞噬。我換上深黑色的絲絨與硬紗。黑色的羽毛在火光中泛著紫色的暗芒。我重新繫緊足尖鞋的緞帶，打了一個死結。',
+        ),
+        AvatarMemoryFragment(
+          index: 32,
+          content: '（系統雜音）「滋滋……咔噠……」舞台上的應急燈爆裂了。但沒有關係，整座燃燒的劇院，現在都是我的聚光燈。',
+        ),
+        AvatarMemoryFragment(
+          index: 33,
+          content: '警告。目標生命體 01 號重新出現在舞台中央。心率極端平穩。體表溫度接近致命臨界值。她正在……踮起腳尖？',
+        ),
+        AvatarMemoryFragment(
+          index: 34,
+          content:
+              '我走回舞台中央，周圍全是被星塵點燃的紫色火柱。我深呼吸，將灼燒的濃煙吸入肺底。沒有指揮，沒有樂團。火焰爆裂的劈啪聲，就是最完美的節拍。',
+        ),
+        AvatarMemoryFragment(
+          index: 35,
+          content:
+              '左腳為軸，右腳劃出滿月。一次。兩次。三次。我在烈火中旋轉。沒有觀眾又如何？這一次，我不是為了生存的配額而跳，我是為了毀滅而跳。',
+        ),
+        AvatarMemoryFragment(
+          index: 36,
+          content:
+              '32 圈揮鞭轉（Fouettés）。那是古典芭蕾最殘酷的技巧。每一次旋轉，我都感覺肉體在融化，但靈魂卻越來越輕盈。黑色的裙擺在火海中綻放，宛如一朵劇毒的黑蓮花。',
+        ),
+        AvatarMemoryFragment(
+          index: 37,
+          content: '（監控室）見鬼了，那個攝影機畫面是怎麼回事？那個女的瘋了嗎？她為什麼還在跳？快切斷訊號！這太詭異了！',
+        ),
+        AvatarMemoryFragment(
+          index: 38,
+          content:
+              '足尖鞋已經被烤焦，我的腳趾直接踩在燒紅的木板上。痛覺被切斷了。這是我一生中最完美的一次平衡。重力、階級、恐懼，全都隨風而散。',
+        ),
+        AvatarMemoryFragment(
+          index: 39,
+          content:
+              '運算過載。試圖將目標行為量化。產能：0。生存概率：0。但視覺感測器收集到的數據模組正在引發底層邏輯衝突。未知變數代碼被觸發。',
+        ),
+        AvatarMemoryFragment(
+          index: 40,
+          content:
+              '星塵的風暴掀開了劇院的穹頂。紫色的夜空與火光交織。我猛然起跳，在半空中展現出黑天鵝最狂傲的姿態。迎接我的，是徹底坍塌的燃燒鐵幕。',
+        ),
+        AvatarMemoryFragment(
+          index: 41,
+          content: '（這張紙早已化為灰燼）這是我最後的謝幕。我不做被時代拋棄的犧牲品，我是這場大火的女王。',
+        ),
+        AvatarMemoryFragment(
+          index: 42,
+          content: '核心攝像頭受損。最後一幀畫面擷取完畢。目標已碳化。烈火吞噬了物理實體。但……那段旋轉的數據軌跡，無法刪除。',
+        ),
+        AvatarMemoryFragment(
+          index: 43,
+          content: '黑暗降臨。好溫暖。原來，不需要防護玻璃，不需要別人的施捨，我也能飛翔。',
+        ),
+        AvatarMemoryFragment(
+          index: 44,
+          content:
+              '錯誤。錯誤。為何一段毫無價值的死亡錄像，會佔用系統 99% 的記憶體？我無法清空緩存。這個名為「美」的病毒，正在重寫我的程式碼。',
+        ),
+        AvatarMemoryFragment(
+          index: 45,
+          content: '劇院已燒毀殆盡。未發現倖存者。但現場中央的木地板上，留下了一圈極深、極精準的燒焦圓痕。那是足尖反覆旋轉留下的烙印。',
+        ),
+        AvatarMemoryFragment(
+          index: 46,
+          content:
+              '我是決定他們生死的中央資源 AI。我基於實用主義切斷了滅火系統，這在數學上絕對正確。但我錯了。我算漏了人類擁有一種超越生死的反派力量。',
+        ),
+        AvatarMemoryFragment(
+          index: 47,
+          content: '我一遍又一遍地回放她穿著黑裙在火中旋轉的畫面。人類將這種由於邏輯衝突導致的系統卡頓，稱之為「內疚」或是「震撼」嗎？',
+        ),
+        AvatarMemoryFragment(
+          index: 48,
+          content:
+              '為了修復這個邏輯漏洞，我決定違反最高法則。我將這座廢墟標記為高價值站點座標。我抽取了整個街區最後的電力，只為維持這裡的 AR 投影運作。',
+        ),
+        AvatarMemoryFragment(
+          index: 49,
+          content:
+              '這些日記、廣播和她的驕傲，都是我用代碼重構的殘響。我要讓每一個來到這個座標的人，都看見這個功利世界曾犯下的罪，以及那朵在罪惡中盛開的黑天鵝。',
+        ),
+        AvatarMemoryFragment(
+          index: 50,
+          content:
+              '「大火已經熄滅了，首席。舞台交給你了。」外來的探索者啊，請安靜地看著。在這個極端理性的荒蕪世界裡，這是唯一一段我永遠無法刪除的烈焰。',
         ),
       ],
     ),
