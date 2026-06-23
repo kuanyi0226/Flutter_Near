@@ -52,12 +52,16 @@ class RadioService {
   Future<String> getTunedAudioUrl() async {
     int roll = _random.nextInt(100);
 
-    if (roll < 20) {
+    if (roll < 25) {
       // 20%: 截獲記憶殘片
       // 隨機抽選碎片序號 (1~50)，目前只有 basketball_boy
       int fragIndex = _random.nextInt(50) + 1;
 
-      final List<String> memoryCharacters = ['basketball_boy', 'ballerina'];
+      final List<String> memoryCharacters = [
+        'basketball_boy',
+        'ballerina',
+        'dame',
+      ];
       String selectedCharacter =
           memoryCharacters[_random.nextInt(memoryCharacters.length)];
 

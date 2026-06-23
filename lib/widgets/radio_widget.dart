@@ -380,7 +380,7 @@ class _RadioWidgetState extends State<RadioWidget>
         children: [
           // 🌟 新增這段情境說明文字
           const Text(
-            '這是一台舊世界的收音機，\n會收到來自世界各地的聲音，也可能獲得記憶碎片，\n每天使用次數有限，小心使用過熱',
+            '這是一台舊世界的收音機，\n會收到來自世界各地的聲音，也可能獲得記憶殘片，\n每天使用次數有限，小心使用過熱',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.white54, // 廢土風稍微暗一點的字體
