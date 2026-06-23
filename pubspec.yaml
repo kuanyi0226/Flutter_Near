@@ -83,6 +83,7 @@ flutter:
     - assets/data/stations.json
     - assets/img/lighthouse.jpg
     - assets/img/collections/materials/
+    - assets/img/avatars/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

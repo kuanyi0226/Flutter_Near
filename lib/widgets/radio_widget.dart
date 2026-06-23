@@ -9,7 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import '../services/radio_service.dart';
 import '../materials/app_data.dart';
-import '../materials/app_colors.dart';
+import '../services/avatar_service.dart';
+import '../materials/avatar_info.dart';
 
 class RadioWidget extends StatefulWidget {
   final String stationId;
@@ -170,18 +171,136 @@ class _RadioWidgetState extends State<RadioWidget>
         return;
       }
 
-      String audioUrl = await _radioService.getTunedAudioUrl();
+      // 🌟 獲取訊號 (可能是音檔 URL，也可能是記憶殘片特殊字串)
+      String resultUrlOrMemory = await _radioService.getTunedAudioUrl();
 
       await _staticAudioPlayer.stop();
-      await _mainAudioPlayer.play(UrlSource(audioUrl));
 
-      if (mounted) setState(() => _isPlaying = true);
+      // 🌟 判斷是否為記憶殘片
+      if (resultUrlOrMemory.startsWith('[MEMORY]')) {
+        // 解析字串 (例如: "[MEMORY]basketball_boy:15")
+        final parts = resultUrlOrMemory.substring(8).split(':');
+        final avatarId = parts[0];
+        final fragIndex = int.parse(parts[1]);
+
+        // 寫入背包 (自動防呆防重複，不浪費 Firebase 讀取次數)
+        await AvatarService.saveMemoryFragment(userId, avatarId, fragIndex);
+
+        // 跳出展示視窗
+        if (mounted) _showMemoryDialog(avatarId, fragIndex);
+      } else {
+        // 播放正常的音檔
+        await _mainAudioPlayer.play(UrlSource(resultUrlOrMemory));
+        if (mounted) setState(() => _isPlaying = true);
+      }
     } catch (e) {
       debugPrint('Radio tuning exception: $e');
       await _staticAudioPlayer.stop();
     } finally {
       _stopTuningEffect();
     }
+  }
+
+  // 🌟 新增：展示記憶殘片的華麗對話框
+  void _showMemoryDialog(String avatarId, int index) {
+    final def = AvatarDictionary.get(avatarId);
+    // 找出對應的殘片
+    final fragment = def.fragments.firstWhere(
+      (f) => f.index == index,
+      orElse: () => def.fragments.first,
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF161816),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: Column(
+            children: [
+              const Icon(
+                Icons.memory_rounded,
+                color: Colors.cyanAccent,
+                size: 36,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '截獲記憶殘片 #${fragment.index}',
+                style: const TextStyle(
+                  color: Colors.cyanAccent,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 顯示該角色的圓形小頭像
+                Container(
+                  width: 80,
+                  height: 80,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.cyanAccent),
+                    image: DecorationImage(
+                      image: AssetImage(def.imagePath),
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '${def.nameZh}',
+                  style: const TextStyle(
+                    color: Colors.white54,
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // 殘片內容展示區
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.black45,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Text(
+                    fragment.content,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      height: 1.6,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            Center(
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.cyanAccent,
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  '封存',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   void _stopTuningEffect() {

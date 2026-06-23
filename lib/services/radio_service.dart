@@ -48,18 +48,21 @@ class RadioService {
     });
   }
 
-  /// 🌟 全新機率分配：10% 雜音 / 20% 系統音 / 70% 全世界錄音
+  /// 20% 記憶殘片 / 20% 系統音 / 60% 全世界錄音
   Future<String> getTunedAudioUrl() async {
     int roll = _random.nextInt(100);
 
-    if (roll < 10) {
-      // 10%: 播放純白噪音
-      return await _storage.ref('radio/noise.m4a').getDownloadURL();
-    } else if (roll < 30) {
+    if (roll < 20) {
+      // 20%: 截獲記憶殘片
+      // 隨機抽選碎片序號 (1~50)，目前只有 basketball_boy
+      int fragIndex = _random.nextInt(50) + 1;
+      // 🌟 回傳一個特殊格式的字串給前端判定
+      return '[MEMORY]basketball_boy:$fragIndex';
+    } else if (roll < 40) {
       // 20%: 播放官方/系統音檔
       return await _getRandomAudioFromFolder('radio/official');
     } else {
-      // 70%: 播放全世界倖存者的留言 (統一讀取 radio/stations)
+      // 60%: 播放全世界倖存者的留言 (統一讀取 radio/stations)
       String globalUrl = await _getRandomAudioFromFolder('radio/stations');
 
       // 防呆：如果全世界都還沒有人錄音，就退回播放雜音

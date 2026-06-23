@@ -6,11 +6,12 @@ import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../classes/station_user.dart';
-
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../services/auth_service.dart';
 import 'notification_settings_page.dart';
+import '../../widgets/avatar_projection_widget.dart';
+import '../../materials/avatar_info.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -21,6 +22,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _isLoading = false;
+  bool _isFocusMode = false;
 
   void _showMessage(String msg) {
     if (!mounted) return;
@@ -211,85 +213,310 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  // 🌟 新增：處理英靈投影選擇的對話框邏輯
+  Future<void> _handleSelectAvatar(
+    List<String> unlockedAvatars,
+    String? currentAvatar,
+  ) async {
+    if (unlockedAvatars.isEmpty) {
+      _showMessage('尚未解鎖任何英靈投影，請前往背包合成記憶殘片');
+      return;
+    }
+
     final user = AppData.stationUser;
+    if (user == null) return;
 
-    return Scaffold(
-      backgroundColor: AppColors.backgroundIvory,
-      appBar: AppBar(
-        backgroundColor: AppColors.backgroundIvory,
-        elevation: 0,
-        centerTitle: true,
-        title: const Text(
-          '用戶中心',
-          style: TextStyle(
-            color: AppColors.titleText,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        iconTheme: const IconThemeData(color: AppColors.titleText),
-      ),
-      body: user == null
-          ? const Center(child: Text('無法取得使用者資料'))
-          : Stack(
-              children: [
-                StreamBuilder<DocumentSnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('users')
-                      .doc(user.uid)
-                      .snapshots(),
-                  builder: (context, snapshot) {
-                    List<String> titles = [];
-                    String callSign = '0000'; // 🌟 預設呼號，防止載入空檔
-
-                    if (snapshot.hasData && snapshot.data!.exists) {
-                      final data =
-                          snapshot.data!.data() as Map<String, dynamic>?;
-                      if (data != null) {
-                        if (data.containsKey('titles')) {
-                          titles = List<String>.from(data['titles'] ?? []);
-                        }
-                        if (data.containsKey('callSign')) {
-                          callSign = data['callSign'].toString(); // 🌟 取出呼號
-                        }
-                      }
-                    }
-
-                    return SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 16,
-                      ),
-                      child: Column(
-                        children: [
-                          // 🌟 將呼號參數傳遞給 Header
-                          _buildProfileHeader(context, user, titles, callSign),
-                          const SizedBox(height: 24),
-                          _buildWalletCard(user),
-                          const SizedBox(height: 24),
-                          _buildSettingsList(context, titles),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-                if (_isLoading)
-                  Container(
-                    color: Colors.black.withValues(alpha: 0.3),
-                    child: const Center(
-                      child: CircularProgressIndicator(
-                        color: AppColors.primaryBlue,
+    await showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('選擇英靈投影'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: unlockedAvatars.length + 1, // +1 是為了保留「無投影」的選項
+              itemBuilder: (context, index) {
+                // 處理卸下投影的選項
+                if (index == 0) {
+                  final isSelected =
+                      currentAvatar == null || currentAvatar.isEmpty;
+                  return ListTile(
+                    title: Text(
+                      '無投影',
+                      style: TextStyle(
+                        color: isSelected
+                            ? AppColors.primaryBlue
+                            : AppColors.titleText,
+                        fontWeight: isSelected
+                            ? FontWeight.bold
+                            : FontWeight.normal,
                       ),
                     ),
+                    trailing: isSelected
+                        ? const Icon(
+                            Icons.check_circle,
+                            color: AppColors.primaryBlue,
+                          )
+                        : null,
+                    onTap: () async {
+                      Navigator.pop(context);
+                      if (!isSelected) {
+                        setState(() => _isLoading = true);
+                        try {
+                          await FirebaseFirestore.instance
+                              .collection('users')
+                              .doc(user.uid)
+                              .update({'selectedAvatar': FieldValue.delete()});
+                          _showMessage('已關閉英靈投影');
+                        } catch (e) {
+                          _showMessage('更新失敗：$e');
+                        } finally {
+                          if (mounted) setState(() => _isLoading = false);
+                        }
+                      }
+                    },
+                  );
+                }
+
+                // 處理已解鎖的投影清單
+                final avatarId = unlockedAvatars[index - 1];
+                final def = AvatarDictionary.get(avatarId);
+                final isSelected = currentAvatar == avatarId;
+
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: Colors.transparent,
+                    backgroundImage: AssetImage(def.imagePath),
                   ),
-              ],
+                  title: Text(
+                    def.nameZh,
+                    style: TextStyle(
+                      color: isSelected
+                          ? AppColors.primaryBlue
+                          : AppColors.titleText,
+                      fontWeight: isSelected
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                    ),
+                  ),
+                  trailing: isSelected
+                      ? const Icon(
+                          Icons.check_circle,
+                          color: AppColors.primaryBlue,
+                        )
+                      : null,
+                  onTap: () async {
+                    Navigator.pop(context);
+                    if (!isSelected) {
+                      setState(() => _isLoading = true);
+                      try {
+                        await FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(user.uid)
+                            .update({'selectedAvatar': avatarId});
+                        _showMessage('已啟動英靈投影');
+                      } catch (e) {
+                        _showMessage('更新失敗：$e');
+                      } finally {
+                        if (mounted) setState(() => _isLoading = false);
+                      }
+                    }
+                  },
+                );
+              },
             ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消', style: TextStyle(color: Colors.grey)),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  // 🌟 更新函式參數，接收呼號
+  @override
+  Widget build(BuildContext context) {
+    final user = AppData.stationUser;
+    if (user == null)
+      return const Scaffold(body: Center(child: Text('無法取得使用者資料')));
+
+    // 🌟 將 StreamBuilder 提升至 Scaffold 外層，讓整個畫面(包括 AppBar 和背景)都能根據裝備中的英靈做出反應
+    return StreamBuilder<DocumentSnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .snapshots(),
+      builder: (context, snapshot) {
+        List<String> titles = [];
+        String callSign = '0000';
+        List<String> unlockedAvatars = [];
+        String? selectedAvatar;
+
+        // 讀取最新資料
+        if (snapshot.hasData && snapshot.data!.exists) {
+          final data = snapshot.data!.data() as Map<String, dynamic>?;
+          if (data != null) {
+            if (data.containsKey('titles'))
+              titles = List<String>.from(data['titles'] ?? []);
+            if (data.containsKey('callSign'))
+              callSign = data['callSign'].toString();
+            // 取出解鎖清單與當前裝備的投影
+            if (data.containsKey('avatars'))
+              unlockedAvatars = List<String>.from(data['avatars'] ?? []);
+            if (data.containsKey('selectedAvatar'))
+              selectedAvatar = data['selectedAvatar'] as String?;
+          }
+        }
+
+        // 取得當前裝備英靈的詳細設定 (如果有的話)
+        AvatarInfoDef? currentAvatarDef;
+        if (selectedAvatar != null && selectedAvatar.isNotEmpty) {
+          currentAvatarDef = AvatarDictionary.get(selectedAvatar);
+        }
+
+        return Scaffold(
+          backgroundColor: _isFocusMode
+              ? const Color(0xFF050A0E)
+              : AppColors.backgroundIvory,
+          appBar: _isFocusMode
+              ? null
+              : AppBar(
+                  backgroundColor: AppColors.backgroundIvory,
+                  elevation: 0,
+                  centerTitle: true,
+                  title: const Text(
+                    '用戶中心',
+                    style: TextStyle(
+                      color: AppColors.titleText,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  iconTheme: const IconThemeData(color: AppColors.titleText),
+                  actions: [
+                    // 🌟 只有在裝備了投影的情況下，才顯示右上角的放大純淨模式按鈕
+                    if (currentAvatarDef != null)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.zoom_out_map_rounded,
+                          color: AppColors.primaryBlue,
+                        ),
+                        tooltip: '欣賞英靈投影',
+                        onPressed: () {
+                          setState(() => _isFocusMode = true);
+                        },
+                      ),
+                  ],
+                ),
+          body: Stack(
+            children: [
+              // 🌟 條件渲染：如果玩家有裝備投影，才顯示背景的火焰與殘影
+              if (currentAvatarDef != null)
+                Positioned.fill(
+                  child: Align(
+                    alignment: Alignment.center,
+                    child: AnimatedPadding(
+                      duration: const Duration(milliseconds: 500),
+                      curve: Curves.easeOutCubic,
+                      padding: EdgeInsets.only(top: _isFocusMode ? 160 : 40),
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 500),
+                        opacity: _isFocusMode ? 1.0 : 0.45,
+                        child: AnimatedScale(
+                          duration: const Duration(milliseconds: 500),
+                          curve: Curves.easeOutCubic,
+                          scale: _isFocusMode ? 1.05 : 1.0,
+                          child: AvatarProjectionWidget(
+                            imagePath: currentAvatarDef.imagePath,
+                            // 🌟 從圖鑑字典中直接讀取該職業的專屬主題色
+                            themeColor: currentAvatarDef.color,
+                            width: 400,
+                            height: 600,
+                            showSparks: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // UI 主要內容
+              IgnorePointer(
+                ignoring: _isFocusMode,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 400),
+                  opacity: _isFocusMode ? 0.0 : 1.0,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ),
+                    child: Column(
+                      children: [
+                        _buildProfileHeader(context, user, titles, callSign),
+                        const SizedBox(height: 24),
+                        _buildWalletCard(user),
+                        const SizedBox(height: 24),
+                        // 🌟 把新的變數傳入 SettingsList 以供點擊選項時使用
+                        _buildSettingsList(
+                          context,
+                          titles,
+                          unlockedAvatars,
+                          selectedAvatar,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              // 退出專注模式按鈕
+              if (_isFocusMode)
+                Positioned(
+                  top: 50,
+                  right: 20,
+                  child: TweenAnimationBuilder<double>(
+                    duration: const Duration(milliseconds: 500),
+                    tween: Tween(begin: 0.0, end: 1.0),
+                    builder: (context, value, child) {
+                      return Opacity(
+                        opacity: value,
+                        child: IconButton(
+                          // 🌟 如果有英靈，退出按鈕也跟著換成專屬顏色
+                          icon: Icon(
+                            Icons.close_fullscreen_rounded,
+                            color: currentAvatarDef?.color ?? Colors.cyanAccent,
+                            size: 28,
+                          ),
+                          onPressed: () {
+                            setState(() => _isFocusMode = false);
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+
+              if (_isLoading)
+                Container(
+                  color: Colors.black.withValues(alpha: 0.3),
+                  child: const Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.primaryBlue,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildProfileHeader(
     BuildContext context,
     StationUser user,
@@ -304,7 +531,6 @@ class _ProfilePageState extends State<ProfilePage> {
       }
     }
 
-    // 🌟 組合出「名稱#呼號」的完整字串
     final String fullCallSign = '${user.userName}#$callSign';
 
     return Column(
@@ -382,7 +608,6 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
 
-        // 🌟 更新點擊事件，複製的是完整呼號
         GestureDetector(
           onTap: () {
             Clipboard.setData(ClipboardData(text: fullCallSign));
@@ -399,13 +624,13 @@ class _ProfilePageState extends State<ProfilePage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(
-                  Icons.sensors_rounded, // 🌟 換成電波圖示，更符合「無線電呼號」感
+                  Icons.sensors_rounded,
                   size: 16,
                   color: AppColors.bodyText,
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  '呼號: $fullCallSign', // 🌟 顯示名稱與四碼呼號
+                  '呼號: $fullCallSign',
                   style: const TextStyle(
                     fontSize: 14,
                     color: AppColors.bodyText,
@@ -474,7 +699,13 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _buildSettingsList(BuildContext context, List<String> titles) {
+  // 🌟 將解鎖的投影清單與當前狀態傳入 SettingsList 以供使用
+  Widget _buildSettingsList(
+    BuildContext context,
+    List<String> titles,
+    List<String> unlockedAvatars,
+    String? selectedAvatar,
+  ) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
       child: Material(
@@ -496,6 +727,13 @@ class _ProfilePageState extends State<ProfilePage> {
               onTap: () => _handleSelectTitle(titles),
             ),
             const Divider(height: 1, indent: 56, color: Colors.black12),
+            // 🌟 插入新的「選擇英靈投影」選單按鈕
+            _buildListTile(
+              icon: Icons.auto_awesome_rounded,
+              title: '選擇英靈投影',
+              onTap: () => _handleSelectAvatar(unlockedAvatars, selectedAvatar),
+            ),
+            const Divider(height: 1, indent: 56, color: Colors.black12),
             _buildListTile(
               icon: Icons.notifications_rounded,
               title: '通知設定',
@@ -505,7 +743,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   MaterialPageRoute(
                     builder: (context) => const NotificationSettingsPage(),
                   ),
-                ).then((_) => setState(() {})); // 返回時刷新畫面讀取最新設定
+                ).then((_) => setState(() {}));
               },
             ),
           ],

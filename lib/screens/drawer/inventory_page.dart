@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
+import '../../materials/avatar_info.dart';
 
 class InventoryPage extends StatefulWidget {
   const InventoryPage({super.key});
@@ -13,15 +14,22 @@ class InventoryPage extends StatefulWidget {
 
 class _InventoryPageState extends State<InventoryPage> {
   bool _isLoading = true;
-  List<MapEntry<String, int>> _inventoryItems = [];
-  int? _selectedIndex;
 
-  // 遊戲感色彩配置
-  final Color _bgColor = const Color(0xFF2C1E16); // 深褐木質底色
-  final Color _panelColor = const Color(0xFF3E2723); // 面板底色
-  final Color _slotColor = const Color(0xFF20130A); // 空格底色
-  final Color _goldColor = const Color(0xFFD4AF37); // 燙金色
-  final Color _textColor = const Color(0xFFF1E2C3); // 羊皮紙文字色
+  List<MapEntry<String, int>> _materialItems = [];
+  List<MapEntry<String, List<int>>> _memoryItems = [];
+
+  // 🌟 1. 新增狀態：用來記錄玩家已經合成過哪些英靈
+  List<String> _unlockedAvatars = [];
+
+  int _currentTab = 0;
+  int? _selectedMaterialIndex;
+  int? _selectedMemoryIndex;
+
+  final Color _bgColor = const Color(0xFF2C1E16);
+  final Color _panelColor = const Color(0xFF3E2723);
+  final Color _slotColor = const Color(0xFF20130A);
+  final Color _goldColor = const Color(0xFFD4AF37);
+  final Color _textColor = const Color(0xFFF1E2C3);
 
   @override
   void initState() {
@@ -29,7 +37,6 @@ class _InventoryPageState extends State<InventoryPage> {
     _fetchInventoryOnce();
   }
 
-  // 🌟 只在進入畫面時讀取一次，絕對不使用 Stream 以節省 Firebase 讀取次數
   Future<void> _fetchInventoryOnce() async {
     final uid = AppData.stationUser?.uid;
     if (uid == null) return;
@@ -39,31 +46,90 @@ class _InventoryPageState extends State<InventoryPage> {
           .collection('users')
           .doc(uid)
           .get();
+
       if (doc.exists) {
         final data = doc.data()!;
         final invMap = data['inventory'] as Map<String, dynamic>? ?? {};
 
-        List<MapEntry<String, int>> loadedItems = [];
+        // 🌟 2. 順便讀取玩家已解鎖的英靈清單 (不增加額外 Read 次數)
+        final avatarsList = data['avatars'] as List<dynamic>? ?? [];
+
+        List<MapEntry<String, int>> loadedMats = [];
+        List<MapEntry<String, List<int>>> loadedMems = [];
+        List<String> loadedAvatars = avatarsList
+            .map((e) => e.toString())
+            .toList();
+
         invMap.forEach((key, value) {
-          int qty = (value as num).toInt();
-          if (qty > 0) {
-            loadedItems.add(MapEntry(key, qty));
+          if (key.startsWith('[avatar_memory]')) {
+            String avatarId = key.replaceFirst('[avatar_memory]', '');
+            if (value is List) {
+              List<int> frags = List<int>.from(value);
+              if (frags.isNotEmpty) {
+                loadedMems.add(MapEntry(avatarId, frags));
+              }
+            }
+          } else {
+            if (value is num) {
+              int qty = value.toInt();
+              if (qty > 0) {
+                loadedMats.add(MapEntry(key, qty));
+              }
+            }
           }
         });
 
         if (mounted) {
           setState(() {
-            _inventoryItems = loadedItems;
-            if (_inventoryItems.isNotEmpty) {
-              _selectedIndex = 0; // 預設選中第一個物品
-            }
+            _materialItems = loadedMats;
+            _memoryItems = loadedMems;
+            _unlockedAvatars = loadedAvatars; // 儲存已解鎖狀態
+
+            if (_materialItems.isNotEmpty) _selectedMaterialIndex = 0;
+            if (_memoryItems.isNotEmpty) _selectedMemoryIndex = 0;
             _isLoading = false;
           });
         }
       }
     } catch (e) {
-      print('載入背包失敗: $e');
+      debugPrint('載入背包失敗: $e');
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  // 🌟 3. 新增合成投影的方法
+  Future<void> _synthesizeAvatar(String avatarId) async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null) return;
+
+    try {
+      // 寫入 Firebase (利用 arrayUnion 防止重複並減少讀取)
+      await FirebaseFirestore.instance.collection('users').doc(uid).update({
+        'avatars': FieldValue.arrayUnion([avatarId]),
+      });
+
+      // 成功後直接更新本地端狀態，讓按鈕消失
+      setState(() {
+        _unlockedAvatars.add(avatarId);
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('合成成功！英靈已覺醒，可前往個人主頁查看。'),
+            backgroundColor: Colors.cyan,
+          ),
+        );
+      }
+    } catch (e) {
+      // 萬一玩家完全沒有 'avatars' 陣列，則建立一個
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'avatars': FieldValue.arrayUnion([avatarId]),
+      }, SetOptions(merge: true));
+
+      setState(() {
+        _unlockedAvatars.add(avatarId);
+      });
     }
   }
 
@@ -81,7 +147,7 @@ class _InventoryPageState extends State<InventoryPage> {
             color: _goldColor,
             fontSize: 26,
             fontWeight: FontWeight.bold,
-            fontFamily: 'serif', // 帶入復古襯線字體感
+            fontFamily: 'serif',
             letterSpacing: 2,
           ),
         ),
@@ -90,7 +156,7 @@ class _InventoryPageState extends State<InventoryPage> {
           ? Center(child: CircularProgressIndicator(color: _goldColor))
           : Column(
               children: [
-                // 🌟 上半部：背包格子區 (Grid)
+                _buildTabs(),
                 Expanded(
                   flex: 5,
                   child: Container(
@@ -117,7 +183,6 @@ class _InventoryPageState extends State<InventoryPage> {
                     child: _buildGrid(),
                   ),
                 ),
-                // 分隔線
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 32),
                   child: Divider(
@@ -125,17 +190,51 @@ class _InventoryPageState extends State<InventoryPage> {
                     thickness: 2,
                   ),
                 ),
-                // 🌟 下半部：道具詳細資訊區 (Details)
                 Expanded(flex: 4, child: _buildDetailPanel()),
               ],
             ),
     );
   }
 
-  // 背包網格渲染
+  Widget _buildTabs() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+      child: Row(
+        children: [
+          _buildTabItem('素材', 0),
+          const SizedBox(width: 12),
+          _buildTabItem('記憶殘片', 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabItem(String title, int tabIndex) {
+    bool isSelected = _currentTab == tabIndex;
+    return GestureDetector(
+      onTap: () => setState(() => _currentTab = tabIndex),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? _goldColor : _slotColor,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: _goldColor),
+        ),
+        child: Text(
+          title,
+          style: TextStyle(
+            color: isSelected ? Colors.black : _goldColor,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildGrid() {
-    // 預設產生 25 個格子 (5x5) 填滿版面
     const int totalSlots = 25;
+    bool isMaterial = _currentTab == 0;
+    int itemCount = isMaterial ? _materialItems.length : _memoryItems.length;
 
     return GridView.builder(
       physics: const BouncingScrollPhysics(),
@@ -146,13 +245,21 @@ class _InventoryPageState extends State<InventoryPage> {
       ),
       itemCount: totalSlots,
       itemBuilder: (context, index) {
-        bool hasItem = index < _inventoryItems.length;
-        bool isSelected = _selectedIndex == index;
+        bool hasItem = index < itemCount;
+        bool isSelected = isMaterial
+            ? (_selectedMaterialIndex == index)
+            : (_selectedMemoryIndex == index);
 
         return GestureDetector(
           onTap: () {
             if (hasItem) {
-              setState(() => _selectedIndex = index);
+              setState(() {
+                if (isMaterial) {
+                  _selectedMaterialIndex = index;
+                } else {
+                  _selectedMemoryIndex = index;
+                }
+              });
             }
           },
           child: Container(
@@ -177,21 +284,23 @@ class _InventoryPageState extends State<InventoryPage> {
                       ),
                     ],
             ),
-            child: hasItem ? _buildItemSlot(_inventoryItems[index]) : null,
+            child: hasItem
+                ? (isMaterial
+                      ? _buildMaterialSlot(_materialItems[index])
+                      : _buildMemorySlot(_memoryItems[index]))
+                : null,
           ),
         );
       },
     );
   }
 
-  // 渲染單一格子內的道具與數量
-  Widget _buildItemSlot(MapEntry<String, int> itemData) {
+  Widget _buildMaterialSlot(MapEntry<String, int> itemData) {
     final def = InventoryDictionary.get(itemData.key);
     final int qty = itemData.value;
 
     return Stack(
       children: [
-        // 道具圖片 (自動覆蓋滿版)
         Positioned.fill(
           child: Padding(
             padding: const EdgeInsets.all(4.0),
@@ -203,18 +312,14 @@ class _InventoryPageState extends State<InventoryPage> {
             ),
           ),
         ),
-        // 數量標籤 (大於 1 才顯示)
         if (qty > 1)
           Positioned(
             right: 4,
             bottom: 2,
-            // 使用 ConstrainedBox 來正確限制最大寬度
             child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: 35, // 限制最大寬度為 35，防止數字太長擠壓到格子中心
-              ),
+              constraints: const BoxConstraints(maxWidth: 35),
               child: FittedBox(
-                fit: BoxFit.scaleDown, // 當字串過長時自動縮小，絕不超出框框
+                fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
                 child: Text(
                   'x$qty',
@@ -228,11 +333,6 @@ class _InventoryPageState extends State<InventoryPage> {
                         blurRadius: 4,
                         offset: Offset(1, 1),
                       ),
-                      Shadow(
-                        color: Colors.black,
-                        blurRadius: 4,
-                        offset: Offset(-1, -1),
-                      ),
                     ],
                   ),
                 ),
@@ -243,20 +343,171 @@ class _InventoryPageState extends State<InventoryPage> {
     );
   }
 
-  // 下半部資訊面板
+  Widget _buildMemorySlot(MapEntry<String, List<int>> itemData) {
+    final def = AvatarDictionary.get(itemData.key);
+    final int collectedCount = itemData.value.length;
+    final bool isComplete = collectedCount >= 50; // 🌟 判斷是否集滿
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Padding(
+            padding: const EdgeInsets.all(4.0),
+            child: Image.asset(def.imagePath, fit: BoxFit.cover),
+          ),
+        ),
+        // 🌟 集滿 50 個就不再顯示裂痕
+        if (!isComplete)
+          Positioned.fill(
+            child: CustomPaint(painter: _CrackPainter(def.color)),
+          ),
+
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            color: Colors.black87,
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text(
+              isComplete ? '已集齊' : '$collectedCount / 50', // 🌟 集滿時顯示專屬文字
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: isComplete ? Colors.amberAccent : def.color,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildDetailPanel() {
-    if (_selectedIndex == null || _selectedIndex! >= _inventoryItems.length) {
-      return Center(
-        child: Text(
-          '未選擇物品',
-          style: TextStyle(color: _textColor.withOpacity(0.5), fontSize: 18),
+    bool isMaterial = _currentTab == 0;
+
+    if (isMaterial) {
+      if (_selectedMaterialIndex == null ||
+          _selectedMaterialIndex! >= _materialItems.length)
+        return _emptyDetail();
+      final itemData = _materialItems[_selectedMaterialIndex!];
+      final def = InventoryDictionary.get(itemData.key);
+      return _detailLayout(
+        def.nameEn,
+        def.nameZh,
+        def.description,
+        def.imagePath,
+        null,
+      );
+    } else {
+      if (_selectedMemoryIndex == null ||
+          _selectedMemoryIndex! >= _memoryItems.length)
+        return _emptyDetail();
+
+      final itemData = _memoryItems[_selectedMemoryIndex!];
+      final def = AvatarDictionary.get(itemData.key);
+      final bool isComplete = itemData.value.length >= 50; // 🌟 判斷是否集滿
+      final bool isSynthesized = _unlockedAvatars.contains(
+        def.id,
+      ); // 🌟 判斷是否已經合成過
+
+      // 🌟 組合動態按鈕區塊
+      // 🌟 組合動態按鈕區塊 (將 Row 改為 Wrap，防止按鈕擠壓溢出)
+      Widget actionButtons = Padding(
+        padding: const EdgeInsets.only(top: 12.0),
+        child: Wrap(
+          spacing: 10.0, // 按鈕之間的橫向間距
+          runSpacing: 10.0, // 若畫面太窄導致換行時的縱向間距
+          children: [
+            ElevatedButton.icon(
+              icon: const Icon(
+                Icons.menu_book_rounded,
+                color: Colors.black,
+                size: 18,
+              ),
+              label: const Text(
+                '閱讀記憶',
+                style: TextStyle(
+                  color: Colors.black,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: def.color,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              onPressed: () => _showMemoryReader(def, itemData.value),
+            ),
+
+            // 🌟 條件達成：已集滿 50 碎片 且 還沒合成過，才顯示「合成投影」按鈕
+            if (isComplete && !isSynthesized)
+              ElevatedButton.icon(
+                icon: const Icon(
+                  Icons.auto_fix_high_rounded,
+                  color: Colors.black,
+                  size: 18,
+                ),
+                label: const Text(
+                  '合成投影',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.amberAccent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                onPressed: () => _synthesizeAvatar(def.id),
+              ),
+          ],
         ),
       );
+
+      return _detailLayout(
+        def.nameEn,
+        def.nameZh,
+        def.description,
+        def.imagePath,
+        actionButtons,
+        effectColor: isComplete ? null : def.color, // 🌟 集滿後，展示大圖也不要有裂痕
+      );
     }
+  }
 
-    final itemData = _inventoryItems[_selectedIndex!];
-    final def = InventoryDictionary.get(itemData.key);
+  Widget _emptyDetail() {
+    return Center(
+      child: Text(
+        '未選擇物品',
+        style: TextStyle(color: _textColor.withOpacity(0.5), fontSize: 18),
+      ),
+    );
+  }
 
+  Widget _detailLayout(
+    String nameEn,
+    String nameZh,
+    String desc,
+    String imagePath,
+    Widget? extraAction, {
+    Color? effectColor,
+  }) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       padding: const EdgeInsets.all(16),
@@ -268,7 +519,6 @@ class _InventoryPageState extends State<InventoryPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 左側：大圖預覽
           Container(
             width: 120,
             height: 120,
@@ -282,36 +532,39 @@ class _InventoryPageState extends State<InventoryPage> {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(6),
-              child: Image.asset(
-                def.imagePath,
-                fit: BoxFit.cover,
-                errorBuilder: (ctx, err, stack) => Icon(
-                  Icons.broken_image,
-                  size: 48,
-                  color: _goldColor.withOpacity(0.5),
-                ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(imagePath, fit: BoxFit.cover),
+                  if (effectColor != null)
+                    CustomPaint(painter: _CrackPainter(effectColor)),
+                ],
               ),
             ),
           ),
           const SizedBox(width: 16),
-          // 右側：文字敘述
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  def.nameEn,
-                  style: TextStyle(
-                    color: _goldColor,
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                    fontFamily: 'serif',
-                    letterSpacing: 1.2,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    nameEn,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: _goldColor,
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'serif',
+                      letterSpacing: 1.2,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  def.nameZh,
+                  nameZh,
                   style: TextStyle(
                     color: _textColor,
                     fontSize: 16,
@@ -323,7 +576,7 @@ class _InventoryPageState extends State<InventoryPage> {
                   child: SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
                     child: Text(
-                      def.description,
+                      desc,
                       style: TextStyle(
                         color: _textColor.withOpacity(0.8),
                         fontSize: 14,
@@ -332,6 +585,7 @@ class _InventoryPageState extends State<InventoryPage> {
                     ),
                   ),
                 ),
+                if (extraAction != null) extraAction,
               ],
             ),
           ),
@@ -339,4 +593,134 @@ class _InventoryPageState extends State<InventoryPage> {
       ),
     );
   }
+
+  void _showMemoryReader(AvatarInfoDef def, List<int> collectedFrags) {
+    List<int> sortedFrags = List.from(collectedFrags)..sort();
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: const Color(0xFF161816),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.black45,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(14),
+                  ),
+                  border: Border(
+                    bottom: BorderSide(color: def.color.withOpacity(0.3)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_stories_rounded, color: def.color),
+                    const SizedBox(width: 12),
+                    Text(
+                      '已還原記憶 (${sortedFrags.length}/50)',
+                      style: TextStyle(
+                        color: def.color,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.grey),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  physics: const BouncingScrollPhysics(),
+                  itemCount: sortedFrags.length,
+                  itemBuilder: (context, i) {
+                    int fragIndex = sortedFrags[i];
+                    final fragDef = def.fragments.firstWhere(
+                      (f) => f.index == fragIndex,
+                      orElse: () => def.fragments.first,
+                    );
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.black26,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border(
+                          left: BorderSide(color: def.color, width: 4),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '殘片 #$fragIndex',
+                            style: TextStyle(
+                              color: def.color,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            fragDef.content,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              height: 1.6,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CrackPainter extends CustomPainter {
+  final Color effectColor;
+
+  _CrackPainter(this.effectColor);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = effectColor.withOpacity(0.7)
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+
+    final path = Path();
+    path.moveTo(size.width * 0.1, 0);
+    path.lineTo(size.width * 0.3, size.height * 0.3);
+    path.lineTo(size.width * 0.2, size.height * 0.5);
+    path.lineTo(size.width * 0.5, size.height * 0.8);
+    path.lineTo(size.width * 0.4, size.height);
+
+    path.moveTo(size.width * 0.3, size.height * 0.3);
+    path.lineTo(size.width * 0.8, size.height * 0.4);
+    path.lineTo(size.width, size.height * 0.6);
+
+    canvas.drawShadow(path, effectColor, 4, false);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
