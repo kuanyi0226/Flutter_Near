@@ -64,6 +64,13 @@ class InventoryDictionary {
       description:
           '共鳴爐在臨界崩潰後的產物。原本散發微光的星塵此時已完全碳化，融熔成一塊表面坑窪、暗淡無光的焦黑礦渣，並散發著刺鼻的硫磺味與微弱的餘熱。無法進行進一步的煉金加工，是廢土上最常見的工業廢料。',
     ),
+    '[item]resonance_proposal': InventoryItemDef(
+      id: '[item]resonance_proposal',
+      nameZh: '共鳴議案',
+      nameEn: 'Resonance Proposal',
+      imagePath: 'assets/img/collections/items/resonance_proposal.png',
+      description: '將居民共同的願望凝聚成可被整個站點感知的議案。唯有獲得足夠共鳴，它才能化為現實。',
+    ),
   };
 
   // 取得道具定義，若查無此道具則回傳預設未知物品

@@ -18,7 +18,6 @@ class WorkshopPage extends StatefulWidget {
 }
 
 class _WorkshopPageState extends State<WorkshopPage> {
-  // 🌟 加入計算目前精力的 Helper (包含跨日刷新邏輯)
   int _getCurrentEnergy() {
     final user = AppData.stationUser;
     if (user == null) return 0;
@@ -54,14 +53,29 @@ class _WorkshopPageState extends State<WorkshopPage> {
               itemCount: WorkshopService.recipes.length,
               itemBuilder: (context, index) {
                 final recipe = WorkshopService.recipes[index];
+
+                // 🌟 將所需材料轉換為中文顯示
+                String requirements = recipe.requiredItems.entries
+                    .map((e) {
+                      final itemName = InventoryDictionary.get(e.key).nameZh;
+                      return '$itemName x${e.value}';
+                    })
+                    .join(', ');
+
                 return ListTile(
                   title: Text(
                     recipe.name,
                     style: const TextStyle(color: Colors.white),
                   ),
-                  subtitle: Text(
-                    '消耗: ${recipe.energyCostPerUnit}精力 / 單次耗時: ${recipe.hoursPerUnit}h',
-                    style: const TextStyle(color: Colors.white54),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 4.0),
+                    child: Text(
+                      '所需材料: $requirements\n消耗: ${recipe.energyCostPerUnit}精力 / 單次耗時: ${recipe.hoursPerUnit}h',
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        height: 1.4,
+                      ),
+                    ),
                   ),
                   trailing: const Icon(
                     Icons.arrow_forward_ios,
@@ -82,7 +96,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
   }
 
   void _showCraftingConfigDialog(int slotIndex, WorkshopRecipe recipe) {
-    // 🌟 根據當前精力計算最大可製作數量 (與採集場邏輯相同)
     int currentEnergy = _getCurrentEnergy();
     int maxQty = (currentEnergy ~/ recipe.energyCostPerUnit).clamp(0, 20);
     int qty = maxQty > 0 ? 1 : 0;
@@ -106,95 +119,201 @@ class _WorkshopPageState extends State<WorkshopPage> {
                 borderRadius: BorderRadius.circular(16),
               ),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(20), // 稍微縮小外圍邊距
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      '${recipe.name}',
-                      style: const TextStyle(
-                        color: Colors.amber,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 🌟 替換為拉桿 (Slider) 選擇數量
-                    if (maxQty == 0)
-                      const Text(
-                        '警告：精力耗盡，請等待明日重置',
-                        style: TextStyle(
-                          color: Colors.redAccent,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'monospace',
+                    // 🌟 1. 將標題與數量並排顯示
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          recipe.name,
+                          style: const TextStyle(
+                            color: Colors.amber,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                        textAlign: TextAlign.center,
+                        if (maxQty > 0)
+                          Text(
+                            '數量: $qty',
+                            style: const TextStyle(
+                              color: Colors.cyanAccent,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    if (maxQty == 0)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          '警告：精力耗盡，請等待明日重置',
+                          style: TextStyle(
+                            color: Colors.redAccent,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'monospace',
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
                       )
                     else ...[
-                      Text(
-                        '加工數量: $qty 單位',
-                        style: const TextStyle(
-                          color: Colors.cyanAccent,
-                          fontWeight: FontWeight.bold,
+                      // 🌟 2. 壓縮 Slider 的垂直佔用空間
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 4.0,
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 8.0,
+                          ),
+                          overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 16.0,
+                          ),
+                        ),
+                        child: Slider(
+                          value: qty.toDouble(),
+                          min: 1,
+                          max: maxQty.toDouble(),
+                          divisions: maxQty > 1 ? maxQty - 1 : 1,
+                          activeColor: Colors.amber,
+                          inactiveColor: Colors.white12,
+                          onChanged: isDeploying
+                              ? null
+                              : (val) =>
+                                    setDialogState(() => qty = val.toInt()),
                         ),
                       ),
-                      Slider(
-                        value: qty.toDouble(),
-                        min: 1,
-                        max: maxQty.toDouble(),
-                        divisions: maxQty > 1 ? maxQty - 1 : 1,
-                        activeColor: Colors.amber,
-                        inactiveColor: Colors.white12,
-                        onChanged: isDeploying
-                            ? null
-                            : (val) => setDialogState(() => qty = val.toInt()),
-                      ),
+
+                      // 🌟 3. 精簡資訊框：將材料與消耗用 Icon + Row 橫向排列
                       Container(
-                        padding: const EdgeInsets.all(8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.black45,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.white10),
                         ),
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '消耗精力: $energyRequired / $currentEnergy',
-                              style: const TextStyle(
-                                color: Colors.redAccent,
-                                fontFamily: 'monospace',
-                              ),
+                            // 材料行
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(
+                                  Icons.inventory_2_outlined,
+                                  size: 16,
+                                  color: Colors.cyanAccent,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    recipe.requiredItems.entries
+                                        .map((e) {
+                                          final itemName =
+                                              InventoryDictionary.get(
+                                                e.key,
+                                              ).nameZh;
+                                          return '$itemName x${e.value * qty}';
+                                        })
+                                        .join(' , '),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '總耗時: $timeRequired 小時 & 租用費: ${recipe.coinCost} 枚',
-                              style: const TextStyle(
-                                color: Colors.white54,
-                                fontFamily: 'monospace',
-                              ),
+                            const SizedBox(height: 8),
+                            // 消耗行 (精力 / 時間 / 費用)
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.battery_charging_full,
+                                      size: 16,
+                                      color: Colors.redAccent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '$energyRequired/$currentEnergy',
+                                      style: const TextStyle(
+                                        color: Colors.redAccent,
+                                        fontSize: 13,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.schedule,
+                                      size: 16,
+                                      color: Colors.white54,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '${timeRequired}h',
+                                      style: const TextStyle(
+                                        color: Colors.white54,
+                                        fontSize: 13,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.monetization_on,
+                                      size: 16,
+                                      color: Colors.amber,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '${recipe.coinCost}',
+                                      style: const TextStyle(
+                                        color: Colors.amber,
+                                        fontSize: 13,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ],
                         ),
                       ),
                     ],
 
-                    const SizedBox(height: 16),
-                    const Divider(color: Colors.white24),
-                    const SizedBox(height: 16),
-                    const Text(
-                      '設定儀器參數 (在儀表上選擇一點)',
-                      style: TextStyle(color: Colors.cyanAccent),
-                    ),
-                    const SizedBox(height: 8),
-                    // 三相圖小遊戲
-                    PhaseDiagramWidget(
-                      onPointSelected: (t, p) {
-                        selectedT = t;
-                        selectedP = p;
-                      },
-                    ),
-                    const SizedBox(height: 24),
+                    // 🌟 4. 移除多餘的 Divider，縮小標題間距
+                    if (recipe.requiresPhaseDiagram) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        '儀器參數設定',
+                        style: TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                      const SizedBox(height: 8),
+                      PhaseDiagramWidget(
+                        onPointSelected: (t, p) {
+                          selectedT = t;
+                          selectedP = p;
+                        },
+                      ),
+                    ],
+
+                    const SizedBox(height: 20),
+
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
@@ -307,7 +426,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 精力顯示
             StreamBuilder<DocumentSnapshot>(
               stream: FirebaseFirestore.instance
                   .collection('users')
@@ -386,7 +504,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
             ),
             const SizedBox(height: 24),
 
-            // 🌟 底部：工作坊網格 (使用 Expanded 自動填滿剩餘高度)
             Expanded(
               child: StreamBuilder<DocumentSnapshot>(
                 stream: FirebaseFirestore.instance
@@ -451,13 +568,18 @@ class _WorkshopPageState extends State<WorkshopPage> {
 
   void _harvestSlot(int index, Map<String, dynamic> slotData) async {
     try {
-      // 🌟 1. 先從 slotData 取出溫度與壓力，並利用 Service 計算產物 ID
       final double t = slotData['t'] ?? 0.0;
       final double p = slotData['p'] ?? 0.0;
       final int qty = slotData['qty'] ?? 1;
-      final String resultItemId = WorkshopService.determinePhaseOutput(t, p);
 
-      // 🌟 2. 執行收成 (寫入背包並清空插槽)
+      // 🌟 1. 改由配方決定產物
+      final String recipeId = slotData['recipeId'] ?? 'process_lumen_sand';
+      final recipe = WorkshopService.getRecipeById(recipeId);
+      final String resultItemId = recipe != null
+          ? recipe.getOutputItemId(t, p)
+          : '[material]wasteland_slag';
+
+      // 🌟 2. 執行收成
       await WorkshopService.harvestSlot(slotIndex: index, slotData: slotData);
 
       if (mounted) {
@@ -467,10 +589,9 @@ class _WorkshopPageState extends State<WorkshopPage> {
             count: qty,
           );
         }
-        // 🌟 3. 從圖鑑字典中取得產物資訊
+
         final def = InventoryDictionary.get(resultItemId);
 
-        // 🌟 4. 顯示帶有圖片的精美 Dialog
         showDialog(
           context: context,
           builder: (ctx) {
@@ -490,7 +611,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 產物圖片框
                   Container(
                     width: 120,
                     height: 120,
@@ -510,7 +630,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
                       child: Image.asset(
                         def.imagePath,
                         fit: BoxFit.cover,
-                        // 如果圖片遺失，顯示備用圖示
                         errorBuilder: (ctx, err, stack) => const Icon(
                           Icons.broken_image,
                           color: Colors.amber,
@@ -520,7 +639,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  // 產物中文名稱與數量
                   Text(
                     '獲得: ${def.nameZh} x$qty',
                     style: const TextStyle(
@@ -530,7 +648,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  // 產物英文名稱
                   Text(
                     def.nameEn,
                     style: const TextStyle(
@@ -569,9 +686,6 @@ class _WorkshopPageState extends State<WorkshopPage> {
   }
 }
 
-// ----------------------------------------------------
-// 🌟 獨立的 Slot UI (保留原本精細的倒數計時與動畫功能)
-// ----------------------------------------------------
 class _WorkshopSlotUI extends StatefulWidget {
   final Map<String, dynamic>? slotData;
   final VoidCallback onTap;

@@ -16,13 +16,15 @@ class _InventoryPageState extends State<InventoryPage> {
   bool _isLoading = true;
 
   List<MapEntry<String, int>> _materialItems = [];
+  List<MapEntry<String, int>> _usableItems = [];
   List<MapEntry<String, List<int>>> _memoryItems = [];
 
-  // 🌟 1. 新增狀態：用來記錄玩家已經合成過哪些英靈
+  // 用來記錄玩家已經合成過哪些英靈
   List<String> _unlockedAvatars = [];
 
   int _currentTab = 0;
   int? _selectedMaterialIndex;
+  int? _selectedItemIndex;
   int? _selectedMemoryIndex;
 
   final Color _bgColor = const Color(0xFF2C1E16);
@@ -55,6 +57,7 @@ class _InventoryPageState extends State<InventoryPage> {
         final avatarsList = data['avatars'] as List<dynamic>? ?? [];
 
         List<MapEntry<String, int>> loadedMats = [];
+        List<MapEntry<String, int>> loadedItems = [];
         List<MapEntry<String, List<int>>> loadedMems = [];
         List<String> loadedAvatars = avatarsList
             .map((e) => e.toString().replaceFirst('[selected]', ''))
@@ -67,6 +70,14 @@ class _InventoryPageState extends State<InventoryPage> {
               List<int> frags = List<int>.from(value);
               if (frags.isNotEmpty) {
                 loadedMems.add(MapEntry(avatarId, frags));
+              }
+            }
+          } else if (key.startsWith('[item]')) {
+            // 🌟 獨立分流 [item] 開頭的道具
+            if (value is num) {
+              int qty = value.toInt();
+              if (qty > 0) {
+                loadedItems.add(MapEntry(key, qty));
               }
             }
           } else {
@@ -82,10 +93,12 @@ class _InventoryPageState extends State<InventoryPage> {
         if (mounted) {
           setState(() {
             _materialItems = loadedMats;
+            _usableItems = loadedItems;
             _memoryItems = loadedMems;
             _unlockedAvatars = loadedAvatars; // 儲存已解鎖狀態
 
             if (_materialItems.isNotEmpty) _selectedMaterialIndex = 0;
+            if (_usableItems.isNotEmpty) _selectedItemIndex = 0;
             if (_memoryItems.isNotEmpty) _selectedMemoryIndex = 0;
             _isLoading = false;
           });
@@ -197,14 +210,23 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   Widget _buildTabs() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
-      child: Row(
-        children: [
-          _buildTabItem('素材', 0),
-          const SizedBox(width: 12),
-          _buildTabItem('記憶殘片', 1),
-        ],
+    return Align(
+      alignment: AlignmentGeometry.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          child: Row(
+            children: [
+              _buildTabItem('素材', 0),
+              const SizedBox(width: 12),
+              _buildTabItem('道具', 1),
+              const SizedBox(width: 12),
+              _buildTabItem('記憶殘片', 2),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -233,8 +255,12 @@ class _InventoryPageState extends State<InventoryPage> {
 
   Widget _buildGrid() {
     const int totalSlots = 25;
-    bool isMaterial = _currentTab == 0;
-    int itemCount = isMaterial ? _materialItems.length : _memoryItems.length;
+
+    // 🌟 根據分頁決定數量
+    int itemCount = 0;
+    if (_currentTab == 0) itemCount = _materialItems.length;
+    if (_currentTab == 1) itemCount = _usableItems.length;
+    if (_currentTab == 2) itemCount = _memoryItems.length;
 
     return GridView.builder(
       physics: const BouncingScrollPhysics(),
@@ -246,19 +272,20 @@ class _InventoryPageState extends State<InventoryPage> {
       itemCount: totalSlots,
       itemBuilder: (context, index) {
         bool hasItem = index < itemCount;
-        bool isSelected = isMaterial
-            ? (_selectedMaterialIndex == index)
-            : (_selectedMemoryIndex == index);
+
+        // 判斷選取狀態
+        bool isSelected = false;
+        if (_currentTab == 0) isSelected = (_selectedMaterialIndex == index);
+        if (_currentTab == 1) isSelected = (_selectedItemIndex == index);
+        if (_currentTab == 2) isSelected = (_selectedMemoryIndex == index);
 
         return GestureDetector(
           onTap: () {
             if (hasItem) {
               setState(() {
-                if (isMaterial) {
-                  _selectedMaterialIndex = index;
-                } else {
-                  _selectedMemoryIndex = index;
-                }
+                if (_currentTab == 0) _selectedMaterialIndex = index;
+                if (_currentTab == 1) _selectedItemIndex = index;
+                if (_currentTab == 2) _selectedMemoryIndex = index;
               });
             }
           },
@@ -284,18 +311,22 @@ class _InventoryPageState extends State<InventoryPage> {
                       ),
                     ],
             ),
-            child: hasItem
-                ? (isMaterial
-                      ? _buildMaterialSlot(_materialItems[index])
-                      : _buildMemorySlot(_memoryItems[index]))
-                : null,
+            child: hasItem ? _buildActiveSlot(index) : null,
           ),
         );
       },
     );
   }
 
-  Widget _buildMaterialSlot(MapEntry<String, int> itemData) {
+  // 🌟 將格子的渲染集中管理
+  Widget _buildActiveSlot(int index) {
+    if (_currentTab == 0) return _buildGeneralItemSlot(_materialItems[index]);
+    if (_currentTab == 1) return _buildGeneralItemSlot(_usableItems[index]);
+    return _buildMemorySlot(_memoryItems[index]);
+  }
+
+  // 🌟 原 _buildMaterialSlot 改名為 _buildGeneralItemSlot (素材與道具共用)
+  Widget _buildGeneralItemSlot(MapEntry<String, int> itemData) {
     final def = InventoryDictionary.get(itemData.key);
     final int qty = itemData.value;
 
@@ -390,12 +421,12 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   Widget _buildDetailPanel() {
-    bool isMaterial = _currentTab == 0;
-
-    if (isMaterial) {
+    // 1. 素材面板
+    if (_currentTab == 0) {
       if (_selectedMaterialIndex == null ||
-          _selectedMaterialIndex! >= _materialItems.length)
+          _selectedMaterialIndex! >= _materialItems.length) {
         return _emptyDetail();
+      }
       final itemData = _materialItems[_selectedMaterialIndex!];
       final def = InventoryDictionary.get(itemData.key);
       return _detailLayout(
@@ -405,34 +436,77 @@ class _InventoryPageState extends State<InventoryPage> {
         def.imagePath,
         null,
       );
-    } else {
-      if (_selectedMemoryIndex == null ||
-          _selectedMemoryIndex! >= _memoryItems.length)
+    }
+
+    // 道具面板
+    if (_currentTab == 1) {
+      if (_selectedItemIndex == null ||
+          _selectedItemIndex! >= _usableItems.length) {
         return _emptyDetail();
+      }
+      final itemData = _usableItems[_selectedItemIndex!];
+      final def = InventoryDictionary.get(itemData.key);
+      return _detailLayout(
+        def.nameEn,
+        def.nameZh,
+        def.description,
+        def.imagePath,
+        null,
+      );
+    }
 
-      final itemData = _memoryItems[_selectedMemoryIndex!];
-      final def = AvatarDictionary.get(itemData.key);
-      final bool isComplete = itemData.value.length >= 50; // 🌟 判斷是否集滿
-      final bool isSynthesized = _unlockedAvatars.contains(
-        def.id,
-      ); // 🌟 判斷是否已經合成過
+    // 3. 記憶殘片面板
+    if (_selectedMemoryIndex == null ||
+        _selectedMemoryIndex! >= _memoryItems.length) {
+      return _emptyDetail();
+    }
 
-      // 🌟 組合動態按鈕區塊
-      // 🌟 組合動態按鈕區塊 (將 Row 改為 Wrap，防止按鈕擠壓溢出)
-      Widget actionButtons = Padding(
-        padding: const EdgeInsets.only(top: 12.0),
-        child: Wrap(
-          spacing: 10.0, // 按鈕之間的橫向間距
-          runSpacing: 10.0, // 若畫面太窄導致換行時的縱向間距
-          children: [
+    final itemData = _memoryItems[_selectedMemoryIndex!];
+    final def = AvatarDictionary.get(itemData.key);
+    final bool isComplete = itemData.value.length >= 50;
+    final bool isSynthesized = _unlockedAvatars.contains(def.id);
+
+    // 動態按鈕區塊
+    Widget actionButtons = Padding(
+      padding: const EdgeInsets.only(top: 12.0),
+      child: Wrap(
+        spacing: 10.0,
+        runSpacing: 10.0,
+        children: [
+          ElevatedButton.icon(
+            icon: const Icon(
+              Icons.menu_book_rounded,
+              color: Colors.black,
+              size: 18,
+            ),
+            label: const Text(
+              '閱讀記憶',
+              style: TextStyle(
+                color: Colors.black,
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+              ),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: def.color,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            onPressed: () => _showMemoryReader(def, itemData.value),
+          ),
+
+          // 條件達成：已集滿 50 碎片 且 還沒合成過，才顯示「合成投影」按鈕
+          if (isComplete && !isSynthesized)
             ElevatedButton.icon(
               icon: const Icon(
-                Icons.menu_book_rounded,
+                Icons.auto_fix_high_rounded,
                 color: Colors.black,
                 size: 18,
               ),
               label: const Text(
-                '閱讀記憶',
+                '合成投影',
                 style: TextStyle(
                   color: Colors.black,
                   fontWeight: FontWeight.bold,
@@ -440,7 +514,7 @@ class _InventoryPageState extends State<InventoryPage> {
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: def.color,
+                backgroundColor: Colors.amberAccent,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 8,
@@ -449,50 +523,20 @@ class _InventoryPageState extends State<InventoryPage> {
                   borderRadius: BorderRadius.circular(8),
                 ),
               ),
-              onPressed: () => _showMemoryReader(def, itemData.value),
+              onPressed: () => _synthesizeAvatar(def.id),
             ),
+        ],
+      ),
+    );
 
-            // 🌟 條件達成：已集滿 50 碎片 且 還沒合成過，才顯示「合成投影」按鈕
-            if (isComplete && !isSynthesized)
-              ElevatedButton.icon(
-                icon: const Icon(
-                  Icons.auto_fix_high_rounded,
-                  color: Colors.black,
-                  size: 18,
-                ),
-                label: const Text(
-                  '合成投影',
-                  style: TextStyle(
-                    color: Colors.black,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.amberAccent,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                onPressed: () => _synthesizeAvatar(def.id),
-              ),
-          ],
-        ),
-      );
-
-      return _detailLayout(
-        def.nameEn,
-        def.nameZh,
-        def.description,
-        def.imagePath,
-        actionButtons,
-        effectColor: isComplete ? null : def.color, // 🌟 集滿後，展示大圖也不要有裂痕
-      );
-    }
+    return _detailLayout(
+      def.nameEn,
+      def.nameZh,
+      def.description,
+      def.imagePath,
+      actionButtons,
+      effectColor: isComplete ? null : def.color,
+    );
   }
 
   Widget _emptyDetail() {

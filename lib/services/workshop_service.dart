@@ -4,7 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../materials/app_data.dart';
 import 'game_core_service.dart';
 
-// 擴充性極佳的配方模型
+// 🌟 1. 擴充性極佳的配方模型：新增產物判定邏輯與三相圖開關
 class WorkshopRecipe {
   final String id;
   final String name;
@@ -12,6 +12,8 @@ class WorkshopRecipe {
   final int energyCostPerUnit;
   final int hoursPerUnit;
   final int coinCost;
+  final bool requiresPhaseDiagram; // 🌟 是否需要玩三相圖小遊戲
+  final String Function(double t, double p) getOutputItemId; // 🌟 決定最終產物 ID 的函數
 
   const WorkshopRecipe({
     required this.id,
@@ -20,14 +22,16 @@ class WorkshopRecipe {
     required this.energyCostPerUnit,
     required this.hoursPerUnit,
     required this.coinCost,
+    this.requiresPhaseDiagram = false,
+    required this.getOutputItemId,
   });
 }
 
 class WorkshopService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  // 📝 未來可在此無限擴充新配方
-  static const List<WorkshopRecipe> recipes = [
+  // 📝 2. 未來可在此無限擴充新配方，結構清晰
+  static final List<WorkshopRecipe> recipes = [
     WorkshopRecipe(
       id: 'process_lumen_sand',
       name: '加工微光源砂',
@@ -35,8 +39,33 @@ class WorkshopService {
       energyCostPerUnit: 10,
       hoursPerUnit: 4,
       coinCost: 15,
+      requiresPhaseDiagram: true, // 🌟 需要三相圖
+      getOutputItemId: determinePhaseOutput, // 🌟 使用複雜邏輯決定產物
+    ),
+    // 共鳴議案
+    WorkshopRecipe(
+      id: 'craft_resonance_proposal',
+      name: '共鳴議案',
+      requiredItems: {
+        '[material]stasis_amber': 1,
+        '[material]astral_essence': 1,
+      }, // 需要凝滯琥珀 x1, 星髓原液 x1
+      energyCostPerUnit: 10, // 假設需要較多精力
+      hoursPerUnit: 8, // 耗時較長
+      coinCost: 15, // 租用費較高
+      requiresPhaseDiagram: false, // 🌟 不需要三相圖，直接合成
+      getOutputItemId: (t, p) => '[item]resonance_proposal', // 🌟 固定產出
     ),
   ];
+
+  // 取得配方的 Helper
+  static WorkshopRecipe? getRecipeById(String id) {
+    try {
+      return recipes.firstWhere((r) => r.id == id);
+    } catch (e) {
+      return null;
+    }
+  }
 
   // 🧪 煉金核心數學邏輯：決定產物相位
   static String determinePhaseOutput(double t, double p) {
@@ -100,7 +129,7 @@ class WorkshopService {
         'state': 'crafting',
         'recipeId': recipe.id,
         'qty': quantity,
-        't': t,
+        't': t, // 若不需要三相圖，傳入的預設值也無妨，因為 getOutputItemId 寫死了
         'p': p,
         'startTime': FieldValue.serverTimestamp(),
         'hoursPerUnit': recipe.hoursPerUnit,
@@ -116,6 +145,10 @@ class WorkshopService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
+    final String recipeId = slotData['recipeId'] ?? 'process_lumen_sand';
+    final recipe = getRecipeById(recipeId);
+    if (recipe == null) throw Exception('未知的配方');
+
     final Timestamp startTs = slotData['startTime'];
     final int qty = slotData['qty'] ?? 0;
     final int hours = slotData['hoursPerUnit'] ?? 4;
@@ -127,8 +160,8 @@ class WorkshopService {
     );
     if (DateTime.now().isBefore(finishTime)) throw Exception('加工尚未完成。');
 
-    // 計算產物
-    String resultItemId = determinePhaseOutput(t, p);
+    // 🌟 3. 動態計算產物
+    String resultItemId = recipe.getOutputItemId(t, p);
 
     // 加入背包
     await GameCoreService.addToInventory(
@@ -143,8 +176,6 @@ class WorkshopService {
         .doc(user.uid)
         .collection('workshop')
         .doc('slots')
-        .update({
-          slotIndex.toString(): FieldValue.delete(), // 將該 key 刪除以視為 empty
-        });
+        .update({slotIndex.toString(): FieldValue.delete()});
   }
 }
