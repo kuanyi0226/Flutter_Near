@@ -24,6 +24,7 @@ import '../widgets/report_dialog.dart';
 import '../widgets/station_house_widget.dart';
 import '../materials/avatar_info.dart';
 import '../widgets/avatar_projection_widget.dart';
+import '../widgets/station_law_widget.dart';
 
 enum StationViewMode {
   chat,
@@ -35,6 +36,7 @@ enum StationViewMode {
   coffee,
   mail,
   gather,
+  law,
 }
 
 class ChatRoomPage extends StatefulWidget {
@@ -632,6 +634,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         centerTitle: true,
         actions: [
           IconButton(
+            icon: const Icon(
+              Icons.account_balance_rounded,
+              color: AppColors.primaryBlue,
+            ),
+            onPressed: () => setState(() {
+              if (_currentView == StationViewMode.chat)
+                _currentView = StationViewMode.law;
+              else
+                _currentView = StationViewMode.chat;
+            }),
+          ),
+          IconButton(
             icon: const Icon(Icons.apps_rounded, color: AppColors.primaryBlue),
             onPressed: _showToolList,
           ),
@@ -745,6 +759,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return MailSenderWidget();
       case StationViewMode.gather:
         return GatheringFieldWidget(stationId: widget.station.id);
+      case StationViewMode.law:
+        return StationLawWidget(stationId: widget.station.id);
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(

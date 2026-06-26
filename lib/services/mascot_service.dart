@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../materials/app_data.dart';
 import 'station_service.dart';
 import '../classes/station.dart';
-// 🛡️ 新增引入 CanvasService
 import 'canvas_service.dart';
 
 class MascotService {
@@ -39,7 +38,7 @@ class MascotService {
       await _firestore.runTransaction((transaction) async {
         final snapshot = await transaction.get(_mascotDoc);
 
-        // 🌟 定義情緒鍵值
+        // 定義情緒鍵值
         final List<String> emoKeys = [
           'emo_blue',
           'emo_red',
@@ -55,6 +54,7 @@ class MascotService {
             'dailyFeeds': 1,
             'lastFeedDate': today,
             'fedUsers': [userId],
+            'fedHistory': {userId: 1}, // 🌟 新增：文件建立時，初始化個人的歷史紀錄為 1
           };
           // 寫入初始情緒
           for (var key in emoKeys) {
@@ -76,7 +76,7 @@ class MascotService {
         final int totalFeeds = data['totalFeeds'] ?? 0;
         final int currentDailyFeeds = data['dailyFeeds'] ?? 0;
 
-        // 🌟 核心：計算 5% 衰減並加入新情緒
+        // 計算 5% 衰減並加入新情緒
         Map<String, dynamic> updatedEmotions = {};
         for (var key in emoKeys) {
           String color = key.split('_')[1];
@@ -92,6 +92,9 @@ class MascotService {
             'dailyFeeds': 1,
             'lastFeedDate': today,
             'fedUsers': [userId],
+            'fedHistory.$userId': FieldValue.increment(
+              1,
+            ), // 跨日第一餵，直接對 Map 裡特定的 userId 進行 +1
           });
           transaction.update(_mascotDoc, updatedEmotions);
 
@@ -106,6 +109,9 @@ class MascotService {
               'totalFeeds': totalFeeds + 1,
               'dailyFeeds': FieldValue.increment(1),
               'fedUsers': FieldValue.arrayUnion([userId]),
+              'fedHistory.$userId': FieldValue.increment(
+                1,
+              ), // 同日新餵食，直接對 Map 裡特定的 userId 進行 +1
             });
             transaction.update(_mascotDoc, updatedEmotions);
 
