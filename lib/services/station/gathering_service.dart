@@ -1,7 +1,7 @@
 // lib/services/gathering_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../materials/app_data.dart';
-import 'game_core_service.dart';
+import '../../materials/app_data.dart';
+import '../game_core_service.dart';
 
 class GatheringService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;

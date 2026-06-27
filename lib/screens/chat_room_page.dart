@@ -5,26 +5,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
-import 'package:near/widgets/coffee_shop_widget.dart';
-import 'package:near/widgets/gathering_field_widget.dart';
-import 'package:near/widgets/mail_sender_widget.dart';
-import 'package:near/widgets/radio_widget.dart';
+import 'package:near/widgets/station/coffee_shop_widget.dart';
+import 'package:near/widgets/station/gathering_field_widget.dart';
+import 'package:near/widgets/station/mail_sender_widget.dart';
+import 'package:near/widgets/station/radio_widget.dart';
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
 import '../services/achievement_service.dart';
-import '../services/chatroom_service.dart';
+import '../services/station/chatroom_service.dart';
 import '../services/location_service.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
-import '../services/mascot_service.dart';
-import '../widgets/mascot_widget.dart';
-import '../widgets/mirage_note_widget.dart';
-import '../widgets/pixel_canvas_widget.dart';
+import '../services/station/mascot_service.dart';
+import '../widgets/station/mascot_widget.dart';
+import '../widgets/station/mirage_note_widget.dart';
+import '../widgets/station/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
-import '../widgets/station_house_widget.dart';
+import '../widgets/station/station_house_widget.dart';
 import '../materials/avatar_info.dart';
 import '../widgets/avatar_projection_widget.dart';
-import '../widgets/station_law_widget.dart';
+import '../widgets/station/station_law_widget.dart';
+import '../widgets/station/info_center_widget.dart';
 
 enum StationViewMode {
   chat,
@@ -37,6 +38,7 @@ enum StationViewMode {
   mail,
   gather,
   law,
+  infoCenter,
 }
 
 class ChatRoomPage extends StatefulWidget {
@@ -400,6 +402,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       isActive: _currentView == StationViewMode.chat,
                     ),
                     _buildToolItem(
+                      icon: Icons.dashboard_rounded,
+                      label: '資訊中心',
+                      mode: StationViewMode.infoCenter,
+                      isActive: _currentView == StationViewMode.infoCenter,
+                    ),
+                    _buildToolItem(
                       icon: Icons.auto_awesome,
                       label: '光精靈',
                       mode: StationViewMode.mascot,
@@ -464,9 +472,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     bool isActive = false,
     bool isLocked = false,
   }) {
-    Color activeColor = (mode == StationViewMode.house)
-        ? Colors.purpleAccent
-        : AppColors.primaryBlue;
+    Color activeColor = AppColors.primaryBlue;
 
     return GestureDetector(
       onTap: isLocked
@@ -639,10 +645,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               color: AppColors.primaryBlue,
             ),
             onPressed: () => setState(() {
-              if (_currentView == StationViewMode.chat)
-                _currentView = StationViewMode.law;
-              else
+              if (_currentView == StationViewMode.law)
                 _currentView = StationViewMode.chat;
+              else
+                _currentView = StationViewMode.law;
             }),
           ),
           IconButton(
@@ -761,6 +767,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return GatheringFieldWidget(stationId: widget.station.id);
       case StationViewMode.law:
         return StationLawWidget(stationId: widget.station.id);
+      case StationViewMode.infoCenter:
+        return InfoCenterWidget(stationId: widget.station.id);
       case StationViewMode.chat:
       default:
         return StreamBuilder<List<ChatMessage>>(

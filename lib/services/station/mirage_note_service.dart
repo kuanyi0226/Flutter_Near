@@ -2,8 +2,8 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import '../classes/mirage_note.dart';
-import '../materials/app_data.dart';
+import '../../classes/mirage_note.dart';
+import '../../materials/app_data.dart';
 
 class MirageNoteService {
   final String stationId;

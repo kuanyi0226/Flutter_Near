@@ -4,10 +4,10 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:near/services/achievement_service.dart';
-import '../materials/app_data.dart';
-import '../services/mirage_note_service.dart';
-import '../classes/mirage_note.dart';
-import 'report_dialog.dart';
+import '../../materials/app_data.dart';
+import '../../services/station/mirage_note_service.dart';
+import '../../classes/mirage_note.dart';
+import '../report_dialog.dart';
 
 // =========================================================================
 // 🚀 效能優化核心：直接使用底層 Canvas 繪製像素，取代萬個 Container 元件

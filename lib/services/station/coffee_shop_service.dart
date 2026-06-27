@@ -1,8 +1,8 @@
 // lib/services/coffee_shop_service.dart
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../materials/app_data.dart'; // 🌟 新增引用
-import '../classes/station_user.dart'; // 🌟 新增引用
+import '../../materials/app_data.dart'; // 🌟 新增引用
+import '../../classes/station_user.dart'; // 🌟 新增引用
 
 // ==========================================
 // 📜 菜單與定價系統

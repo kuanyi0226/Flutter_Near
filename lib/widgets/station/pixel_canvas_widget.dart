@@ -4,10 +4,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:near/services/achievement_service.dart';
-import '../services/canvas_service.dart';
-import '../services/auth_service.dart';
-import '../materials/app_colors.dart';
-import '../materials/app_data.dart';
+import '../../services/station/canvas_service.dart';
+import '../../services/auth_service.dart';
+import '../../materials/app_colors.dart';
+import '../../materials/app_data.dart';
 
 class PixelCanvasWidget extends StatefulWidget {
   final String stationId;

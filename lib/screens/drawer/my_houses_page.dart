@@ -6,7 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../classes/station.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
-import '../../services/house_service.dart';
+import '../../services/station/house_service.dart';
 import '../chat_room_page.dart';
 
 class MyHousesPage extends StatelessWidget {

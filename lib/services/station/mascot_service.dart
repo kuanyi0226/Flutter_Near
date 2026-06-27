@@ -3,9 +3,9 @@
 import 'dart:math' show cos, sqrt, asin;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import '../materials/app_data.dart';
-import 'station_service.dart';
-import '../classes/station.dart';
+import '../../materials/app_data.dart';
+import '../station_service.dart';
+import '../../classes/station.dart';
 import 'canvas_service.dart';
 
 class MascotService {

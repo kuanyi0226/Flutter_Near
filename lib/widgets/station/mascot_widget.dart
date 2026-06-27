@@ -5,10 +5,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../services/achievement_service.dart';
-import '../services/auth_service.dart';
-import '../services/mascot_service.dart';
-import '../materials/app_data.dart';
+import '../../services/achievement_service.dart';
+import '../../services/auth_service.dart';
+import '../../services/station/mascot_service.dart';
+import '../../materials/app_data.dart';
 
 // ============================================================================
 // 🌌 核心一：極速純數學軌跡引擎 (輕量化參數)

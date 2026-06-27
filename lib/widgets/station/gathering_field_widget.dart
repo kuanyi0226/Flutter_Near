@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
-import '../materials/app_data.dart';
-import '../services/achievement_service.dart';
-import '../services/gathering_service.dart';
-import '../classes/station_user.dart';
+import '../../materials/app_data.dart';
+import '../../services/achievement_service.dart';
+import '../../services/station/gathering_service.dart';
+import '../../classes/station_user.dart';
 
 class GatheringFieldWidget extends StatefulWidget {
   final String stationId;

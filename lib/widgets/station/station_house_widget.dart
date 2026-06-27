@@ -2,10 +2,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../services/achievement_service.dart';
-import '../services/house_service.dart';
-import '../materials/app_data.dart';
-import '../materials/app_colors.dart';
+import '../../services/achievement_service.dart';
+import '../../services/station/house_service.dart';
+import '../../materials/app_data.dart';
+import '../../materials/app_colors.dart';
 
 class StationHouseWidget extends StatefulWidget {
   final String stationId;

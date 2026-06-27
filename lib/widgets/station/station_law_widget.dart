@@ -1,8 +1,8 @@
 // lib/widgets/station_law_widget.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../services/station_law_service.dart';
-import '../materials/app_data.dart';
+import '../../services/station/station_law_service.dart';
+import '../../materials/app_data.dart';
 
 class StationLawWidget extends StatefulWidget {
   final String stationId;

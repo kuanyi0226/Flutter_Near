@@ -1,8 +1,8 @@
 // lib/widgets/mail_sender_widget.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../services/mail_service.dart';
-import '../materials/app_data.dart';
+import '../../services/mail_service.dart';
+import '../../materials/app_data.dart';
 
 class MailSenderWidget extends StatefulWidget {
   const MailSenderWidget({super.key});

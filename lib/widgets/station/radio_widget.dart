@@ -7,10 +7,10 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import '../services/radio_service.dart';
-import '../materials/app_data.dart';
-import '../services/avatar_service.dart';
-import '../materials/avatar_info.dart';
+import '../../services/station/radio_service.dart';
+import '../../materials/app_data.dart';
+import '../../services/avatar_service.dart';
+import '../../materials/avatar_info.dart';
 
 class RadioWidget extends StatefulWidget {
   final String stationId;

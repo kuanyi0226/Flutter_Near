@@ -1,8 +1,8 @@
 // lib/services/house_service.dart
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../materials/app_data.dart';
-import '../classes/station_user.dart';
+import '../../materials/app_data.dart';
+import '../../classes/station_user.dart';
 
 class HouseService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;

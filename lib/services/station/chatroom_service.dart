@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../classes/chat_message.dart';
+import '../../classes/chat_message.dart';
 
 /// Service handling Firestore operations for a specific station's chat room.
 class ChatroomService {
