@@ -312,6 +312,8 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: () {
+            // Record the visit into history
+            StationService.trackStationVisit(station.id);
             // Navigate to the chat room for this specific station
             Navigator.push(
               context,

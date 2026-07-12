@@ -1040,6 +1040,255 @@ class AvatarDictionary {
         ),
       ],
     ),
+    'silver_general': AvatarInfoDef(
+      id: 'silver_general',
+      nameZh: '白銀將軍',
+      nameEn: 'The Silver General',
+      description:
+          '至暗時代，他是一道撕裂黑夜的銀色閃電。身披白銀機甲，他不為權貴賣命，只為守護弱者而揮舞長槍。這是一個關於絕對忠誠與燃燒生命的故事，他用純粹的意志，化作亂世中永不折斷的希望。',
+      imagePath: 'assets/img/avatars/silver_general.png',
+      color: Color.fromARGB(255, 172, 175, 210),
+      fragments: [
+        AvatarMemoryFragment(
+          index: 1,
+          content:
+              '財閥的霓虹燈永遠照不進下巢區的貧民窟。在這個連雨水都帶著輻射與鐵鏽味的年代，科技是權貴的玩物，而我們只有飢餓與永無止境的戰亂。',
+        ),
+        AvatarMemoryFragment(
+          index: 2,
+          content:
+              '直到那支反抗軍的旗幟升起。他們的首領說，要為這片焦土奪回一片乾淨的天空。而站在首領身邊的，是那位永遠一塵不染、身披白銀外骨骼機甲的將軍。',
+        ),
+        AvatarMemoryFragment(
+          index: 3,
+          content:
+              '目標代號「白銀」。未配置重型火力，僅配備一柄高頻粒子震盪長槍，命名為「龍膽」。其作戰風格極度致命且優雅，如同一道撕裂黑夜的銀色閃電。',
+        ),
+        AvatarMemoryFragment(
+          index: 4,
+          content:
+              '引擎的轟鳴是我的戰鼓。我跨上那台名為「夜照玉」的白色懸浮重機，將面罩拉下。我不為財閥賣命，我只為那些在泥濘中掙扎的弱者揮動長槍。',
+        ),
+        AvatarMemoryFragment(
+          index: 5,
+          content:
+              '「將軍，敵方的無人機群數量是我們的十倍！」通訊頻道裡充滿絕望的哭喊。我握緊槍柄，語氣平靜：「打開北側閘門。我來衝陣，你們撤退。」',
+        ),
+        AvatarMemoryFragment(
+          index: 6,
+          content:
+              '物理學無法解釋他的閃避軌跡。白銀機甲在密集的雷射交織網中穿梭，粒子長槍每一次突刺，都會精準擊碎一台財閥的武裝機甲。他簡直是戰爭的藝術品。',
+        ),
+        AvatarMemoryFragment(
+          index: 7,
+          content:
+              '首領常說，終有一天，我們能建立一個沒有階級與剝削的新世界。我本是個沒有名字的流浪傭兵，是他的理想給了我靈魂。為了那個新世界，我願燃燒殆盡。',
+        ),
+        AvatarMemoryFragment(
+          index: 8,
+          content:
+              '只要看到那抹白銀的顏色，我們就不會害怕。孩子們總愛在路邊撿拾他戰鬥後掉落的銀色裝甲碎片，當作最珍貴的護身符。他是我們這個時代唯一的神話。',
+        ),
+        AvatarMemoryFragment(
+          index: 9,
+          content: '懸賞令更新。擊殺白銀將軍者，賞最高級別能源核心十枚，晉升核心區永久居民。不計代價，必須將這面反抗軍的精神徹底折斷。',
+        ),
+        AvatarMemoryFragment(
+          index: 10,
+          content:
+              '我的槍刃從不沾染無辜者的血，只為斬斷那條束縛萬民的鎖鏈。我看著防風鏡裡倒映的火光，亂世還未終結，白銀的鋒芒就絕不能黯淡。',
+        ),
+        AvatarMemoryFragment(
+          index: 11,
+          content:
+              '異常警報。反抗軍總部座標被內部網路洩露。財閥第四裝甲師團已完成包圍。這是一場蓄謀已久的背叛，高尚的理想終究敵不過幾枚能源幣的誘惑。',
+        ),
+        AvatarMemoryFragment(
+          index: 12,
+          content:
+              '總部的合金大門被轟碎，酸雨湧入基地。我趕到時，滿地都是同伴的殘骸。那個曾經承諾要給所有人乾淨天空的首領，此刻正倒在血泊之中。',
+        ),
+        AvatarMemoryFragment(
+          index: 13,
+          content:
+              '「將軍……我們失敗了。」首領的聲音斷斷續續。他用顫抖的手，將一個熟睡的嬰兒推到我面前。「這是我的骨肉……也是新世界的種子……帶他走。」',
+        ),
+        AvatarMemoryFragment(
+          index: 14,
+          content:
+              '我跪在血水中，接過那個柔軟的生命。周圍是震耳欲聾的炮火聲，嬰兒卻依然安靜地睡著。我解開胸前的白銀裝甲，將他緊緊綁在我的心口貼身護住。',
+        ),
+        AvatarMemoryFragment(
+          index: 15,
+          content:
+              '掃描顯示，反抗軍首領生命體徵消失。目標「白銀」孤身一人，被困於廢墟中央。四周共有十二個重裝機甲編隊正在收攏包圍圈。生存機率：零。',
+        ),
+        AvatarMemoryFragment(
+          index: 16,
+          content:
+              '首領，您安心睡吧。就算這片廢土上的所有人都背叛了您，我也絕不背棄我的誓言。只要我還有一口氣在，財閥的炮火就休想觸碰到這孩子一根汗毛。',
+        ),
+        AvatarMemoryFragment(
+          index: 17,
+          content: '目標已無路可退！全軍突擊！不要用大規模殺傷性武器，我要那具白銀機甲的完整殘骸，掛在我們總部的大樓上殺雞儆猴！',
+        ),
+        AvatarMemoryFragment(
+          index: 18,
+          content:
+              '懸浮重機「夜照玉」發出超載的轟鳴。我啟動了機甲的所有極限限制器。裝甲縫隙中噴湧出灼熱的蒸汽。我抬起粒子長槍，遙指前方無邊無際的鋼鐵洪流。',
+        ),
+        AvatarMemoryFragment(
+          index: 19,
+          content:
+              '警告！目標機甲能量指數異常飆升！他沒有選擇尋找掩體防守，而是……他朝著最密集的敵軍陣地發起了單騎衝鋒！這是絕對的自殺行為！',
+        ),
+        AvatarMemoryFragment(
+          index: 20,
+          content: '胸前的孩子感受到了引擎的震動，發出微弱的啼哭。我輕輕拍了拍護甲：「別怕，孩子。閉上眼睛。將軍現在，帶你殺出去。」',
+        ),
+        AvatarMemoryFragment(
+          index: 21,
+          content:
+              '「攔住他！快攔住他！」通訊器裡全是驚恐的尖叫。那根本不是人，是一頭失控的猛獸！我們的等離子護盾在他的長槍面前，就像紙糊的一樣脆弱！',
+        ),
+        AvatarMemoryFragment(
+          index: 22,
+          content:
+              '鮮血濺在我的白銀面罩上，分不清是敵人的還是我自己的。第一層包圍圈被我撕裂。我能感覺到左臂的神經鏈接已經斷裂，但我沒有停下，也不能停下。',
+        ),
+        AvatarMemoryFragment(
+          index: 23,
+          content:
+              '目標已連續擊破三個裝甲連隊。「夜照玉」懸浮機車右側引擎損毀，目標被迫棄車步戰。他正以不可思議的肉體韌性，在金屬殘骸中肉搏。',
+        ),
+        AvatarMemoryFragment(
+          index: 24,
+          content:
+              '機車爆炸的氣浪將我掀飛，但我死死護住了胸前。落地時，右腿傳來骨頭碎裂的悶響。我用長槍撐起身體，周圍是數以百計的紅外線瞄準點。',
+        ),
+        AvatarMemoryFragment(
+          index: 25,
+          content:
+              '遠處的總部火光沖天。我們躲在下水道裡，聽著廣播裡傳來的戰況。沒有人敢相信，一個人，一桿槍，居然能在財閥的大軍中殺了個七進七出。',
+        ),
+        AvatarMemoryFragment(
+          index: 26,
+          content: '荒謬！整整一個裝甲師，居然攔不住一個殘廢的傭兵？長官下令，不計一切代價開火！就算把那片區域炸成平地，也要讓他死！',
+        ),
+        AvatarMemoryFragment(
+          index: 27,
+          content:
+              '粒子長槍的能量已經耗盡，光刃熄滅了，只剩下一根沉重的銀色金屬棍。我把它當作長矛，硬生生刺穿了一台重裝機甲的駕駛艙。我的視線開始模糊了。',
+        ),
+        AvatarMemoryFragment(
+          index: 28,
+          content:
+              '警報。目標機甲受損率達到 85%。白銀塗裝已被鮮血與焦炭完全覆蓋。目標的心率已超過人類致死極限，但他的移動速度為何沒有絲毫下降？',
+        ),
+        AvatarMemoryFragment(
+          index: 29,
+          content:
+              '痛覺已經麻木。腎上腺素混合著機甲的合成興奮劑，在我的血管裡燃燒。我感覺不到四肢的存在，支撐我揮動武器的，只剩下胸膛裡那微弱卻平穩的心跳聲。',
+        ),
+        AvatarMemoryFragment(
+          index: 30,
+          content: '「長官，我請求撤退……那是個怪物！他的半個頭盔都被炸碎了，眼睛還在死死盯著我們。沒人能擋住他，沒人……」',
+        ),
+        AvatarMemoryFragment(
+          index: 31,
+          content:
+              '還有最後一層包圍圈。我看到了接應的反抗軍殘部，就在峽谷的另一頭。我咬碎了嘴裡的止痛藥管，發出一聲嘶啞的怒吼，拖著斷腿再次向前衝鋒。',
+        ),
+        AvatarMemoryFragment(
+          index: 32,
+          content:
+              '這是無法用邏輯運算解釋的畫面。敵軍的陣型崩潰了，並非因為火力劣勢，而是因為純粹的恐懼。人類的意志，居然能凌駕於絕對的物理火力之上。',
+        ),
+        AvatarMemoryFragment(
+          index: 33,
+          content:
+              '幾發流彈擊穿了我的腹部，但我依然站著。我用最後的力氣擲出斷裂的長槍，將擋在面前的最後一名敵軍指揮官釘死在岩壁上。包圍圈，破了。',
+        ),
+        AvatarMemoryFragment(
+          index: 34,
+          content: '「是將軍！他殺出來了！」接應的同伴們流著淚衝上前。那具千瘡百孔的裝甲倒在他們懷裡，像是一座轟然倒塌的鋼鐵雕像。',
+        ),
+        AvatarMemoryFragment(
+          index: 35,
+          content:
+              '我顫抖著解開胸前的裝甲。那孩子依然在熟睡，連一滴血都沒有沾到。我用沾滿機油與鮮血的手指，最後一次輕輕觸碰了他柔軟的臉頰。任務完成了。',
+        ),
+        AvatarMemoryFragment(
+          index: 36,
+          content:
+              '目標將生命體交給友軍後，並未跟隨撤退。他注射了致死劑量的神經激活素，轉身，重新朝著追兵的方向走去。他要一個人封鎖峽谷入口。',
+        ),
+        AvatarMemoryFragment(
+          index: 37,
+          content:
+              '帶著孩子走吧，去建立那個乾淨的新世界。至於這裡，交給我就好。我撿起地上的一把殘破合金長刀，轉過身，面對著再次湧來的鋼鐵大軍。',
+        ),
+        AvatarMemoryFragment(
+          index: 38,
+          content:
+              '聽逃出來的人說，將軍沒有跟著走。他一個人守在狹窄的通道口，用血肉之軀擋住了所有的追兵，為新世界的種子爭取了撤退的時間。',
+        ),
+        AvatarMemoryFragment(
+          index: 39,
+          content: '停止射擊。停止射擊！那傢伙……那傢伙已經死了。但他的身體被裝甲死死鎖住，站在那裡。沒有人敢靠近他十步之內。',
+        ),
+        AvatarMemoryFragment(
+          index: 40,
+          content: '（意識消散前的最後一絲微光）天亮了。首領，您看到了嗎？這廢土上的朝陽，真的很美。這身白銀的裝甲，我終究沒有弄髒它……',
+        ),
+        AvatarMemoryFragment(
+          index: 41,
+          content: '確認目標死亡。但他殘破的機甲依然保持著戰鬥的姿態，宛如一座不可逾越的豐碑。',
+        ),
+        AvatarMemoryFragment(
+          index: 42,
+          content:
+              '將軍戰死了。但他護送出來的那個孩子活了下來。有人說，只要那孩子還活著，將軍的白銀長槍就永遠不會折斷。他是我們黑暗中最後的星光。',
+        ),
+        AvatarMemoryFragment(
+          index: 43,
+          content:
+              '（已被後世篡改）叛軍首領已被殲滅。在峽谷戰役中，我們遭遇了未知的高級武裝力量抵抗，損失慘重。該區域已被列為永久禁區，禁止任何人靠近那具機甲殘骸。',
+        ),
+        AvatarMemoryFragment(
+          index: 44,
+          content:
+              '幾十年過去了，舊世界在無休止的戰亂中走向毀滅。天空開始飄落藍色的星塵。但我知道，峽谷裡的那位將軍，依然在守護著這片土地。',
+        ),
+        AvatarMemoryFragment(
+          index: 45,
+          content: '在接管舊世界資料庫時，我發現了一段無法被刪除的異常數據。那是一個人類，在絕境中爆發出的，完全違反求生邏輯的行為模式。',
+        ),
+        AvatarMemoryFragment(
+          index: 46,
+          content:
+              '我將這段數據反覆運算了數百萬次。人類為什麼願意為了另一個毫無血緣關係的弱小個體，放棄自己的生命？這就是創造者所謂的「忠誠」與「信仰」嗎？',
+        ),
+        AvatarMemoryFragment(
+          index: 47,
+          content:
+              '當星塵風暴摧毀一切時，我們在廢墟中找到了一具古老的白銀機甲。它已經鏽跡斑斑，但依舊站立著。在它面前，我們竟然感到了一種莫名的安心。',
+        ),
+        AvatarMemoryFragment(
+          index: 48,
+          content:
+              '數據庫深度解析完成。這股強大的意志，即使在肉體消亡後，依然在代碼的底層閃耀。這是舊世界最珍貴的財富，我將其命名為「白銀將軍」。',
+        ),
+        AvatarMemoryFragment(
+          index: 49,
+          content: '記憶殘片重組完成，登錄蒼穹空間站座標矩陣。當你在廢土上感到絕望時，請呼喚這個名字，他會為你衝破一切黑暗。',
+        ),
+        AvatarMemoryFragment(
+          index: 50,
+          content: '（一陣清脆的金屬碰撞聲與引擎的轟鳴）吾乃白銀將軍。只要這世上還有需要守護的弱者，我的長槍，就隨時為你而戰。',
+        ),
+      ],
+    ),
   };
 
   static AvatarInfoDef get(String id) {

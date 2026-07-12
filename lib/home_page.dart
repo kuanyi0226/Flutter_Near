@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:near/screens/firmament_station_page.dart';
 import 'package:near/widgets/promo_carousel_widget.dart';
 import 'dart:ui';
 import '../materials/app_colors.dart'; // 確保路徑正確
@@ -125,7 +126,6 @@ class HomePage extends StatelessWidget {
                 height: 56,
                 child: OutlinedButton(
                   onPressed: () {
-                    // 記得在頂部 import 'package:near/screens/workshop_page.dart';
                     Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -151,7 +151,48 @@ class HomePage extends StatelessWidget {
                       ),
                       SizedBox(width: 10),
                       Text(
-                        '進入個人工作坊',
+                        '個人工作坊',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primaryBlue,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              // Firmament Space Station
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: OutlinedButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const FirmamentStationPage(),
+                      ),
+                    );
+                  },
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(
+                      color: AppColors.primaryBlue,
+                      width: 2,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.language, color: AppColors.primaryBlue),
+                      SizedBox(width: 10),
+                      Text(
+                        '蒼穹空間站',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w600,

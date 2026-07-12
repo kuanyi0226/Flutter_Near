@@ -1,0 +1,924 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'dart:ui';
+import '../../services/firmament_service.dart';
+import '../../services/avatar_service.dart';
+import '../../materials/app_data.dart';
+// 🌟 引入 AvatarProjectionWidget
+import '../../widgets/avatar_projection_widget.dart';
+
+class ValhallaPage extends StatefulWidget {
+  const ValhallaPage({super.key});
+
+  @override
+  State<ValhallaPage> createState() => _ValhallaPageState();
+}
+
+class _ValhallaPageState extends State<ValhallaPage>
+    with TickerProviderStateMixin {
+  List<ValhallaBanner> _banners = [];
+  int _selectedBannerIndex = 0;
+  bool _isLoading = true;
+  bool _isPulling = false;
+
+  StreamSubscription<DocumentSnapshot>? _goldSubscription;
+  StreamSubscription<List<ValhallaBanner>>? _bannerSubscription;
+  Timer? _countdownTimer;
+  int _currentGold = 0;
+
+  // 🌟 常駐池看板英靈輪替：每 3 秒切換到下一位常駐英靈
+  Timer? _standardRotationTimer;
+  int _standardAvatarIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenToBanners();
+    _listenToGoldBalance();
+
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (mounted) setState(() {});
+    });
+
+    _standardRotationTimer = Timer.periodic(const Duration(seconds: 3), (
+      timer,
+    ) {
+      if (mounted) {
+        setState(() {
+          _standardAvatarIndex++;
+        });
+      }
+    });
+  }
+
+  void _listenToBanners() {
+    _bannerSubscription = ValhallaService.streamActiveBanners().listen((
+      banners,
+    ) {
+      if (mounted) {
+        setState(() {
+          _banners = banners;
+          if (_selectedBannerIndex >= _banners.length) {
+            _selectedBannerIndex = 0;
+          }
+          _isLoading = false;
+        });
+      }
+    });
+  }
+
+  void _listenToGoldBalance() {
+    final uid = AppData.stationUser?.uid;
+    if (uid != null) {
+      _goldSubscription = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .snapshots()
+          .listen((snapshot) {
+            if (snapshot.exists && mounted) {
+              setState(() {
+                _currentGold = snapshot.data()?['old_world_gold'] ?? 0;
+              });
+            }
+          });
+    }
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    _standardRotationTimer?.cancel();
+    _bannerSubscription?.cancel();
+    _goldSubscription?.cancel();
+    super.dispose();
+  }
+
+  void _handlePull(int times) async {
+    if (_currentGold < times * 5) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('舊世金餘額不足')));
+      return;
+    }
+
+    setState(() => _isPulling = true);
+
+    try {
+      final results = await ValhallaService.performGachaPull(
+        _banners[_selectedBannerIndex],
+        times,
+      );
+
+      if (mounted) {
+        _showPullResultAnimation(results);
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _isPulling = false);
+    }
+  }
+
+  void _showRatesDialog() {
+    final banner = _banners[_selectedBannerIndex];
+
+    String limitedRateStr = "";
+    String standardRateStr = "";
+
+    if (banner.isLimited) {
+      double lRate = banner.limitedIds.isNotEmpty
+          ? (50.0 / banner.limitedIds.length)
+          : 0;
+      double sRate = banner.standardIds.isNotEmpty
+          ? (50.0 / banner.standardIds.length)
+          : 0;
+      limitedRateStr = "${lRate.toStringAsFixed(2)}%";
+      standardRateStr = "${sRate.toStringAsFixed(2)}%";
+    } else {
+      double sRate = banner.standardIds.isNotEmpty
+          ? (100.0 / banner.standardIds.length)
+          : 0;
+      standardRateStr = "${sRate.toStringAsFixed(2)}%";
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0F172A),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Colors.cyanAccent, width: 1),
+        ),
+        title: const Text('轉譯機率', style: TextStyle(color: Colors.amber)),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (banner.isLimited) ...[
+                const Text(
+                  '【限定英靈】',
+                  style: TextStyle(
+                    color: Colors.amber,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ...banner.limitedIds.map(
+                  (id) => Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        AvatarService.getAvatarInfo(id).nameZh,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      Text(
+                        limitedRateStr,
+                        style: const TextStyle(color: Colors.amber),
+                      ),
+                    ],
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    '※ 每轉譯 5 次，必定獲得未收集之限定英靈殘片',
+                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                  ),
+                ),
+                const Divider(color: Colors.white24),
+              ],
+              // Text(
+              //   '【常駐英靈】',
+              //   style: const TextStyle(
+              //     color: Colors.cyanAccent,
+              //     fontWeight: FontWeight.bold,
+              //   ),
+              // ),
+              // const SizedBox(height: 6),
+              ...banner.standardIds.map(
+                (id) => Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      AvatarService.getAvatarInfo(id).nameZh,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    Text(
+                      standardRateStr,
+                      style: const TextStyle(color: Colors.cyanAccent),
+                    ),
+                  ],
+                ),
+              ),
+              if (!banner.isLimited) ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    '※ 每轉譯 5 次，必定獲得未收集之英靈殘片',
+                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showPullResultAnimation(List<Map<String, dynamic>> results) {
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: false,
+      transitionDuration: const Duration(milliseconds: 600),
+      pageBuilder: (context, animation, secondaryAnimation) {
+        return FadeTransition(
+          opacity: animation,
+          child: _GachaResultOverlay(results: results),
+        );
+      },
+    );
+  }
+
+  // 🌟 更新的倒數計時器：大於1天只顯示天數，避免擋臉
+  Widget _buildCountdownTimer(DateTime endTime) {
+    Duration diff = endTime.difference(DateTime.now());
+    if (diff.isNegative) diff = Duration.zero;
+
+    int days = diff.inDays;
+    int hours = diff.inHours.remainder(24);
+    int minutes = diff.inMinutes.remainder(60);
+    int seconds = diff.inSeconds.remainder(60);
+
+    String timeDisplay;
+    if (days >= 1) {
+      timeDisplay = '剩餘時間: $days天';
+    } else {
+      timeDisplay = '剩餘時間: $hours小時 $minutes分 $seconds秒';
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.6), // 加深背景讓字體更清晰
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.amber.withOpacity(0.5)),
+      ),
+      child: Text(
+        timeDisplay,
+        style: const TextStyle(
+          color: Colors.amberAccent,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading || _banners.isEmpty) {
+      return const Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(child: CircularProgressIndicator(color: Colors.amber)),
+      );
+    }
+
+    final activeBanner = _banners[_selectedBannerIndex];
+
+    String featuredAvatarId;
+    if (activeBanner.isLimited && activeBanner.limitedIds.isNotEmpty) {
+      // 限定池：看板固定顯示 rate-up 的限定英靈，不輪替。
+      featuredAvatarId = activeBanner.limitedIds.first;
+    } else if (activeBanner.standardIds.isNotEmpty) {
+      // 常駐池：每 3 秒（由 _standardRotationTimer 驅動）輪替到下一位常駐英靈。
+      final int idx = _standardAvatarIndex % activeBanner.standardIds.length;
+      featuredAvatarId = activeBanner.standardIds[idx];
+    } else {
+      featuredAvatarId = '';
+    }
+
+    final featuredAvatarInfo = AvatarService.getAvatarInfo(featuredAvatarId);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF050B14),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(0.5, -0.2),
+                  radius: 1.0,
+                  colors: [
+                    // 這裡改用 featuredAvatarInfo.color，並給予 0.35 的透明度製造史詩感光暈
+                    featuredAvatarInfo.color.withOpacity(0.35),
+                    const Color(0xFF050B14),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16.0,
+                    vertical: 8.0,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        icon: const Icon(
+                          Icons.arrow_back_ios_new,
+                          color: Colors.white,
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          border: Border.all(
+                            color: Colors.amber.withOpacity(0.5),
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.toll,
+                              color: Colors.amber,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '$_currentGold',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                Expanded(
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 100,
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: ListView.builder(
+                          itemCount: _banners.length,
+                          itemBuilder: (context, index) {
+                            final isSelected = index == _selectedBannerIndex;
+                            return GestureDetector(
+                              onTap: () =>
+                                  setState(() => _selectedBannerIndex = index),
+                              child: Container(
+                                margin: const EdgeInsets.only(
+                                  bottom: 12,
+                                  left: 8,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                  horizontal: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? Colors.white.withOpacity(0.15)
+                                      : Colors.transparent,
+                                  border: isSelected
+                                      ? const Border(
+                                          left: BorderSide(
+                                            color: Colors.cyanAccent,
+                                            width: 4,
+                                          ),
+                                        )
+                                      : null,
+                                  borderRadius: const BorderRadius.only(
+                                    topLeft: Radius.circular(8),
+                                    bottomLeft: Radius.circular(8),
+                                  ),
+                                ),
+                                child: Text(
+                                  _banners[index].name,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: isSelected
+                                        ? Colors.cyanAccent
+                                        : Colors.white54,
+                                    fontWeight: isSelected
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+
+                      Expanded(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // 🌟 改用 AvatarProjectionWidget 作為大看板
+                            Positioned(
+                              right: -20, // 微調位置使其更置中且不擁擠
+                              bottom: 0,
+                              top: 20,
+                              child: IgnorePointer(
+                                // 防止動畫物件阻擋手勢操作
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 600),
+                                  transitionBuilder: (child, animation) {
+                                    return FadeTransition(
+                                      opacity: animation,
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(
+                                          begin: 0.94,
+                                          end: 1.0,
+                                        ).animate(animation),
+                                        child: child,
+                                      ),
+                                    );
+                                  },
+                                  // key 依英靈 id 而變 -- 常駐池每 3 秒換一位時
+                                  // 會觸發 AnimatedSwitcher 的交叉淡入淡出。
+                                  child: AvatarProjectionWidget(
+                                    key: ValueKey(featuredAvatarId),
+                                    imagePath: featuredAvatarInfo.imagePath,
+                                    themeColor: featuredAvatarInfo.color,
+                                    width:
+                                        MediaQuery.of(context).size.width * 0.7,
+                                    height:
+                                        MediaQuery.of(context).size.height *
+                                        0.65,
+                                    showSparks: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // 🌟 加入寬度限制的文字區塊，防止擋住英靈的臉
+                            Positioned(
+                              left: 10,
+                              top: 40,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 180,
+                                ), // 限制最大寬度
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      activeBanner.isLimited
+                                          ? 'EVENT PULL'
+                                          : 'STANDARD PULL',
+                                      style: TextStyle(
+                                        color: activeBanner.isLimited
+                                            ? Colors.amber
+                                            : Colors.cyan,
+                                        letterSpacing: 3,
+                                        fontSize: 10,
+                                      ),
+                                    ),
+                                    Text(
+                                      activeBanner.name,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w900,
+                                        shadows: [
+                                          Shadow(
+                                            blurRadius: 10,
+                                            color: Colors.black,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (activeBanner.isLimited &&
+                                        activeBanner.endTime != null)
+                                      _buildCountdownTimer(
+                                        activeBanner.endTime!,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                Container(
+                  padding: const EdgeInsets.only(
+                    bottom: 40,
+                    top: 20,
+                    left: 16,
+                    right: 16,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [
+                        Colors.black.withOpacity(0.8),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      IconButton(
+                        onPressed: _showRatesDialog,
+                        icon: const Icon(
+                          Icons.info_outline,
+                          color: Colors.white70,
+                        ),
+                        tooltip: '詳細機率',
+                      ),
+                      _buildPullButton('轉譯 1 次', 5, () => _handlePull(1)),
+                      _buildPullButton(
+                        '轉譯 10 次',
+                        50,
+                        () => _handlePull(10),
+                        isHighlighted: true,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          if (_isPulling)
+            Container(
+              color: Colors.black87,
+              child: const Center(
+                child: CircularProgressIndicator(color: Colors.amber),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPullButton(
+    String title,
+    int cost,
+    VoidCallback onTap, {
+    bool isHighlighted = false,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+        decoration: BoxDecoration(
+          color: isHighlighted ? Colors.white : const Color(0xFF1E293B),
+          borderRadius: BorderRadius.circular(30),
+          boxShadow: isHighlighted
+              ? [
+                  BoxShadow(
+                    color: Colors.amber.withOpacity(0.5),
+                    blurRadius: 15,
+                    spreadRadius: 2,
+                  ),
+                ]
+              : [],
+          border: Border.all(
+            color: isHighlighted ? Colors.amber : Colors.white30,
+            width: 2,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                color: isHighlighted ? Colors.black : Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(
+                  Icons.toll,
+                  color: isHighlighted ? Colors.orange[800] : Colors.amber,
+                  size: 14,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  'x $cost',
+                  style: TextStyle(
+                    color: isHighlighted ? Colors.black87 : Colors.white70,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GachaResultOverlay extends StatefulWidget {
+  final List<Map<String, dynamic>> results;
+  const _GachaResultOverlay({required this.results});
+
+  @override
+  State<_GachaResultOverlay> createState() => _GachaResultOverlayState();
+}
+
+class _GachaResultOverlayState extends State<_GachaResultOverlay>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _animationController;
+
+  @override
+  void initState() {
+    super.initState();
+    _animationController = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: 300 + (widget.results.length * 150)),
+    );
+    _animationController.forward();
+  }
+
+  @override
+  void dispose() {
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  Widget _buildAnimatedCard(int index) {
+    final result = widget.results[index];
+    final bool isEpic = result['isEpic'];
+    final String avatarId = result['avatarId'];
+    final int fragmentId = result['fragmentId'];
+
+    final double delay =
+        (index * 150) / _animationController.duration!.inMilliseconds;
+    final double slideEnd = (delay + 0.3).clamp(0.0, 1.0);
+
+    final Animation<double> fadeAnimation = Tween<double>(begin: 0.0, end: 1.0)
+        .animate(
+          CurvedAnimation(
+            parent: _animationController,
+            curve: Interval(delay, slideEnd, curve: Curves.easeOut),
+          ),
+        );
+
+    final Animation<Offset> slideAnimation =
+        Tween<Offset>(begin: const Offset(0.3, 0), end: Offset.zero).animate(
+          CurvedAnimation(
+            parent: _animationController,
+            curve: Interval(delay, slideEnd, curve: Curves.easeOutQuart),
+          ),
+        );
+
+    return SlideTransition(
+      position: slideAnimation,
+      child: FadeTransition(
+        opacity: fadeAnimation,
+        child: _buildBannerCard(avatarId, fragmentId, isEpic),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget contentLayout;
+    if (widget.results.length == 1) {
+      contentLayout = Center(child: _buildAnimatedCard(0));
+    } else {
+      contentLayout = SizedBox(
+        height: 320,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(widget.results.length, (index) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 12.0),
+                child: _buildAnimatedCard(index),
+              );
+            }),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.black.withOpacity(0.95),
+      body: Stack(
+        children: [
+          Positioned.fill(child: CustomPaint(painter: _StarryPainter())),
+          SafeArea(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 50),
+                  child: Text(
+                    '靈魂的共鳴已確立',
+                    style: TextStyle(
+                      color: Colors.amber,
+                      fontSize: 24,
+                      letterSpacing: 8,
+                      fontWeight: FontWeight.w300,
+                    ),
+                  ),
+                ),
+                contentLayout,
+              ],
+            ),
+          ),
+          Positioned(
+            top: 40,
+            right: 20,
+            child: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white, size: 30),
+              onPressed: () => Navigator.pop(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBannerCard(String avatarId, int fragmentId, bool isEpic) {
+    final avatarInfo = AvatarService.getAvatarInfo(avatarId);
+
+    return Container(
+      width: 130,
+      height: 320,
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A0F1C),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isEpic ? Colors.amber : Colors.cyan.withOpacity(0.2),
+          width: isEpic ? 2 : 1,
+        ),
+        boxShadow: isEpic
+            ? [
+                BoxShadow(
+                  color: Colors.amber.withOpacity(0.4),
+                  blurRadius: 20,
+                  spreadRadius: -5,
+                ),
+              ]
+            : [],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(7),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: isEpic
+                      ? [Colors.amber.withOpacity(0.2), Colors.transparent]
+                      : [Colors.cyan.withOpacity(0.05), Colors.transparent],
+                  stops: const [0.0, 0.4],
+                ),
+              ),
+            ),
+            Positioned(
+              top: 10,
+              left: -15,
+              right: -15,
+              bottom: 60,
+              child: Image.asset(
+                avatarInfo.imagePath,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) => Icon(
+                  Icons.person,
+                  size: 80,
+                  color: isEpic
+                      ? Colors.amber.withOpacity(0.5)
+                      : Colors.white24,
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: 80,
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Colors.black87, Colors.black],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 16,
+              left: 8,
+              right: 8,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    avatarInfo.nameZh,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isEpic ? Colors.amber : Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.0,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isEpic
+                          ? Colors.amber.withOpacity(0.15)
+                          : Colors.cyan.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: isEpic
+                            ? Colors.amber.withOpacity(0.3)
+                            : Colors.cyan.withOpacity(0.2),
+                      ),
+                    ),
+                    child: Text(
+                      '碎片 #$fragmentId',
+                      style: TextStyle(
+                        color: isEpic ? Colors.amberAccent : Colors.cyanAccent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StarryPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = Colors.white.withOpacity(0.3);
+    final random = Random(42);
+    for (int i = 0; i < 150; i++) {
+      canvas.drawCircle(
+        Offset(
+          random.nextDouble() * size.width,
+          random.nextDouble() * size.height,
+        ),
+        random.nextDouble() * 1.5,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}

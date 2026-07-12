@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:geolocator/geolocator.dart';
 import '../classes/station.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import '../materials/app_data.dart';
 
 /// Station data provider loaded from JSON assets.
 class StationService {
@@ -102,6 +104,31 @@ class StationService {
     } catch (e) {
       debugPrint("Error finding station by ID: $e");
       return null;
+    }
+  }
+
+  static Future<void> trackStationVisit(String stationId) async {
+    try {
+      // 確保使用者已登入
+      final uid = AppData.stationUser?.uid;
+      if (uid == null) return;
+
+      // 建立目標 document 的參考路徑 (users/{uid}/history/station_history)
+      final docRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('history')
+          .doc('station_history');
+
+      // 使用 arrayUnion，如果該 map {'id': stationId} 已經存在，Firebase 就不會重複新增
+      // 使用 SetOptions(merge: true) 確保 document 不存在時會自動建立
+      await docRef.set({
+        'station list of map': FieldValue.arrayUnion([
+          {'id': stationId},
+        ]),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint("Error tracking station visit: $e");
     }
   }
 }
