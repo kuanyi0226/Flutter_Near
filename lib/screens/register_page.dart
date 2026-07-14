@@ -78,73 +78,170 @@ class _RegisterPageState extends State<RegisterPage> {
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
+    // 💡 建立符合設計規範的統一輸入框樣式
+    InputDecoration _buildInputDecoration(String labelText) {
+      return InputDecoration(
+        labelText: labelText,
+        labelStyle: const TextStyle(color: AppColors.bodyText),
+        floatingLabelStyle: const TextStyle(color: AppColors.primaryBlue),
+        filled: true,
+        fillColor: AppColors.cardBackground, // 💡 使用卡片背景色作為填充
+        counterStyle: const TextStyle(color: AppColors.bodyText),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16.0), // 💡 採用溫馨的 16.0 圓角
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16.0),
+          borderSide: const BorderSide(color: Colors.transparent),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16.0),
+          borderSide: const BorderSide(
+            color: AppColors.primaryBlue,
+            width: 1.5,
+          ),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 20.0,
+          vertical: 18.0,
+        ),
+      );
+    }
+
     return Scaffold(
-      backgroundColor: AppColors.backgroundIvory,
-      resizeToAvoidBottomInset: true, // 讓 Scaffold 幫你騰出鍵盤空間
+      backgroundColor: AppColors.backgroundDark, // 💡 修改為高質感深色背景
+      resizeToAvoidBottomInset: true, // 保持原有邏輯：讓 Scaffold 幫你騰出鍵盤空間
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + bottomInset),
+              padding: EdgeInsets.fromLTRB(
+                24,
+                24,
+                24,
+                24 + bottomInset,
+              ), // 💡 修改為規範的 24 邊距
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 💡 優雅的文字包裝
                     MyText.heroTitle('建立你的Near身份'),
-                    const SizedBox(height: 6),
-                    MyText.subtitle('若您有個資疑慮，也可以使用假的資料註冊哦！'),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 10),
+                    const Text(
+                      '若您有個資疑慮，也可以使用假的資料註冊哦！',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: AppColors.bodyText,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 32),
 
                     TextField(
                       controller: _nameC,
                       maxLength: 10,
-                      decoration: const InputDecoration(labelText: '暱稱'),
+                      style: const TextStyle(color: AppColors.titleText),
+                      decoration: _buildInputDecoration('暱稱'),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16), // 💡 採用設計規範中的元件間距 (16.0)
                     TextField(
                       controller: _emailC,
                       keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(labelText: 'Email'),
+                      style: const TextStyle(color: AppColors.titleText),
+                      decoration: _buildInputDecoration('Email'),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     TextField(
                       controller: _passwordC,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: '密碼'),
+                      style: const TextStyle(color: AppColors.titleText),
+                      decoration: _buildInputDecoration('密碼'),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     TextField(
                       controller: _confirmPasswordC,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: '確認密碼'),
+                      style: const TextStyle(color: AppColors.titleText),
+                      decoration: _buildInputDecoration('確認密碼'),
                     ),
 
-                    const SizedBox(height: 20),
-                    SizedBox(
+                    const SizedBox(height: 32),
+
+                    // 💡 按鈕區塊加上科技藍微光 (Glow Shadow)
+                    Container(
                       width: double.infinity,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16.0),
+                        boxShadow: _loading
+                            ? null
+                            : const [
+                                BoxShadow(
+                                  color: AppColors.glowShadow,
+                                  blurRadius: 16.0,
+                                  offset: Offset(0, 4),
+                                ),
+                              ],
+                      ),
                       child: ElevatedButton(
                         onPressed: _loading ? null : _handleRegister,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primaryBlue,
+                          foregroundColor:
+                              AppColors.backgroundDark, // 💡 高對比反白文字
+                          disabledBackgroundColor: AppColors.primaryBlue
+                              .withOpacity(0.3),
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16.0),
+                          ),
+                        ),
                         child: _loading
                             ? const SizedBox(
-                                height: 18,
-                                width: 18,
+                                height: 20,
+                                width: 20,
                                 child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                                  strokeWidth: 2.5,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    AppColors.primaryBlue,
+                                  ), // 💡 與背景完美契合
                                 ),
                               )
-                            : const Text('完成註冊'),
+                            : const Text(
+                                '完成註冊',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                       ),
                     ),
 
-                    const SizedBox(height: 24), // ⬅️ 取代原本的 Spacer()
+                    const SizedBox(height: 24), // ⬅️ 保持原有元件結構
 
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Text('已經有帳號了？'),
+                        const Text(
+                          '已經有帳號了？',
+                          style: TextStyle(
+                            color: AppColors.bodyText,
+                            fontSize: 15,
+                          ),
+                        ),
                         TextButton(
                           onPressed: _loading ? null : widget.onTapToggle,
+                          style: TextButton.styleFrom(
+                            foregroundColor:
+                                AppColors.accentPink, // 💡 採用溫馨粉橘色作為切換連結
+                            textStyle: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                           child: const Text('返回登入'),
                         ),
                       ],

@@ -29,6 +29,33 @@ class _ProfilePageState extends State<ProfilePage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  // 💡 建立符合設計規範的統一輸入框樣式
+  InputDecoration _buildInputDecoration(String hintText) {
+    return InputDecoration(
+      hintText: hintText,
+      hintStyle: const TextStyle(color: AppColors.bodyText),
+      filled: true,
+      fillColor: AppColors.backgroundDark, // 💡 使用較深背景突出輸入框[cite: 26, 27]
+      counterStyle: const TextStyle(color: AppColors.bodyText),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16.0), // 💡 採用溫馨的 16.0 圓角[cite: 26]
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16.0),
+        borderSide: const BorderSide(color: Colors.transparent),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16.0),
+        borderSide: const BorderSide(color: AppColors.primaryBlue, width: 1.5),
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 16.0,
+        vertical: 14.0,
+      ),
+    );
+  }
+
   Future<void> _handleEditName() async {
     final user = AppData.stationUser;
     if (user == null) return;
@@ -39,25 +66,49 @@ class _ProfilePageState extends State<ProfilePage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('修改暱稱'),
+          backgroundColor:
+              AppColors.cardBackground, // 💡 套用設計規範深色材質[cite: 26, 27]
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20.0),
+          ), // 💡 統一圓角[cite: 26]
+          title: const Text(
+            '修改暱稱',
+            style: TextStyle(
+              color: AppColors.titleText,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           content: TextField(
             controller: nameController,
-            decoration: const InputDecoration(hintText: '輸入新的暱稱'),
+            style: const TextStyle(color: AppColors.titleText),
+            decoration: _buildInputDecoration('輸入新的暱稱'),
             autofocus: true,
             maxLength: 15,
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('取消', style: TextStyle(color: Colors.grey)),
+              child: const Text(
+                '取消',
+                style: TextStyle(color: AppColors.bodyText),
+              ), // 💡 採用內文灰[cite: 27]
             ),
             ElevatedButton(
               onPressed: () =>
                   Navigator.of(context).pop(nameController.text.trim()),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primaryBlue,
+                foregroundColor:
+                    AppColors.backgroundDark, // 💡 高對比反白文字[cite: 27]
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12.0),
+                ),
+                elevation: 0,
               ),
-              child: const Text('儲存', style: TextStyle(color: Colors.white)),
+              child: const Text(
+                '儲存',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ],
         );
@@ -150,7 +201,18 @@ class _ProfilePageState extends State<ProfilePage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('選擇稱號'),
+          backgroundColor:
+              AppColors.cardBackground, // 💡 套用設計規範深色材質[cite: 26, 27]
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20.0),
+          ), // 💡 統一圓角[cite: 26]
+          title: const Text(
+            '選擇稱號',
+            style: TextStyle(
+              color: AppColors.titleText,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           content: SizedBox(
             width: double.maxFinite,
             child: ListView.builder(
@@ -253,7 +315,10 @@ class _ProfilePageState extends State<ProfilePage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('取消', style: TextStyle(color: Colors.grey)),
+              child: const Text(
+                '取消',
+                style: TextStyle(color: AppColors.bodyText),
+              ), // 💡 採用內文灰[cite: 27]
             ),
           ],
         );
@@ -286,7 +351,18 @@ class _ProfilePageState extends State<ProfilePage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('選擇英靈投影'),
+          backgroundColor:
+              AppColors.cardBackground, // 💡 套用設計規範深色材質[cite: 26, 27]
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20.0),
+          ), // 💡 統一圓角[cite: 26]
+          title: const Text(
+            '選擇英靈投影',
+            style: TextStyle(
+              color: AppColors.titleText,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           content: SizedBox(
             width: double.maxFinite,
             child: ListView.builder(
@@ -401,7 +477,10 @@ class _ProfilePageState extends State<ProfilePage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('取消', style: TextStyle(color: Colors.grey)),
+              child: const Text(
+                '取消',
+                style: TextStyle(color: AppColors.bodyText),
+              ), // 💡 採用內文灰[cite: 27]
             ),
           ],
         );
@@ -456,29 +535,32 @@ class _ProfilePageState extends State<ProfilePage> {
 
         return Scaffold(
           backgroundColor: _isFocusMode
-              ? const Color(0xFF050A0E)
-              : AppColors.backgroundIvory,
+              ? const Color(0xFF0A0A0F) // 💡 聚焦模式採用沉浸科技深邃黑[cite: 26]
+              : AppColors.backgroundDark, // 💡 修改為高質感深色背景[cite: 26]
           appBar: _isFocusMode
               ? null
               : AppBar(
-                  backgroundColor: AppColors.backgroundIvory,
+                  backgroundColor:
+                      AppColors.backgroundDark, // 💡 採用深色背景[cite: 26]
                   elevation: 0,
                   centerTitle: true,
                   title: const Text(
                     '用戶中心',
                     style: TextStyle(
-                      color: AppColors.titleText,
+                      color: AppColors.titleText, // 💡 採用珍珠白[cite: 27]
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  iconTheme: const IconThemeData(color: AppColors.titleText),
+                  iconTheme: const IconThemeData(
+                    color: AppColors.titleText,
+                  ), // 💡 採用珍珠白圖示[cite: 27]
                   actions: [
                     if (currentAvatarDef != null)
                       IconButton(
                         icon: const Icon(
                           Icons.zoom_out_map_rounded,
-                          color: AppColors.primaryBlue,
+                          color: AppColors.primaryBlue, // 💡 採用科技藍[cite: 27]
                         ),
                         tooltip: '欣賞英靈投影',
                         onPressed: () {
@@ -524,13 +606,15 @@ class _ProfilePageState extends State<ProfilePage> {
                   opacity: _isFocusMode ? 0.0 : 1.0,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
+                      horizontal: 24, // 💡 採用設計規範寬鬆 24 邊距[cite: 26]
                       vertical: 16,
                     ),
                     child: Column(
                       children: [
                         _buildProfileHeader(context, user, titles, callSign),
-                        const SizedBox(height: 24),
+                        const SizedBox(
+                          height: 24,
+                        ), // 💡 採用 major sections 間距[cite: 26]
                         _buildWalletCard(user),
                         const SizedBox(height: 24),
                         // 🌟 把整個 currentAvatars 陣列傳進去供選單操作
@@ -568,10 +652,12 @@ class _ProfilePageState extends State<ProfilePage> {
 
               if (_isLoading)
                 Container(
-                  color: Colors.black.withValues(alpha: 0.3),
+                  color: Colors.black.withOpacity(0.5), // 💡 加強深色遮罩效果
                   child: const Center(
                     child: CircularProgressIndicator(
-                      color: AppColors.primaryBlue,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        AppColors.primaryBlue,
+                      ), // 💡 統一科技藍[cite: 27]
                     ),
                   ),
                 ),
@@ -609,7 +695,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 width: 100,
                 height: 100,
                 decoration: BoxDecoration(
-                  color: AppColors.primaryBlue.withValues(alpha: 0.1),
+                  color: AppColors.primaryBlue.withOpacity(0.12), // 💡 採用半透明科技藍
                   shape: BoxShape.circle,
                   image: user.imgUrl != null && user.imgUrl!.isNotEmpty
                       ? DecorationImage(
@@ -628,15 +714,20 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               Container(
                 padding: const EdgeInsets.all(6),
+                // 💡 修正：移除 BoxDecoration 前面的 const 關鍵字
                 decoration: BoxDecoration(
-                  color: AppColors.primaryBlue,
+                  color: AppColors.primaryBlue, // 💡 採用科技藍[cite: 27]
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
+                  // 💡 修正：將 BorderSide 替換為 Border.all
+                  border: Border.all(
+                    color: AppColors.backgroundDark,
+                    width: 2,
+                  ), // 💡 邊框改為深色背景，減少突兀白[cite: 26]
                 ),
                 child: const Icon(
                   Icons.camera_alt_rounded,
                   size: 16,
-                  color: Colors.white,
+                  color: AppColors.backgroundDark, // 💡 高對比反白[cite: 27]
                 ),
               ),
             ],
@@ -648,7 +739,7 @@ class _ProfilePageState extends State<ProfilePage> {
           style: const TextStyle(
             fontSize: 24,
             fontWeight: FontWeight.bold,
-            color: AppColors.titleText,
+            color: AppColors.titleText, // 💡 採用珍珠白[cite: 27]
           ),
         ),
         const SizedBox(height: 8),
@@ -657,11 +748,9 @@ class _ProfilePageState extends State<ProfilePage> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           margin: const EdgeInsets.only(bottom: 12),
           decoration: BoxDecoration(
-            color: AppColors.primaryBlue.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: AppColors.primaryBlue.withValues(alpha: 0.5),
-            ),
+            color: AppColors.primaryBlue.withOpacity(0.15),
+            borderRadius: BorderRadius.circular(8.0),
+            border: Border.all(color: AppColors.primaryBlue.withOpacity(0.5)),
           ),
           child: Text(
             displayTitle,
@@ -679,11 +768,12 @@ class _ProfilePageState extends State<ProfilePage> {
             _showMessage('已複製呼號：$fullCallSign');
           },
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: AppColors
+                  .cardBackground, // 💡 採用 cardBackground 材質[cite: 26, 27]
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: Colors.black12),
+              border: Border.all(color: Colors.white10, width: 0.8), // 💡 精緻暗邊框
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -691,22 +781,22 @@ class _ProfilePageState extends State<ProfilePage> {
                 const Icon(
                   Icons.sensors_rounded,
                   size: 16,
-                  color: AppColors.bodyText,
+                  color: AppColors.bodyText, // 💡 採用內文灰色[cite: 27]
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Text(
                   '呼號: $fullCallSign',
                   style: const TextStyle(
                     fontSize: 14,
-                    color: AppColors.bodyText,
+                    color: AppColors.bodyText, // 💡 採用內文灰色[cite: 27]
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 const Icon(
                   Icons.copy_rounded,
                   size: 14,
-                  color: AppColors.primaryBlue,
+                  color: AppColors.primaryBlue, // 💡 採用主要科技藍[cite: 27]
                 ),
               ],
             ),
@@ -720,8 +810,11 @@ class _ProfilePageState extends State<ProfilePage> {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        color:
+            AppColors.cardBackground, // 💡 採用 cardBackground 材質[cite: 26, 27]
+        borderRadius: BorderRadius.circular(
+          20.0,
+        ), // 💡 採用大卡片統一 20.0 圓角[cite: 26]
         boxShadow: const [
           BoxShadow(
             color: AppColors.softShadow,
@@ -746,7 +839,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.titleText,
+                  color: AppColors.titleText, // 💡 採用珍珠白[cite: 27]
                 ),
               ),
             ],
@@ -756,7 +849,7 @@ class _ProfilePageState extends State<ProfilePage> {
             style: const TextStyle(
               fontSize: 24,
               fontWeight: FontWeight.bold,
-              color: AppColors.primaryBlue,
+              color: AppColors.primaryBlue, // 💡 採用主要科技藍[cite: 27]
             ),
           ),
         ],
@@ -771,12 +864,12 @@ class _ProfilePageState extends State<ProfilePage> {
     List<String> currentAvatars,
   ) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: BorderRadius.circular(
+        20.0,
+      ), // 💡 採用 20.0 圓角，完美包裝列表[cite: 26]
       child: Material(
-        color: Colors.white,
-        elevation: 4,
-        shadowColor: AppColors.softShadow,
-        borderRadius: BorderRadius.circular(24),
+        color: AppColors.cardBackground, // 💡 採用卡片背景色[cite: 27]
+        borderRadius: BorderRadius.circular(20.0),
         child: Column(
           children: [
             _buildListTile(
@@ -784,19 +877,23 @@ class _ProfilePageState extends State<ProfilePage> {
               title: '編輯個人暱稱',
               onTap: _handleEditName,
             ),
-            const Divider(height: 1, indent: 56, color: Colors.black12),
+            const Divider(
+              height: 1,
+              indent: 56,
+              color: Colors.white10,
+            ), // 💡 採用極致暗邊界分割線
             _buildListTile(
               icon: Icons.military_tech_rounded,
               title: '選擇稱號',
               onTap: () => _handleSelectTitle(titles),
             ),
-            const Divider(height: 1, indent: 56, color: Colors.black12),
+            const Divider(height: 1, indent: 56, color: Colors.white10),
             _buildListTile(
               icon: Icons.auto_awesome_rounded,
               title: '選擇英靈投影',
               onTap: () => _handleSelectAvatar(currentAvatars),
             ),
-            const Divider(height: 1, indent: 56, color: Colors.black12),
+            const Divider(height: 1, indent: 56, color: Colors.white10),
             _buildListTile(
               icon: Icons.notifications_rounded,
               title: '通知設定',
@@ -825,20 +922,27 @@ class _ProfilePageState extends State<ProfilePage> {
       leading: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: AppColors.backgroundIvory,
-          borderRadius: BorderRadius.circular(10),
+          color: AppColors.backgroundDark, // 💡 設定列表圖示底色，使其具有視覺深度[cite: 27]
+          borderRadius: BorderRadius.circular(10.0),
         ),
-        child: Icon(icon, size: 20, color: AppColors.titleText),
+        child: Icon(
+          icon,
+          size: 20,
+          color: AppColors.primaryBlue,
+        ), // 💡 列表圖示採用科技藍增加靈動感[cite: 27]
       ),
       title: Text(
         title,
         style: const TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.w500,
-          color: AppColors.titleText,
+          color: AppColors.titleText, // 💡 採用標題珍珠白[cite: 27]
         ),
       ),
-      trailing: const Icon(Icons.chevron_right_rounded, color: Colors.black38),
+      trailing: const Icon(
+        Icons.chevron_right_rounded,
+        color: AppColors.bodyText,
+      ), // 💡 次要箭頭採用內文灰[cite: 27]
       onTap: onTap,
     );
   }

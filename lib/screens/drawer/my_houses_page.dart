@@ -17,14 +17,19 @@ class MyHousesPage extends StatelessWidget {
     final userId = AppData.stationUser?.uid ?? '';
 
     return Scaffold(
+      backgroundColor: AppColors.backgroundDark, // 💡 採用高質感深色背景
       appBar: AppBar(
         title: Text(
           '我的${AppData.house_name}',
-          style: const TextStyle(fontWeight: FontWeight.bold),
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            color: AppColors.titleText,
+          ),
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: AppColors.textTitle,
-        elevation: 1,
+        backgroundColor: AppColors.backgroundDark, // 💡 採用深色 AppBar 背景
+        foregroundColor: AppColors.titleText, // 💡 採用標題珍珠白
+        iconTheme: const IconThemeData(color: AppColors.titleText),
+        elevation: 0,
       ),
       body: StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance
@@ -33,7 +38,13 @@ class MyHousesPage extends StatelessWidget {
             .snapshots(),
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
+            return const Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  AppColors.primaryBlue,
+                ), // 💡 統一採用科技藍
+              ),
+            );
           }
 
           final data = snapshot.data!.data() as Map<String, dynamic>? ?? {};
@@ -44,20 +55,22 @@ class MyHousesPage extends StatelessWidget {
 
           if (rawHouses is List) {
             for (var item in rawHouses) {
-              // 只把真正是 Map (物件) 的資料挑出來，過濾掉 "" 或 null 等髒資料
               if (item is Map) {
                 validHouses.add(Map<String, dynamic>.from(item));
               }
             }
           }
 
-          // 🛡️ 判斷「過濾後」的陣列是不是空的
           if (validHouses.isEmpty) {
             return Center(
               child: Text(
                 '你目前還沒有任何${AppData.house_name}...\n去站點花費 100 站緣幣銘刻座標吧！',
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.grey, height: 1.5),
+                style: const TextStyle(
+                  color: AppColors.bodyText,
+                  height: 1.5,
+                  fontSize: 15,
+                ), // 💡 採用內文灰色
               ),
             );
           }
@@ -69,10 +82,12 @@ class MyHousesPage extends StatelessWidget {
 
           return ListView.builder(
             key: const PageStorageKey('my_houses_list'),
-            itemCount: validHouses.length, // 改用過濾後的長度
-            padding: const EdgeInsets.all(16),
+            itemCount: validHouses.length,
+            padding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 16,
+            ), // 💡 符合設計規範的 screen padding
             itemBuilder: (context, index) {
-              // 這裡拿到的絕對都是安全的 Map 資料了
               final houseMap = validHouses[index];
               final stationId = (houseMap['stationId'] ?? '').toString().trim();
               final nameZh = (houseMap['nameZh'] ?? '未知站點').toString();
@@ -221,26 +236,50 @@ class _HouseTileState extends State<_HouseTile> {
         '${(_secondsLeft ~/ 60).toString().padLeft(2, '0')}:${(_secondsLeft % 60).toString().padLeft(2, '0')}';
 
     return Card(
-      elevation: 4,
+      elevation: 0, // 💡 捨棄舊版 Material 陰影
       margin: const EdgeInsets.only(bottom: 16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      color: AppColors.cardBackground, // 💡 改用深色卡片表面材質
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20.0),
+      ), // 💡 採用 20.0 溫馨圓角
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 20,
+          horizontal: 16,
           vertical: 12,
         ),
-        leading: const Icon(
-          Icons.castle_rounded,
-          color: Colors.purpleAccent,
-          size: 36,
+        leading: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: AppColors.accentPink.withOpacity(0.12), // 💡 使用粉橘色微光背景襯托小屋
+            borderRadius: BorderRadius.circular(12.0),
+          ),
+          child: const Icon(
+            Icons.castle_rounded,
+            color: AppColors.accentPink, // 💡 採用溫馨粉橘色
+            size: 28,
+          ),
         ),
-        title: Text(
-          widget.nameZh,
-          style: const TextStyle(fontWeight: FontWeight.bold),
+        // 💡 調整中文字的 widget：限制寬度並自適應調整字型大小，避免換行
+        title: SizedBox(
+          width: 90,
+          child: Text(
+            widget.nameZh,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.visible, // 💡 防止變成 "..." 確保名稱完整性
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: AppColors.titleText, // 💡 採用珍珠白
+              fontSize: 14.0, // 💡 適度微調字型，搭配右側長按鈕不擠壓
+            ),
+          ),
         ),
         subtitle: Text(
           '專屬${AppData.house_name}',
-          style: const TextStyle(color: Colors.grey, fontSize: 12),
+          style: const TextStyle(
+            color: AppColors.bodyText,
+            fontSize: 12,
+          ), // 💡 採用內文灰色
         ),
         trailing: _buildActionButton(mmss),
       ),
@@ -249,40 +288,82 @@ class _HouseTileState extends State<_HouseTile> {
 
   Widget _buildActionButton(String mmss) {
     if (_isAvailable) {
-      return ElevatedButton.icon(
-        onPressed: _handleConnect,
-        icon: const Icon(Icons.stream_rounded, size: 16),
-        label: const Text('次元連結'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.purpleAccent,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+      // 💡 採用具備科技感發光陰影 (Glow) 且圓潤的溫馨粉橘按鈕
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16.0),
+          boxShadow: const [
+            BoxShadow(
+              color: AppColors.glowShadow,
+              blurRadius: 10,
+              offset: Offset(0, 3),
+            ),
+          ],
+        ),
+        child: ElevatedButton.icon(
+          onPressed: _handleConnect,
+          icon: const Icon(Icons.stream_rounded, size: 14),
+          label: const Text(
+            '次元連結',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.accentPink, // 💡 情感互動連結按鈕
+            foregroundColor: AppColors.backgroundDark, // 💡 高對比反白
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16.0),
+            ),
           ),
         ),
       );
     } else if (_secondsLeft > 0) {
-      return ElevatedButton.icon(
-        onPressed: _handleConnect,
-        label: Text('重新連結 ($mmss)'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.orangeAccent.shade700,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+      // 💡 正在連結倒數中：採用科技藍按鈕加微光點綴
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16.0),
+          boxShadow: const [
+            BoxShadow(
+              color: AppColors.glowShadow,
+              blurRadius: 10,
+              offset: Offset(0, 3),
+            ),
+          ],
+        ),
+        child: ElevatedButton(
+          onPressed: _handleConnect,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primaryBlue, // 💡 採用科技藍
+            foregroundColor: AppColors.backgroundDark, // 💡 高對比反白
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16.0),
+            ),
+          ),
+          child: Text(
+            '重新連結 ($mmss)',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
           ),
         ),
       );
     } else {
+      // 💡 今日已用盡：灰色禁用按鈕，改用深色模式專屬低飽和感
       return ElevatedButton.icon(
         onPressed: null,
-        icon: const Icon(Icons.lock_clock_rounded, size: 16),
-        label: const Text('今日已用盡'),
+        icon: const Icon(Icons.lock_clock_rounded, size: 14),
+        label: const Text(
+          '今日已用盡',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+        ),
         style: ElevatedButton.styleFrom(
-          disabledBackgroundColor: Colors.grey.shade300,
-          disabledForegroundColor: Colors.grey.shade600,
+          disabledBackgroundColor: Colors.white10, // 💡 契合暗色背景
+          disabledForegroundColor: AppColors.bodyText, // 💡 內文灰字
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(16.0),
           ),
         ),
       );

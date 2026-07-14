@@ -184,8 +184,21 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: const Text('連結中斷'),
-        content: const Text('今日的次元連結時間 (${AppData.DimTime}分鐘) 已耗盡，靈魂即將歸位。'),
+        backgroundColor: AppColors.cardBackground, // 💡 統一改用質感深色卡片背景
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.0),
+        ), // 💡 採用圓潤 20.0 圓角
+        title: const Text(
+          '連結中斷',
+          style: TextStyle(
+            color: AppColors.titleText,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: const Text(
+          '今日的次元連結時間 (${AppData.DimTime}分鐘) 已耗盡，靈魂即將歸位。',
+          style: TextStyle(color: AppColors.bodyText),
+        ),
         actions: [
           TextButton(
             onPressed: () {
@@ -194,7 +207,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             child: const Text(
               '確認',
               style: TextStyle(
-                color: Colors.purpleAccent,
+                color: AppColors.accentPink, // 💡 使用代表溫馨情感的暖橘粉色
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -367,8 +380,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   void _showToolList() {
     showModalBottomSheet(
       context: context,
+      backgroundColor: AppColors.cardBackground, // 💡 改用深色卡片背景
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(20.0),
+        ), // 💡 統一 20.0 圓角
       ),
       builder: (context) {
         return SafeArea(
@@ -385,7 +401,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: AppColors.textTitle,
+                      color: AppColors.titleText, // 💡 採用標題珍珠白
                     ),
                   ),
                 ),
@@ -492,17 +508,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               color: isActive
                   ? activeColor
                   : (isLocked
-                        ? Colors.grey.shade100
-                        : AppColors.backgroundIvory),
+                        ? Colors.grey.shade800
+                        : AppColors.backgroundDark), // 💡 非啟用時改用深色背景
               shape: BoxShape.circle,
               border: isActive
                   ? null
-                  : Border.all(color: Colors.grey.shade300, width: 0.5),
+                  : Border.all(color: Colors.white10, width: 0.5),
             ),
             child: Icon(
               icon,
               color: isActive
-                  ? Colors.white
+                  ? AppColors
+                        .backgroundDark // 💡 啟用時改為高對比深色反白
                   : (isLocked ? Colors.grey : activeColor),
               size: 24,
             ),
@@ -513,7 +530,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             style: TextStyle(
               fontSize: 12,
               fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-              color: isLocked ? Colors.grey : AppColors.textTitle,
+              color: isLocked
+                  ? Colors.grey
+                  : AppColors.titleText, // 💡 文字改用標題珍珠白
             ),
           ),
         ],
@@ -525,8 +544,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   void _showMessageMenu(ChatMessage message, bool isMe) {
     showModalBottomSheet(
       context: context,
+      backgroundColor: AppColors.cardBackground, // 💡 改用深色卡片背景
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(20.0),
+        ), // 💡 統一圓角
       ),
       builder: (context) {
         return SafeArea(
@@ -539,7 +561,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   Icons.copy_rounded,
                   color: AppColors.primaryBlue,
                 ),
-                title: const Text('複製訊息'),
+                title: const Text(
+                  '複製訊息',
+                  style: TextStyle(color: AppColors.titleText), // 💡 採用標題珍珠白
+                ),
                 onTap: () {
                   Clipboard.setData(ClipboardData(text: message.text));
                   Navigator.pop(context); // 關閉面板
@@ -557,11 +582,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 ListTile(
                   leading: const Icon(
                     Icons.report_rounded,
-                    color: Colors.redAccent,
+                    color: AppColors.accentPink, // 💡 改用代表警戒的輔助色
                   ),
                   title: const Text(
                     '檢舉此訊息',
-                    style: TextStyle(color: Colors.redAccent),
+                    style: TextStyle(
+                      color: AppColors.accentPink,
+                    ), // 💡 採用溫馨與警戒兼具的粉色
                   ),
                   onTap: () {
                     Navigator.pop(context); // 先關閉面板
@@ -613,16 +640,26 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         '${(_dimensionalSecondsLeft ~/ 60).toString().padLeft(2, '0')}:${(_dimensionalSecondsLeft % 60).toString().padLeft(2, '0')}';
 
     return Scaffold(
+      backgroundColor: AppColors.backgroundDark, // 💡 套用高質感深色背景
       appBar: AppBar(
+        backgroundColor: AppColors.backgroundDark, // 💡 套用符合規範的深色背景
+        elevation: 0,
         title: Column(
           children: [
-            Text(widget.station.nameZh, style: const TextStyle(fontSize: 16)),
+            Text(
+              widget.station.nameZh,
+              style: const TextStyle(
+                fontSize: 16,
+                color: AppColors.titleText,
+                fontWeight: FontWeight.bold,
+              ), // 💡 採用標題白
+            ),
             if (widget.isDimensionalConnection)
               Text(
                 '次元連結中... 剩餘 $mmss',
                 style: const TextStyle(
                   fontSize: 12,
-                  color: Colors.purpleAccent,
+                  color: AppColors.accentPink, // 💡 改用代表溫馨感的暖色調點綴
                   fontWeight: FontWeight.bold,
                 ),
               )
@@ -631,7 +668,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 widget.station.nameEn,
                 style: const TextStyle(
                   fontSize: 12,
-                  color: AppColors.textBody,
+                  color: AppColors.bodyText, // 💡 改用內文灰色
                   fontWeight: FontWeight.normal,
                 ),
               ),
@@ -667,7 +704,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 if (_isOutOfRange && !widget.isDimensionalConnection)
                   Container(
                     width: double.infinity,
-                    color: AppColors.accentPink,
+                    color: AppColors.accentPink, // 💡 改用符合溫馨感點綴警示色
                     padding: const EdgeInsets.symmetric(
                       vertical: 10,
                       horizontal: 16,
@@ -676,7 +713,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       '已離開站點範圍，將於 $_outOfRangeCountdown 秒後退出聊天室',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.titleText, // 💡 高對比反白
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -775,7 +812,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           stream: _firebaseStream,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
-              return const Center(child: Text('Something went wrong!'));
+              return const Center(
+                child: Text(
+                  'Something went wrong!',
+                  style: TextStyle(color: AppColors.bodyText),
+                ),
+              );
             } else if (snapshot.hasData) {
               final messages = snapshot.data!;
 
@@ -783,7 +825,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 return const Center(
                   child: Text(
                     "打聲招呼吧！",
-                    style: TextStyle(color: AppColors.textBody),
+                    style: TextStyle(color: AppColors.bodyText),
                   ),
                 );
               }
@@ -851,7 +893,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     message.senderName,
                     style: const TextStyle(
                       fontSize: 12,
-                      color: AppColors.textBody,
+                      color: AppColors.bodyText, // 💡 改用內文灰色
                     ),
                   ),
                   // 🌟 如果使用者有稱號，則顯示標籤
@@ -864,10 +906,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.primaryBlue.withValues(alpha: 0.15),
+                        color: AppColors.primaryBlue.withOpacity(0.15),
                         borderRadius: BorderRadius.circular(4),
                         border: Border.all(
-                          color: AppColors.primaryBlue.withValues(alpha: 0.5),
+                          color: AppColors.primaryBlue.withOpacity(0.5),
                         ),
                       ),
                       child: Text(
@@ -905,9 +947,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       // 1. 原本的圓形大頭貼
                       CircleAvatar(
                         radius: 16,
-                        backgroundColor: AppColors.primaryBlue.withValues(
-                          alpha: 0.2,
-                        ),
+                        backgroundColor: AppColors.primaryBlue.withOpacity(0.2),
                         backgroundImage: message.senderImgUrl != null
                             ? NetworkImage(message.senderImgUrl!)
                             : null,
@@ -976,24 +1016,25 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   ),
                   decoration: BoxDecoration(
                     color: isMe
-                        ? AppColors.primaryBlue
-                        : AppColors.otherChatBubble,
+                        ? AppColors
+                              .primaryBlue // 💡 發送者泡泡：科技藍
+                        : AppColors.otherChatBubble, // 💡 其他人泡泡：柔和暗灰藍
                     borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(16),
-                      topRight: const Radius.circular(16),
-                      bottomLeft: Radius.circular(isMe ? 16 : 4),
-                      bottomRight: Radius.circular(isMe ? 4 : 16),
+                      topLeft: const Radius.circular(16.0),
+                      topRight: const Radius.circular(16.0),
+                      bottomLeft: Radius.circular(isMe ? 16.0 : 4.0),
+                      bottomRight: Radius.circular(isMe ? 4.0 : 16.0),
                     ),
                     boxShadow: _hasMascotBuff
                         ? [
                             BoxShadow(
-                              color: Colors.purpleAccent.withValues(alpha: 0.8),
+                              color: Colors.purpleAccent.withOpacity(0.8),
                               blurRadius: 10,
                               offset: Offset.zero,
                               spreadRadius: 1,
                             ),
                             BoxShadow(
-                              color: Colors.cyanAccent.withValues(alpha: 0.6),
+                              color: Colors.cyanAccent.withOpacity(0.6),
                               blurRadius: 16,
                               offset: Offset.zero,
                               spreadRadius: 2,
@@ -1004,7 +1045,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   child: Text(
                     message.text,
                     style: TextStyle(
-                      color: isMe ? Colors.white : AppColors.textTitle,
+                      color: isMe
+                          ? Colors.white
+                          : AppColors.titleText, // 💡 文字對比優雅
                       fontSize: 15,
                       height: 1.3,
                     ),
@@ -1022,7 +1065,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             ),
             child: Text(
               timeString,
-              style: const TextStyle(fontSize: 10, color: Colors.grey),
+              style: const TextStyle(
+                fontSize: 10,
+                color: AppColors.bodyText,
+              ), // 💡 採用內文灰
             ),
           ),
         ],
@@ -1033,15 +1079,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   Widget _buildInputArea() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -4),
-          ),
-        ],
+      decoration: const BoxDecoration(
+        color: AppColors.cardBackground, // 💡 輸入列底盤採用 cardBackground 材質
+        border: Border(
+          top: BorderSide(color: Colors.white10, width: 0.5), // 💡 細微的頂部科技感邊界線
+        ),
       ),
       child: SafeArea(
         child: Row(
@@ -1049,11 +1091,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  color: AppColors.backgroundIvory,
-                  borderRadius: BorderRadius.circular(24),
+                  color: AppColors
+                      .backgroundDark, // 💡 輸入欄位採用更暗的 backgroundDark 作為深色對比
+                  borderRadius: BorderRadius.circular(24.0),
                 ),
                 child: TextField(
                   controller: _textController,
+                  style: const TextStyle(
+                    color: AppColors.titleText,
+                  ), // 💡 文字輸入採珍珠白
                   inputFormatters: [LengthLimitingTextInputFormatter(100)],
                   maxLines: null,
                   textInputAction: TextInputAction.send,
@@ -1062,7 +1108,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     hintText: isCountdownActive
                         ? 'Wait ${countdownSeconds}s...'
                         : '輸入訊息...',
-                    hintStyle: const TextStyle(color: Colors.grey),
+                    hintStyle: const TextStyle(color: AppColors.bodyText),
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -1079,8 +1125,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: (isCountdownActive || _isSending)
-                      ? Colors.grey
-                      : AppColors.primaryBlue,
+                      ? Colors
+                            .grey
+                            .shade800 // 💡 禁用時改用暗灰色
+                      : AppColors.primaryBlue, // 💡 代表主要行動的科技藍
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(

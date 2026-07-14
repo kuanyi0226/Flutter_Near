@@ -104,7 +104,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     });
   }
 
-  /// 彈出歷史回溯播放視窗
+  /// Show history playback dialog
   void _showHistoryDialog() {
     showDialog(
       context: context,
@@ -137,7 +137,20 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
       } else {
         if (_isCooldown) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('免費顏料準備中...剩餘 $_cooldownSeconds 秒')),
+            SnackBar(
+              content: Text(
+                '顏料充能中... 剩餘 $_cooldownSeconds 秒',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.titleText,
+                ),
+              ),
+              backgroundColor: AppColors.accentPink,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12.0),
+              ),
+            ),
           );
           return;
         }
@@ -162,8 +175,18 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     if (currentCoins < 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('站緣幣不足！'),
+          content: const Text(
+            '站緣幣不足，無法進行充能！',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: AppColors.titleText,
+            ),
+          ),
           backgroundColor: AppColors.accentPink,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12.0),
+          ),
         ),
       );
       return;
@@ -172,19 +195,46 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text(
-          '購買顏料',
-          style: TextStyle(fontWeight: FontWeight.bold),
+        backgroundColor: AppColors.cardBackground,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.0),
         ),
-        content: const Text('花費 1 枚站緣幣購買 10 滴無冷卻顏料？'),
+        title: const Text(
+          '顏料充能',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: AppColors.titleText,
+          ),
+        ),
+        content: const Text(
+          '花費 1 枚站緣幣購買 10 滴無冷卻顏料？',
+          style: TextStyle(color: AppColors.bodyText),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: const Text(
+              '取消',
+              style: TextStyle(
+                color: AppColors.bodyText,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('確認'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryBlue,
+              foregroundColor: AppColors.backgroundDark,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16.0),
+              ),
+            ),
+            child: const Text(
+              '確認',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
@@ -196,16 +246,25 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   Future<void> _handleBuyDrops() async {
     setState(() => _isBuying = true);
     try {
-      // 這裡要接住 AuthService 回傳的剩餘站緣幣數量
+      // Catch the remaining coins returned by AuthService
       final remainingCoins = await AuthService.buyPaintDrops();
 
       if (mounted) {
-        // 補回購買成功的底部 Banner
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('購買成功！獲得 10 滴無冷卻顏料 (剩餘站緣幣: $remainingCoins)'),
-            backgroundColor: Colors.green, // 成功時顯示綠色
+            content: Text(
+              '充能成功！獲得 10 滴無冷卻顏料 (剩餘站緣幣: $remainingCoins)',
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: AppColors.titleText,
+              ),
+            ),
+            backgroundColor: AppColors.primaryBlue,
             duration: const Duration(seconds: 3),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12.0),
+            ),
           ),
         );
       }
@@ -213,8 +272,18 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: AppColors.accentPink, // 失敗時顯示紅色
+            content: Text(
+              e.toString().replaceAll('Exception: ', ''),
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: AppColors.titleText,
+              ),
+            ),
+            backgroundColor: AppColors.accentPink,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12.0),
+            ),
           ),
         );
       }
@@ -235,22 +304,21 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     return Column(
       children: [
         Container(
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          color: AppColors.cardBackground,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 歷史回溯按鈕
               TextButton.icon(
                 onPressed: _showHistoryDialog,
                 icon: const Icon(
                   Icons.history_toggle_off_rounded,
-                  color: Colors.orangeAccent,
+                  color: AppColors.accentPink,
                 ),
                 label: const Text(
                   '時光縮時',
                   style: TextStyle(
-                    color: Colors.orangeAccent,
+                    color: AppColors.accentPink,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -259,20 +327,20 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
+                      horizontal: 12,
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
                       color: _isCooldown
-                          ? Colors.grey.shade200
-                          : AppColors.primaryBlue.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(16),
+                          ? Colors.white10
+                          : AppColors.primaryBlue.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(16.0),
                     ),
                     child: Text(
                       _isCooldown ? '⏳ $_cooldownSeconds s' : '免費顏料就緒',
                       style: TextStyle(
                         color: _isCooldown
-                            ? Colors.grey
+                            ? AppColors.bodyText
                             : AppColors.primaryBlue,
                         fontWeight: FontWeight.bold,
                         fontSize: 12,
@@ -280,22 +348,37 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                     ),
                   ),
                   const Spacer(),
-                  Text(
-                    '💧 x $_currentPaintDrops',
-                    style: const TextStyle(
+                  const Text(
+                    '💧 x ',
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
-                      color: Colors.blueAccent,
+                      color: AppColors.bodyText,
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  Text(
+                    '$_currentPaintDrops',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                      color: AppColors.primaryBlue,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
                   ElevatedButton.icon(
                     onPressed: _isBuying ? null : _showPurchaseDialog,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primaryBlue,
-                      foregroundColor: Colors.white,
+                      foregroundColor: AppColors.backgroundDark,
+                      disabledBackgroundColor: AppColors.primaryBlue
+                          .withOpacity(0.3),
+                      elevation: 0,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(16.0),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
                       ),
                     ),
                     icon: _isBuying
@@ -303,7 +386,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                             width: 12,
                             height: 12,
                             child: CircularProgressIndicator(
-                              color: Colors.white,
+                              color: AppColors.backgroundDark,
                               strokeWidth: 2,
                             ),
                           )
@@ -323,8 +406,13 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
         ),
         // Palette
         Container(
-          color: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: const BoxDecoration(
+            color: AppColors.cardBackground, // Apply color inside BoxDecoration
+            border: Border(
+              bottom: BorderSide(color: Colors.white10, width: 0.5),
+            ),
+          ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -333,7 +421,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                     (color) => GestureDetector(
                       onTap: () => setState(() => _selectedColor = color),
                       child: Container(
-                        margin: const EdgeInsets.only(right: 12),
+                        margin: const EdgeInsets.only(right: 14),
                         width: 28,
                         height: 28,
                         decoration: BoxDecoration(
@@ -341,10 +429,19 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: _selectedColor == color
-                                ? Colors.black
+                                ? AppColors.primaryBlue
                                 : Colors.transparent,
-                            width: 3,
+                            width: 2.0,
                           ),
+                          boxShadow: _selectedColor == color
+                              ? const [
+                                  BoxShadow(
+                                    color: AppColors.glowShadow,
+                                    blurRadius: 8,
+                                    spreadRadius: 2,
+                                  ),
+                                ]
+                              : null,
                         ),
                       ),
                     ),
@@ -359,41 +456,54 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
             stream: _canvasService.streamCanvas(),
             builder: (context, snapshot) {
               final pixelMap = snapshot.data ?? {};
-              return Center(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final canvasSize =
-                        constraints.maxWidth < constraints.maxHeight
-                        ? constraints.maxWidth
-                        : constraints.maxHeight;
-                    return InteractiveViewer(
-                      minScale: 0.1,
-                      maxScale: 50,
-                      child: GestureDetector(
-                        onTapUp: (details) => _onCanvasTap(
-                          details,
-                          BoxConstraints.tightFor(
+              return Container(
+                color: AppColors.backgroundDark,
+                child: Center(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final canvasSize =
+                          constraints.maxWidth < constraints.maxHeight
+                          ? constraints.maxWidth
+                          : constraints.maxHeight;
+                      return InteractiveViewer(
+                        minScale: 0.1,
+                        maxScale: 50,
+                        child: GestureDetector(
+                          onTapUp: (details) => _onCanvasTap(
+                            details,
+                            BoxConstraints.tightFor(
+                              width: canvasSize,
+                              height: canvasSize,
+                            ),
+                          ),
+                          child: Container(
                             width: canvasSize,
                             height: canvasSize,
-                          ),
-                        ),
-                        child: Container(
-                          width: canvasSize,
-                          height: canvasSize,
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade200,
-                            border: Border.all(color: Colors.grey.shade400),
-                          ),
-                          child: CustomPaint(
-                            painter: CanvasPainter(
-                              gridSize: widget.gridSize,
-                              pixelMap: pixelMap,
+                            decoration: BoxDecoration(
+                              color: AppColors.backgroundDark,
+                              border: Border.all(
+                                color: AppColors.primaryBlue.withOpacity(0.4),
+                                width: 1.5,
+                              ),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: AppColors.glowShadow,
+                                  blurRadius: 20,
+                                  spreadRadius: 2,
+                                ),
+                              ],
+                            ),
+                            child: CustomPaint(
+                              painter: CanvasPainter(
+                                gridSize: widget.gridSize,
+                                pixelMap: pixelMap,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               );
             },
@@ -405,7 +515,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
 }
 
 // ============================================================================
-// 🕒 歷史回溯播放視窗部件
+// 🕒 History Playback Dialog Widget
 // ============================================================================
 class _HistoryPlaybackDialog extends StatefulWidget {
   final String stationId;
@@ -433,7 +543,7 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
     _fetchHistory();
   }
 
-  /// 從 Firestore 抓取壓縮資料並還原為像素幀
+  /// Fetch compressed data from Firestore and restore to pixel frames
   Future<void> _fetchHistory() async {
     try {
       final snapshot = await FirebaseFirestore.instance
@@ -457,11 +567,11 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
         });
       }
     } catch (e) {
-      debugPrint("還原時光失敗: $e");
+      debugPrint("Restore history failed: $e");
     }
   }
 
-  /// RLE 解壓縮演算法：還原 "Hex:Length" 字串為繪圖 Map
+  /// RLE Decompression algorithm: Restore "Hex:Length" string to drawing Map
   Map<String, Color> _decompressRLE(String rleData) {
     Map<String, Color> pixelMap = {};
     if (rleData.isEmpty) return pixelMap;
@@ -476,7 +586,7 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
       String hexColor = parts[0];
       int length = int.tryParse(parts[1]) ?? 0;
 
-      // 00000000 代表透明，不需存入 Map
+      // 00000000 represents transparent, no need to store in Map
       if (hexColor != "00000000") {
         Color color = Color(int.parse(hexColor, radix: 16));
         for (int i = 0; i < length; i++) {
@@ -522,26 +632,33 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: AppColors.cardBackground,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.0)),
       title: const Row(
         children: [
-          Icon(Icons.history_rounded, color: Colors.orangeAccent),
-          SizedBox(width: 8),
+          Icon(Icons.history_rounded, color: AppColors.accentPink),
+          SizedBox(width: 10),
           Text(
             '圖騰時光縮時',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: AppColors.titleText,
+            ),
           ),
         ],
       ),
       content: SizedBox(
         width: 300,
-        // 🛡️ 移除原本的 height: 400，讓元件根據內容動態計算高度
         child: _isLoading
             ? const SizedBox(
-                height: 300, // 讀取時給一個預設高度比較好看
+                height: 300,
                 child: Center(
-                  child: CircularProgressIndicator(color: Colors.orangeAccent),
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      AppColors.primaryBlue,
+                    ),
+                  ),
                 ),
               )
             : _frames.isEmpty
@@ -550,22 +667,30 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
                 child: Center(
                   child: Text(
                     '此圖騰尚無時光快照',
-                    style: TextStyle(color: Colors.grey),
+                    style: TextStyle(color: AppColors.bodyText),
                   ),
                 ),
               )
             : SingleChildScrollView(
-                // 🛡️ 加入滾動視圖，確保在任何小螢幕手機都不會 Overflow
                 child: Column(
-                  mainAxisSize: MainAxisSize.min, // 🛡️ 讓 Column 只佔據需要的最小高度
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    // 歷史畫布展示區
                     AspectRatio(
                       aspectRatio: 1,
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade100,
-                          border: Border.all(color: Colors.black12),
+                          color: AppColors.backgroundDark,
+                          border: Border.all(
+                            color: AppColors.primaryBlue.withOpacity(0.4),
+                            width: 1.5,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: AppColors.glowShadow,
+                              blurRadius: 15,
+                              spreadRadius: 1,
+                            ),
+                          ],
                         ),
                         child: CustomPaint(
                           painter: CanvasPainter(
@@ -575,10 +700,14 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
                     Text(
                       '快照進度: ${_currentFrameIndex + 1} / ${_frames.length}',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.bodyText,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     Slider(
                       value: _currentFrameIndex.toDouble(),
@@ -586,7 +715,8 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
                       max: (_frames.length - 1).toDouble(),
                       onChanged: (val) =>
                           setState(() => _currentFrameIndex = val.toInt()),
-                      activeColor: Colors.orangeAccent,
+                      activeColor: AppColors.primaryBlue,
+                      inactiveColor: Colors.white10,
                     ),
                     IconButton(
                       onPressed: _togglePlayback,
@@ -594,8 +724,8 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
                         _isPlaying
                             ? Icons.pause_circle_filled
                             : Icons.play_circle_filled,
-                        size: 48,
-                        color: Colors.orangeAccent,
+                        size: 56,
+                        color: AppColors.accentPink,
                       ),
                     ),
                   ],
@@ -606,7 +736,7 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
   }
 }
 
-// 繪圖引擎 (與主 Widget 共用)
+// Drawing engine (shared with main Widget)
 class CanvasPainter extends CustomPainter {
   final int gridSize;
   final Map<String, Color> pixelMap;
@@ -617,16 +747,15 @@ class CanvasPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final double cellSize = size.width / gridSize;
 
+    // Enhance canvas tech feel: change grid lines to translucent tech blue beams
     final Paint gridPaint = Paint()
-      ..color = Colors.grey.withValues(alpha: 0.3)
+      ..color = AppColors.primaryBlue.withOpacity(0.15)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.5;
 
     for (int i = 0; i <= gridSize; i++) {
       double pos = i * cellSize;
-      // 畫垂直線
       canvas.drawLine(Offset(pos, 0), Offset(pos, size.height), gridPaint);
-      // 畫水平線
       canvas.drawLine(Offset(0, pos), Offset(size.width, pos), gridPaint);
     }
 

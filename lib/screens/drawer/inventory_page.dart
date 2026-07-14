@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../materials/avatar_info.dart';
+import '../../materials/app_colors.dart';
 
 class InventoryPage extends StatefulWidget {
   const InventoryPage({super.key});
@@ -26,12 +27,6 @@ class _InventoryPageState extends State<InventoryPage> {
   int? _selectedMaterialIndex;
   int? _selectedItemIndex;
   int? _selectedMemoryIndex;
-
-  final Color _bgColor = const Color(0xFF2C1E16);
-  final Color _panelColor = const Color(0xFF3E2723);
-  final Color _slotColor = const Color(0xFF20130A);
-  final Color _goldColor = const Color(0xFFD4AF37);
-  final Color _textColor = const Color(0xFFF1E2C3);
 
   @override
   void initState() {
@@ -128,9 +123,16 @@ class _InventoryPageState extends State<InventoryPage> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('合成成功！英靈已覺醒，可前往個人主頁查看。'),
-            backgroundColor: Colors.cyan,
+          SnackBar(
+            content: const Text(
+              '合成成功！英靈已覺醒，可前往個人主頁查看。',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            backgroundColor: AppColors.primaryBlue,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12.0),
+            ),
           ),
         );
       }
@@ -149,24 +151,28 @@ class _InventoryPageState extends State<InventoryPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _bgColor,
+      backgroundColor: AppColors.backgroundDark, // 💡 修正為高質感深色背景
       appBar: AppBar(
-        backgroundColor: _bgColor,
+        backgroundColor: AppColors.backgroundDark, // 💡 修正為高質感深色背景
         elevation: 0,
-        iconTheme: IconThemeData(color: _goldColor),
-        title: Text(
+        iconTheme: const IconThemeData(color: AppColors.titleText),
+        title: const Text(
           '背包',
           style: TextStyle(
-            color: _goldColor,
-            fontSize: 26,
+            color: AppColors.titleText, // 💡 採用珍珠白標題
+            fontSize: 20,
             fontWeight: FontWeight.bold,
-            fontFamily: 'serif',
-            letterSpacing: 2,
           ),
         ),
       ),
       body: _isLoading
-          ? Center(child: CircularProgressIndicator(color: _goldColor))
+          ? const Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  AppColors.primaryBlue,
+                ),
+              ),
+            )
           : Column(
               children: [
                 _buildTabs(),
@@ -174,33 +180,37 @@ class _InventoryPageState extends State<InventoryPage> {
                   flex: 5,
                   child: Container(
                     margin: const EdgeInsets.symmetric(
-                      horizontal: 16,
+                      horizontal: 20, // 💡 符合橫向 20 邊距規範
                       vertical: 8,
                     ),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: _panelColor,
+                      color: AppColors.cardBackground, // 💡 修改為卡片表面材質色
                       border: Border.all(
-                        color: _goldColor.withOpacity(0.5),
-                        width: 2,
+                        color: AppColors.primaryBlue.withOpacity(
+                          0.15,
+                        ), // 💡 採用細緻低干擾暗邊框
+                        width: 1.0,
                       ),
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: [
+                      borderRadius: BorderRadius.circular(
+                        20.0,
+                      ), // 💡 依據設計規範大容器統一使用 20.0 圓角
+                      boxShadow: const [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.5),
-                          blurRadius: 10,
-                          offset: const Offset(0, 5),
+                          color: AppColors.softShadow,
+                          blurRadius: 12,
+                          offset: Offset(0, 4),
                         ),
                       ],
                     ),
                     child: _buildGrid(),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 32, vertical: 4),
                   child: Divider(
-                    color: _goldColor.withOpacity(0.5),
-                    thickness: 2,
+                    color: Colors.white10, // 💡 改為極致暗邊界分割線
+                    thickness: 1,
                   ),
                 ),
                 Expanded(flex: 4, child: _buildDetailPanel()),
@@ -211,9 +221,9 @@ class _InventoryPageState extends State<InventoryPage> {
 
   Widget _buildTabs() {
     return Align(
-      alignment: AlignmentGeometry.centerLeft,
+      alignment: Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+        padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           physics: const BouncingScrollPhysics(),
@@ -238,15 +248,25 @@ class _InventoryPageState extends State<InventoryPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected ? _goldColor : _slotColor,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: _goldColor),
+          color: isSelected
+              ? AppColors.primaryBlue
+              : AppColors.backgroundDark, // 💡 選中套用主要科技藍
+          borderRadius: BorderRadius.circular(20.0), // 💡 統一使用 20.0 圓角
+          border: Border.all(
+            color: isSelected
+                ? AppColors.primaryBlue
+                : AppColors.primaryBlue.withOpacity(0.3),
+            width: 1.0,
+          ),
         ),
         child: Text(
           title,
           style: TextStyle(
-            color: isSelected ? Colors.black : _goldColor,
+            color: isSelected
+                ? AppColors.backgroundDark
+                : AppColors.titleText, // 💡 高對比反白文字
             fontWeight: FontWeight.bold,
+            fontSize: 13,
           ),
         ),
       ),
@@ -256,7 +276,6 @@ class _InventoryPageState extends State<InventoryPage> {
   Widget _buildGrid() {
     const int totalSlots = 25;
 
-    // 🌟 根據分頁決定數量
     int itemCount = 0;
     if (_currentTab == 0) itemCount = _materialItems.length;
     if (_currentTab == 1) itemCount = _usableItems.length;
@@ -273,7 +292,6 @@ class _InventoryPageState extends State<InventoryPage> {
       itemBuilder: (context, index) {
         bool hasItem = index < itemCount;
 
-        // 判斷選取狀態
         bool isSelected = false;
         if (_currentTab == 0) isSelected = (_selectedMaterialIndex == index);
         if (_currentTab == 1) isSelected = (_selectedItemIndex == index);
@@ -291,41 +309,40 @@ class _InventoryPageState extends State<InventoryPage> {
           },
           child: Container(
             decoration: BoxDecoration(
-              color: _slotColor,
+              color: AppColors.backgroundDark, // 💡 格子背景採用深色
+              borderRadius: BorderRadius.circular(12.0), // 💡 溫馨微圓角
               border: Border.all(
-                color: isSelected ? _goldColor : Colors.black87,
-                width: isSelected ? 3.0 : 1.5,
+                color: isSelected
+                    ? AppColors.primaryBlue
+                    : Colors.white10, // 💡 選中時閃爍主要科技藍邊框
+                width: isSelected ? 2.5 : 1.0,
               ),
               boxShadow: isSelected
                   ? [
                       BoxShadow(
-                        color: _goldColor.withOpacity(0.6),
+                        color: AppColors.glowShadow, // 💡 加入設計規範科技藍微光
                         blurRadius: 8,
                         spreadRadius: 1,
                       ),
                     ]
-                  : [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.8),
-                        blurRadius: 4,
-                      ),
-                    ],
+                  : null,
             ),
-            child: hasItem ? _buildActiveSlot(index) : null,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(11.0),
+              child: hasItem ? _buildActiveSlot(index) : null,
+            ),
           ),
         );
       },
     );
   }
 
-  // 🌟 將格子的渲染集中管理
   Widget _buildActiveSlot(int index) {
     if (_currentTab == 0) return _buildGeneralItemSlot(_materialItems[index]);
     if (_currentTab == 1) return _buildGeneralItemSlot(_usableItems[index]);
     return _buildMemorySlot(_memoryItems[index]);
   }
 
-  // 🌟 原 _buildMaterialSlot 改名為 _buildGeneralItemSlot (素材與道具共用)
   Widget _buildGeneralItemSlot(MapEntry<String, int> itemData) {
     final def = InventoryDictionary.get(itemData.key);
     final int qty = itemData.value;
@@ -334,19 +351,21 @@ class _InventoryPageState extends State<InventoryPage> {
       children: [
         Positioned.fill(
           child: Padding(
-            padding: const EdgeInsets.all(4.0),
+            padding: const EdgeInsets.all(6.0),
             child: Image.asset(
               def.imagePath,
               fit: BoxFit.cover,
-              errorBuilder: (ctx, err, stack) =>
-                  Icon(Icons.broken_image, color: _goldColor.withOpacity(0.5)),
+              errorBuilder: (ctx, err, stack) => Icon(
+                Icons.broken_image,
+                color: AppColors.bodyText.withOpacity(0.3),
+              ),
             ),
           ),
         ),
         if (qty > 1)
           Positioned(
-            right: 4,
-            bottom: 2,
+            right: 6,
+            bottom: 4,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 35),
               child: FittedBox(
@@ -355,12 +374,12 @@ class _InventoryPageState extends State<InventoryPage> {
                 child: Text(
                   'x$qty',
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
+                    color: AppColors.titleText,
+                    fontSize: 13,
                     fontWeight: FontWeight.bold,
                     shadows: [
                       Shadow(
-                        color: Colors.black,
+                        color: AppColors.backgroundDark,
                         blurRadius: 4,
                         offset: Offset(1, 1),
                       ),
@@ -377,7 +396,7 @@ class _InventoryPageState extends State<InventoryPage> {
   Widget _buildMemorySlot(MapEntry<String, List<int>> itemData) {
     final def = AvatarDictionary.get(itemData.key);
     final int collectedCount = itemData.value.length;
-    final bool isComplete = collectedCount >= 50; // 🌟 判斷是否集滿
+    final bool isComplete = collectedCount >= 50;
 
     return Stack(
       children: [
@@ -391,7 +410,6 @@ class _InventoryPageState extends State<InventoryPage> {
             ),
           ),
         ),
-        // 🌟 集滿 50 個就不再顯示裂痕
         if (!isComplete)
           Positioned.fill(
             child: CustomPaint(painter: _CrackPainter(def.color)),
@@ -402,13 +420,13 @@ class _InventoryPageState extends State<InventoryPage> {
           right: 0,
           bottom: 0,
           child: Container(
-            color: Colors.black87,
-            padding: const EdgeInsets.symmetric(vertical: 2),
+            color: Colors.black, // 💡 精緻高透暗底
+            padding: const EdgeInsets.symmetric(vertical: 3),
             child: Text(
-              isComplete ? '已集齊' : '$collectedCount / 50', // 🌟 集滿時顯示專屬文字
+              isComplete ? '已集齊' : '$collectedCount / 50',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: isComplete ? Colors.amberAccent : def.color,
+                color: isComplete ? AppColors.textTitle : AppColors.accentPink,
                 fontSize: 10,
                 fontWeight: FontWeight.bold,
                 fontFamily: 'monospace',
@@ -421,7 +439,6 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   Widget _buildDetailPanel() {
-    // 1. 素材面板
     if (_currentTab == 0) {
       if (_selectedMaterialIndex == null ||
           _selectedMaterialIndex! >= _materialItems.length) {
@@ -438,7 +455,6 @@ class _InventoryPageState extends State<InventoryPage> {
       );
     }
 
-    // 道具面板
     if (_currentTab == 1) {
       if (_selectedItemIndex == null ||
           _selectedItemIndex! >= _usableItems.length) {
@@ -455,7 +471,6 @@ class _InventoryPageState extends State<InventoryPage> {
       );
     }
 
-    // 3. 記憶殘片面板
     if (_selectedMemoryIndex == null ||
         _selectedMemoryIndex! >= _memoryItems.length) {
       return _emptyDetail();
@@ -466,7 +481,6 @@ class _InventoryPageState extends State<InventoryPage> {
     final bool isComplete = itemData.value.length >= 50;
     final bool isSynthesized = _unlockedAvatars.contains(def.id);
 
-    // 動態按鈕區塊
     Widget actionButtons = Padding(
       padding: const EdgeInsets.only(top: 12.0),
       child: Wrap(
@@ -476,54 +490,58 @@ class _InventoryPageState extends State<InventoryPage> {
           ElevatedButton.icon(
             icon: const Icon(
               Icons.menu_book_rounded,
-              color: Colors.black,
-              size: 18,
+              color: AppColors.backgroundDark, // 💡 反白
+              size: 16,
             ),
             label: const Text(
               '閱讀記憶',
-              style: TextStyle(
-                color: Colors.black,
-                fontWeight: FontWeight.bold,
-                fontSize: 13,
-              ),
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
             ),
             style: ElevatedButton.styleFrom(
-              backgroundColor: def.color,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              backgroundColor: AppColors.primaryBlue, // 💡 閱讀記憶改用主要科技藍
+              foregroundColor: AppColors.backgroundDark, // 💡 高對比反白
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(16.0), // 💡 採用 16.0 圓角
               ),
             ),
             onPressed: () => _showMemoryReader(def, itemData.value),
           ),
 
-          // 條件達成：已集滿 50 碎片 且 還沒合成過，才顯示「合成投影」按鈕
           if (isComplete && !isSynthesized)
-            ElevatedButton.icon(
-              icon: const Icon(
-                Icons.auto_fix_high_rounded,
-                color: Colors.black,
-                size: 18,
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16.0),
+                boxShadow: const [
+                  BoxShadow(
+                    color: AppColors.glowShadow, // 💡 合成按鈕套用微光特效
+                    blurRadius: 10,
+                    offset: Offset(0, 3),
+                  ),
+                ],
               ),
-              label: const Text(
-                '合成投影',
-                style: TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                label: const Text(
+                  '合成投影',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor:
+                      AppColors.accentPink, // 💡 合成投影改用代表溫馨人情味的互動粉橘
+                  foregroundColor: AppColors.backgroundDark, // 💡 高對比反白
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16.0), // 💡 採用 16.0 圓角
+                  ),
+                ),
+                onPressed: () => _synthesizeAvatar(def.id),
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.amberAccent,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              onPressed: () => _synthesizeAvatar(def.id),
             ),
         ],
       ),
@@ -543,7 +561,10 @@ class _InventoryPageState extends State<InventoryPage> {
     return Center(
       child: Text(
         '未選擇物品',
-        style: TextStyle(color: _textColor.withOpacity(0.5), fontSize: 18),
+        style: TextStyle(
+          color: AppColors.bodyText.withOpacity(0.5),
+          fontSize: 16,
+        ),
       ),
     );
   }
@@ -557,29 +578,26 @@ class _InventoryPageState extends State<InventoryPage> {
     Color? effectColor,
   }) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      margin: const EdgeInsets.fromLTRB(20, 0, 20, 24), // 💡 符合標準 20 邊距規範
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: _panelColor,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _goldColor.withOpacity(0.3)),
+        color: AppColors.cardBackground, // 💡 修改為卡片表面材質色
+        borderRadius: BorderRadius.circular(20.0), // 💡 採用大卡片統一 20.0 圓角
+        border: Border.all(color: Colors.white10, width: 0.8),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 120,
-            height: 120,
+            width: 110,
+            height: 110,
             decoration: BoxDecoration(
-              color: _slotColor,
-              border: Border.all(color: _goldColor, width: 2),
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [
-                BoxShadow(color: Colors.black.withOpacity(0.5), blurRadius: 8),
-              ],
+              color: AppColors.backgroundDark, // 💡 內部展示格改用深背景
+              border: Border.all(color: Colors.white10, width: 1),
+              borderRadius: BorderRadius.circular(14.0),
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(13.0),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -605,33 +623,32 @@ class _InventoryPageState extends State<InventoryPage> {
                   child: Text(
                     nameEn,
                     maxLines: 1,
-                    style: TextStyle(
-                      color: _goldColor,
-                      fontSize: 22,
+                    style: const TextStyle(
+                      color: AppColors.primaryBlue, // 💡 英文主名改用主要科技藍
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      fontFamily: 'serif',
-                      letterSpacing: 1.2,
+                      letterSpacing: 1.0,
                     ),
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
                   nameZh,
-                  style: TextStyle(
-                    color: _textColor,
-                    fontSize: 16,
+                  style: const TextStyle(
+                    color: AppColors.titleText, // 💡 中文名稱改用珍珠白
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Expanded(
                   child: SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
                     child: Text(
                       desc,
-                      style: TextStyle(
-                        color: _textColor.withOpacity(0.8),
-                        fontSize: 14,
+                      style: const TextStyle(
+                        color: AppColors.bodyText, // 💡 描述內文採用內文灰
+                        fontSize: 13,
                         height: 1.5,
                       ),
                     ),
@@ -653,38 +670,48 @@ class _InventoryPageState extends State<InventoryPage> {
       context: context,
       builder: (ctx) {
         return Dialog(
-          backgroundColor: const Color(0xFF161816),
+          backgroundColor: AppColors.cardBackground, // 💡 對話框全面改用表面材質色
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(20.0), // 💡 統一使用 20.0 圓角
           ),
           child: Column(
             children: [
               Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 16,
+                ),
                 decoration: BoxDecoration(
-                  color: Colors.black45,
+                  color: Colors.black, // 💡 低調暗化頂欄
                   borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(14),
+                    top: Radius.circular(20.0),
                   ),
                   border: Border(
-                    bottom: BorderSide(color: def.color.withOpacity(0.3)),
+                    bottom: BorderSide(color: def.color.withOpacity(0.2)),
                   ),
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.auto_stories_rounded, color: def.color),
+                    Icon(
+                      Icons.auto_stories_rounded,
+                      color: def.color,
+                      size: 22,
+                    ),
                     const SizedBox(width: 12),
                     Text(
                       '已還原記憶 (${sortedFrags.length}/50)',
                       style: TextStyle(
                         color: def.color,
-                        fontSize: 18,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     const Spacer(),
                     IconButton(
-                      icon: const Icon(Icons.close, color: Colors.grey),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: AppColors.bodyText,
+                      ),
                       onPressed: () => Navigator.pop(ctx),
                     ),
                   ],
@@ -703,11 +730,11 @@ class _InventoryPageState extends State<InventoryPage> {
                     );
 
                     return Container(
-                      margin: const EdgeInsets.only(bottom: 16),
-                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.black26,
-                        borderRadius: BorderRadius.circular(8),
+                        color: AppColors.backgroundDark, // 💡 記憶塊內層改用深背景增加層次
+                        borderRadius: BorderRadius.circular(12.0),
                         border: Border(
                           left: BorderSide(color: def.color, width: 4),
                         ),
@@ -721,14 +748,15 @@ class _InventoryPageState extends State<InventoryPage> {
                               color: def.color,
                               fontWeight: FontWeight.bold,
                               fontFamily: 'monospace',
+                              fontSize: 13,
                             ),
                           ),
                           const SizedBox(height: 8),
                           Text(
                             fragDef.content,
                             style: const TextStyle(
-                              color: Colors.white70,
-                              height: 1.6,
+                              color: AppColors.titleText, // 💡 殘片文字改用標題珍珠白提升易讀性
+                              height: 1.5,
                               fontSize: 14,
                             ),
                           ),
@@ -754,8 +782,8 @@ class _CrackPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = effectColor.withOpacity(0.7)
-      ..strokeWidth = 1.5
+      ..color = effectColor.withOpacity(0.6)
+      ..strokeWidth = 1.2
       ..style = PaintingStyle.stroke;
 
     final path = Path();

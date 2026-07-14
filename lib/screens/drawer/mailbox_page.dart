@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/mail_service.dart';
 import '../../materials/app_data.dart';
 import 'package:intl/intl.dart';
+import '../../materials/app_colors.dart';
 
 /// 🌟 建立一個共用的信件模型，用來統合「私人信件」與「全服信件」
 class MailItem {
@@ -65,20 +66,24 @@ class EnvelopeConfig {
   }) {
     final bool isPinkHeart = envelopeType == 'pinkHeart';
 
-    // 1. 基礎信紙主題色系配置
-    Color bg = isPinkHeart ? const Color(0xFF2E151B) : const Color(0xFF1B110E);
-    Color title = isPinkHeart ? Colors.pinkAccent : Colors.amber;
+    // 1. 基礎信紙主題色系配置 (微調為 Premium Dark Theme 配色)
+    Color bg = isPinkHeart ? const Color(0xFF200F12) : AppColors.cardBackground;
+    Color title = isPinkHeart ? AppColors.accentPink : AppColors.primaryBlue;
     Color subtitle = isPinkHeart && !isRead
-        ? Colors.pink.shade200
-        : Colors.amber.shade200;
+        ? AppColors.accentPink.withOpacity(0.8)
+        : AppColors.bodyText;
     Color closeBorder = isPinkHeart
-        ? Colors.pinkAccent.withValues(alpha: 0.3)
-        : Colors.white24;
-    Color closeText = isPinkHeart ? Colors.pink.shade100 : Colors.white54;
+        ? AppColors.accentPink.withOpacity(0.3)
+        : Colors.white12;
+    Color closeText = isPinkHeart
+        ? AppColors.accentPink.withOpacity(0.9)
+        : AppColors.bodyText;
     Color unreadBorder = isPinkHeart
-        ? Colors.pinkAccent.withValues(alpha: 0.5)
-        : Colors.amber.withValues(alpha: 0.3);
-    Color unreadDot = isPinkHeart ? Colors.pinkAccent : Colors.redAccent;
+        ? AppColors.accentPink.withOpacity(0.4)
+        : AppColors.primaryBlue.withOpacity(0.3);
+    Color unreadDot = isPinkHeart
+        ? AppColors.accentPink
+        : AppColors.primaryBlue;
 
     // 2. 依據郵件本質決定左側 Icon 與高亮色彩
     IconData ic;
@@ -86,16 +91,24 @@ class EnvelopeConfig {
 
     if (mailType == MailType.reward.name) {
       ic = Icons.card_giftcard;
-      icColor = isRead ? Colors.white38 : Colors.greenAccent;
+      icColor = isRead
+          ? AppColors.bodyText.withOpacity(0.5)
+          : const Color(0xFF4DFF94); // 鮮亮科技綠
     } else if (mailType == MailType.system.name) {
       ic = Icons.campaign;
-      icColor = isRead ? Colors.white38 : Colors.redAccent;
+      icColor = isRead
+          ? AppColors.bodyText.withOpacity(0.5)
+          : AppColors.accentPink;
     } else if (isPinkHeart) {
       ic = Icons.favorite;
-      icColor = isRead ? Colors.white38 : Colors.pinkAccent;
+      icColor = isRead
+          ? AppColors.bodyText.withOpacity(0.5)
+          : AppColors.accentPink;
     } else {
       ic = Icons.mail;
-      icColor = isRead ? Colors.white38 : Colors.amber;
+      icColor = isRead
+          ? AppColors.bodyText.withOpacity(0.5)
+          : AppColors.primaryBlue;
     }
 
     return EnvelopeConfig(
@@ -121,7 +134,6 @@ class MailboxPage extends StatelessWidget {
       MailService.markAsRead(mail.id, mail.isGlobal);
     }
 
-    // 🌟 修改：不再使用 BottomSheet，直接導向全新獨立的信件詳細頁面
     Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => MailDetailPage(mail: mail)),
@@ -133,19 +145,19 @@ class MailboxPage extends StatelessWidget {
     final uid = AppData.stationUser?.uid ?? '';
 
     return Scaffold(
-      backgroundColor: const Color(0xFF2E1A11),
+      backgroundColor: AppColors.backgroundDark, // 💡 改用全域高質感暗色底座
       appBar: AppBar(
         title: const Text(
           '信箱',
           style: TextStyle(
-            color: Colors.amber,
+            color: AppColors.titleText, // 💡 採用標題珍珠白
             fontWeight: FontWeight.bold,
             letterSpacing: 2,
           ),
         ),
         backgroundColor: Colors.transparent,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
+        iconTheme: const IconThemeData(color: AppColors.titleText),
       ),
       body: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance
@@ -171,7 +183,11 @@ class MailboxPage extends StatelessWidget {
                       !privateSnap.hasData ||
                       !userSnap.hasData) {
                     return const Center(
-                      child: CircularProgressIndicator(color: Colors.amber),
+                      child: CircularProgressIndicator(
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          AppColors.primaryBlue,
+                        ),
+                      ),
                     );
                   }
 
@@ -230,18 +246,20 @@ class MailboxPage extends StatelessWidget {
                       child: Text(
                         '收件匣是空的...',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white54),
+                        style: TextStyle(color: AppColors.bodyText),
                       ),
                     );
                   }
 
                   return ListView.builder(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ), // 💡 採用標準邊距
                     itemCount: allMails.length,
                     itemBuilder: (context, index) {
                       final mail = allMails[index];
 
-                      // 🌟 調用結構化配置
                       final config = EnvelopeConfig.getConfig(
                         envelopeType: mail.envelopeType,
                         mailType: mail.type,
@@ -256,8 +274,11 @@ class MailboxPage extends StatelessWidget {
                           if (!mail.isRead) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('請先閱讀信件再進行刪除！'),
-                                backgroundColor: Colors.redAccent,
+                                content: Text(
+                                  '請先閱讀信件再進行刪除！',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                backgroundColor: AppColors.accentPink,
                               ),
                             );
                             return false;
@@ -265,8 +286,11 @@ class MailboxPage extends StatelessWidget {
                           if (mail.type == MailType.reward.name) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('包含獎勵的信件無法被刪除！'),
-                                backgroundColor: Colors.redAccent,
+                                content: Text(
+                                  '包含獎勵的信件無法被刪除！',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                backgroundColor: AppColors.accentPink,
                               ),
                             );
                             return false;
@@ -275,52 +299,75 @@ class MailboxPage extends StatelessWidget {
                         },
                         background: Container(
                           alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
+                          padding: const EdgeInsets.only(right: 24),
+                          margin: const EdgeInsets.only(bottom: 12),
                           decoration: BoxDecoration(
-                            color: Colors.red.shade800,
-                            borderRadius: BorderRadius.circular(12),
+                            color: const Color(0xFF3A1A1A), // 💡 微暗暗酒紅色
+                            borderRadius: BorderRadius.circular(16.0),
                           ),
-                          child: const Icon(Icons.delete, color: Colors.white),
+                          child: const Icon(
+                            Icons.delete_sweep_rounded,
+                            color: AppColors.accentPink,
+                          ),
                         ),
                         onDismissed: (direction) {
                           MailService.deleteMail(mail.id, mail.isGlobal);
                         },
                         child: Card(
                           color: mail.isRead
-                              ? Colors.brown.shade900.withValues(alpha: 0.5)
-                              : Colors.brown.shade800,
-                          elevation: mail.isRead ? 0 : 4,
+                              ? AppColors.cardBackground.withOpacity(
+                                  0.5,
+                                ) // 💡 使用 cardBackground
+                              : AppColors.cardBackground,
+                          elevation: 0,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(
+                              20.0,
+                            ), // 💡 統一 20.0 溫馨圓角
                             side: BorderSide(
                               color: mail.isRead
                                   ? Colors.transparent
                                   : config.unreadBorderColor,
+                              width: 1.2,
                             ),
                           ),
                           margin: const EdgeInsets.only(bottom: 12),
                           child: ListTile(
                             contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 8,
+                              horizontal: 18,
+                              vertical: 10,
                             ),
                             leading: Stack(
                               children: [
-                                Icon(
-                                  config.leadingIcon,
-                                  color: config.iconColor,
-                                  size: 30,
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: config.iconColor.withOpacity(0.1),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    config.leadingIcon,
+                                    color: config.iconColor,
+                                    size: 24,
+                                  ),
                                 ),
                                 if (!mail.isRead)
                                   Positioned(
-                                    right: 0,
-                                    top: 0,
+                                    right: 2,
+                                    top: 2,
                                     child: Container(
-                                      width: 10,
-                                      height: 10,
+                                      width: 8,
+                                      height: 8,
                                       decoration: BoxDecoration(
                                         color: config.unreadDotColor,
                                         shape: BoxShape.circle,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: config.unreadDotColor
+                                                .withOpacity(0.6),
+                                            blurRadius: 6,
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -330,11 +377,12 @@ class MailboxPage extends StatelessWidget {
                               mail.title,
                               style: TextStyle(
                                 color: mail.isRead
-                                    ? Colors.white70
-                                    : Colors.white,
+                                    ? AppColors.bodyText
+                                    : AppColors.titleText,
                                 fontWeight: mail.isRead
                                     ? FontWeight.normal
                                     : FontWeight.bold,
+                                fontSize: 15,
                               ),
                             ),
                             subtitle: Padding(
@@ -373,7 +421,6 @@ class MailDetailPage extends StatelessWidget {
     final dateStr = DateFormat('yyyy-MM-dd HH:mm').format(mail.createdAt);
     final messenger = ScaffoldMessenger.of(context);
 
-    // 獲取結構化樣式
     final config = EnvelopeConfig.getConfig(
       envelopeType: mail.envelopeType,
       mailType: mail.type,
@@ -386,11 +433,11 @@ class MailDetailPage extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
+        iconTheme: const IconThemeData(color: AppColors.titleText),
       ),
       body: Stack(
         children: [
-          // 🌟 核心修改：將愛心浮水印不透明度調高至明顯的 0.12
+          // 🌟 將愛心浮水印不透明度調高至明顯的 0.12 (維持與原本同樣邏輯)
           if (config.hasHeartWatermark) ...[
             Positioned(
               top: -10,
@@ -398,7 +445,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 160,
-                color: Colors.pinkAccent.withValues(alpha: 0.12),
+                color: AppColors.accentPink.withOpacity(0.12),
               ),
             ),
             Positioned(
@@ -407,7 +454,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 130,
-                color: Colors.pinkAccent.withValues(alpha: 0.12),
+                color: AppColors.accentPink.withOpacity(0.12),
               ),
             ),
             Positioned(
@@ -416,7 +463,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 90,
-                color: Colors.pinkAccent.withValues(alpha: 0.12),
+                color: AppColors.accentPink.withOpacity(0.12),
               ),
             ),
             Positioned(
@@ -425,7 +472,7 @@ class MailDetailPage extends StatelessWidget {
               child: Icon(
                 Icons.favorite,
                 size: 60,
-                color: Colors.pinkAccent.withValues(alpha: 0.12),
+                color: AppColors.accentPink.withOpacity(0.12),
               ),
             ),
           ],
@@ -452,13 +499,18 @@ class MailDetailPage extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.red.shade900,
+                          color: AppColors.accentPink.withOpacity(
+                            0.2,
+                          ), // 💡 官方改用帶有透感的高質感紅粉標籤
                           borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: AppColors.accentPink.withOpacity(0.5),
+                          ),
                         ),
                         child: const Text(
                           '官方',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: AppColors.accentPink,
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
                           ),
@@ -480,14 +532,14 @@ class MailDetailPage extends StatelessWidget {
                 Text(
                   '寄件人: ${mail.senderName}\n時間: $dateStr',
                   style: const TextStyle(
-                    color: Colors.white54,
+                    color: AppColors.bodyText,
                     fontSize: 12,
                     height: 1.4,
                   ),
                 ),
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Divider(color: Colors.white12),
+                  child: Divider(color: Colors.white10),
                 ),
 
                 // 內文滾動區域
@@ -499,7 +551,7 @@ class MailDetailPage extends StatelessWidget {
                       child: Text(
                         mail.content,
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: AppColors.titleText,
                           fontSize: 16,
                           height: 1.6,
                           letterSpacing: 0.5,
@@ -520,14 +572,20 @@ class MailDetailPage extends StatelessWidget {
                         style: OutlinedButton.styleFrom(
                           side: BorderSide(
                             color: config.closeButtonBorderColor,
+                            width: 1.2,
                           ),
                           foregroundColor: config.closeButtonTextColor,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(
+                              16.0,
+                            ), // 💡 採用溫馨 16.0 圓角
                           ),
                         ),
-                        child: const Text('關閉郵件'),
+                        child: const Text(
+                          '關閉郵件',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ),
                     if (mail.type != MailType.reward.name) ...[
@@ -537,16 +595,23 @@ class MailDetailPage extends StatelessWidget {
                           await MailService.deleteMail(mail.id, mail.isGlobal);
                           if (context.mounted) Navigator.pop(context);
                           messenger.showSnackBar(
-                            const SnackBar(
-                              content: Text('信件已徹底銷毀'),
-                              backgroundColor: Colors.brown,
+                            SnackBar(
+                              content: const Text(
+                                '信件已徹底銷毀',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              backgroundColor: AppColors.cardBackground,
+                              behavior: SnackBarBehavior.floating,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12.0),
+                              ),
                             ),
                           );
                         },
                         icon: const Icon(Icons.delete_outline, size: 18),
                         label: const Text('刪除'),
                         style: TextButton.styleFrom(
-                          foregroundColor: Colors.white38,
+                          foregroundColor: AppColors.bodyText,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
