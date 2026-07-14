@@ -884,7 +884,7 @@ class _GachaResultOverlayState extends State<_GachaResultOverlay>
                       ),
                     ),
                     child: Text(
-                      '碎片 #$fragmentId',
+                      '殘片 #$fragmentId',
                       style: TextStyle(
                         color: isEpic ? Colors.amberAccent : Colors.cyanAccent,
                         fontSize: 11,

@@ -1289,6 +1289,245 @@ class AvatarDictionary {
         ),
       ],
     ),
+    'supreme_empress': AvatarInfoDef(
+      id: 'supreme_empress',
+      nameZh: '至高女帝',
+      nameEn: 'Supreme Empress',
+      description:
+          '從最底層一路逆襲，憑藉冰冷的鋼鐵手腕與卓越的數據天賦，登基成為掌控帝國命脈的至高女皇。她的一生在鐵血清洗與打破階級的變革中交織，以「大仁慈與大殘酷」重塑了混亂的舊世界，是一位將時代玩弄於股掌間的鋼鐵女帝。',
+      imagePath: 'assets/img/avatars/supreme_empress.png',
+      color: Color.fromARGB(255, 244, 197, 30),
+      fragments: [
+        AvatarMemoryFragment(
+          index: 1,
+          content: '下巢區的女孩只有兩條路：餓死，或者賣掉器官。但我選了第三條。我破解了上層區的基因鎖，讓他們看見了我的價值。',
+        ),
+        AvatarMemoryFragment(
+          index: 2,
+          content:
+              '十四歲那年，我被帶進了那座漂浮在雲端的皇宮。他們叫我「隨侍編譯官」，說穿了，不過是老皇帝身邊一個懂得修理晶片的美麗玩物。',
+        ),
+        AvatarMemoryFragment(
+          index: 3,
+          content:
+              '皇宮裡的燈光永遠是暖金色的。那些大人物穿著光鮮亮麗的絲綢，討論著如何削減底層的氧氣。我低著頭為他們倒酒，把每一個密碼都記在心裡。',
+        ),
+        AvatarMemoryFragment(
+          index: 4,
+          content:
+              '大家都說我不守本分。一個底層來的女人，居然妄想看懂國家主機的代碼。他們不知道，這座看似堅固的堡壘，早被貴族的貪婪蛀空了。',
+        ),
+        AvatarMemoryFragment(
+          index: 5,
+          content:
+              '老皇帝喜歡我的聰明。他讓我接觸那些龐大的運算數據，以為我只是一隻乖巧的雀鳥。他不知道，雀鳥的眼睛裡，裝著一整個即將燃燒的帝國。',
+        ),
+        AvatarMemoryFragment(
+          index: 6,
+          content:
+              '他們以為權力是靠血統傳承的。但我知道，未來的權力，只屬於那些能掌控數據與系統的人。我安靜地潛伏著，等待著一擊致命的機會。',
+        ),
+        AvatarMemoryFragment(
+          index: 7,
+          content:
+              '老皇帝死在一場邊境叛亂中。我們這些失去價值的女人，被新皇當作垃圾一樣，丟進了底層的「回收區」。那裡沒有陽光，只有等死的絕望。',
+        ),
+        AvatarMemoryFragment(
+          index: 8,
+          content:
+              '在回收區的那些日子，我靠著修理廢棄的機械臂換取營養液。我告訴自己，我絕不會死在這裡。我要爬回去，把那些高高在上的人踩在腳下。',
+        ),
+        AvatarMemoryFragment(
+          index: 9,
+          content:
+              '軟弱的新皇有一顆多情的心。我只用了一段加密的舊日虛擬影像，就讓他想起了我。他違背了貴族們的意願，將我重新接回了雲端皇宮。',
+        ),
+        AvatarMemoryFragment(
+          index: 10,
+          content: '舊貴族們視我為眼中釘。他們覺得一個下巢區的女人，不配觸碰權力的核心。他們暗中策劃著要用毒藥毀掉我，甚至毀掉我的一切。',
+        ),
+        AvatarMemoryFragment(
+          index: 11,
+          content: '為了穩固地位，我用自己的基因序列，培育了一個完美的複製體嬰兒。她是我的骨血，也是我手中最殘忍的棋子。',
+        ),
+        AvatarMemoryFragment(
+          index: 12,
+          content:
+              '嬰兒死了，死於舊貴族的毒藥——或者說，死於我故意放任的毒藥。我抱著那具冰冷的幼小軀體，在朝堂上哭得撕心裂肺。這是我最痛的演出。',
+        ),
+        AvatarMemoryFragment(
+          index: 13,
+          content:
+              '不流血，就無法撕開舊貴族的咽喉。新皇被徹底激怒了，他終於給了我清洗朝堂的權力。那一天，皇宮的白玉台階被貴族們的血染成了深紅色。',
+        ),
+        AvatarMemoryFragment(
+          index: 14,
+          content:
+              '我踏著敵人的屍體，一步步走上了權力的最高處。那個曾經軟弱的新皇，如今只能在我的陰影下瑟瑟發抖。我不再是玩物，我是這座皇宮的主人。',
+        ),
+        AvatarMemoryFragment(
+          index: 15,
+          content:
+              '我下令建造「萬象通天塔」。那是一座聳入雲霄的超級信號塔，我要將全國的數據與軍事網絡，全部集中在我的掌心。沒有人能再反抗我。',
+        ),
+        AvatarMemoryFragment(
+          index: 16,
+          content: '終於，我登基了。我改寫了國家的名字，成為了這個科技帝國史無前例的女帝。',
+        ),
+        AvatarMemoryFragment(
+          index: 17,
+          content: '但我的野心不止於此。我極度厭惡舊貴族的血統論。憑什麼那些廢物生來就能享受一切，而下巢區的天才卻只能在垃圾堆裡腐爛？',
+        ),
+        AvatarMemoryFragment(
+          index: 18,
+          content: '我頒布了「天賦解碼法案」。不論你出生在臭水溝還是雲端，只要你的智力通過測試，就能晉升為國家的核心階層。',
+        ),
+        AvatarMemoryFragment(
+          index: 19,
+          content:
+              '這道法案震驚了全國。舊貴族們瘋了，他們失去了世襲的特權，失去了永遠奴役底層的資格。他們開始聯合起來，發動了企圖推翻我的內戰。',
+        ),
+        AvatarMemoryFragment(
+          index: 20,
+          content:
+              '我坐在王座上，冷笑著看著那些全息投影上的叛亂紅點。讓他們鬧吧。這正是我想要的。我要用這場戰爭，把舊世界的膿瘡徹底挖乾淨。',
+        ),
+        AvatarMemoryFragment(
+          index: 21,
+          content:
+              '我一邊用鐵血手腕鎮壓叛亂，一邊卻暗中放任那些底層的反抗軍，讓他們去殺死那些保守派的財閥。我像一個棋手，讓舉國的戰亂成為我的刀刃。',
+        ),
+        AvatarMemoryFragment(
+          index: 22,
+          content:
+              '那些曾經只能在下水道裡等死的窮孩子，現在穿上了筆挺的制服，成為了我的軍官與工程師。在他們眼中，我是拯救一切的聖母神皇。',
+        ),
+        AvatarMemoryFragment(
+          index: 23,
+          content: '但我也知道，我的雙手沾滿了鮮血。為了這個絕對理性的新秩序，我殺了一整代人。我成了舊居民口中的「妖后」、「惡魔」。',
+        ),
+        AvatarMemoryFragment(
+          index: 24,
+          content:
+              '叛軍中，有個騎著懸浮機車的年輕人。他穿著一身白銀裝甲，長槍如龍，在戰場上極其耀眼。我曾下令招降他，想讓他成為我的禁衛。',
+        ),
+        AvatarMemoryFragment(
+          index: 25,
+          content: '但那個少年拒絕了我。他不認同我的權謀與殺戮，他只懂純粹地守護弱者。那種乾淨又倔強的眼神，真讓人感到一絲嫉妒。',
+        ),
+        AvatarMemoryFragment(
+          index: 26,
+          content:
+              '戰爭持續了很久。我的帝國變得極度高效，但也冷酷到了極致。一切都被數據量化，每個人都在各自的崗位上運轉，像是一台完美的巨大機器。',
+        ),
+        AvatarMemoryFragment(
+          index: 27,
+          content: '偶爾，我會站在萬象通天塔的頂端，俯瞰這座沒有溫度的城市。我給了底層人尊嚴與上升的通道，但我卻奪走了這個世界的自由。',
+        ),
+        AvatarMemoryFragment(
+          index: 28,
+          content: '這是一場等價交換。在資源即將耗盡的年代，沒有絕對的強權，人類只會在內耗中滅亡。我只是做了必須有人來做的事。',
+        ),
+        AvatarMemoryFragment(
+          index: 29,
+          content: '他們說我冷酷無情。可是，如果我不比那些男人更狠毒、更果斷，我早在十四歲那年，就死在下巢區那個骯髒的巷子裡了。',
+        ),
+        AvatarMemoryFragment(
+          index: 30,
+          content:
+              '隨著年歲增長，我的身體開始衰老，但我的大腦依然與國家的主機緊密相連。我能感覺到，這個由我一手打造的帝國，正在暗流湧動。',
+        ),
+        AvatarMemoryFragment(
+          index: 31,
+          content: '那些被我提拔上來的底層天才們，如今也成了新的權貴。他們開始畏懼我的獨裁，開始暗中串聯，企圖奪取通天塔的控制權。',
+        ),
+        AvatarMemoryFragment(
+          index: 32,
+          content: '歷史總是驚人的相似。屠龍者最終都會長出鱗片。我看著監控畫面裡那些年輕而充滿野心的臉龐，彷彿看到了當年的自己。',
+        ),
+        AvatarMemoryFragment(
+          index: 33,
+          content: '叛變發生的那天，天空下著酸雨。我的禁衛軍首領背叛了我，他打開了皇宮的防禦護盾，讓叛軍的機甲長驅直入。',
+        ),
+        AvatarMemoryFragment(
+          index: 34,
+          content:
+              '警報聲響徹了整座萬象通天塔。系統提示我，是否要啟動最終的防禦武器，將那些叛軍全部抹殺。只要我按下按鈕，他們都會化為灰燼。',
+        ),
+        AvatarMemoryFragment(
+          index: 35,
+          content:
+              '但我停下了手。我坐在冰冷的女帝王座上，看著大門被緩緩轟開。我已經老了，這個時代，也該交給下一個願意雙手沾滿鮮血的人了。',
+        ),
+        AvatarMemoryFragment(
+          index: 36,
+          content: '我啟動了主機的自毀程序。不是為了毀滅這個國家，而是為了切斷我對這個國家的絕對控制。我將所有的核心數據，全部格式化。',
+        ),
+        AvatarMemoryFragment(
+          index: 37,
+          content: '叛軍衝進大殿時，看到的是一個穿著華麗衣裳、安靜微笑著的老人。我沒有反抗，只是平靜地看著他們手中指向我的武器。',
+        ),
+        AvatarMemoryFragment(
+          index: 38,
+          content: '「系統已清空。」主機發出最後的提示音。我留下了一塊完全空白的虛擬代碼碑，沒有記載我的任何功績，也沒有一句辯解。',
+        ),
+        AvatarMemoryFragment(
+          index: 39,
+          content: '朕的功與過，不需要你們這群凡人來定論。我給了你們一個沒有舊貴族的新世界，剩下的，讓未來的歷史自己去重寫代碼吧。',
+        ),
+        AvatarMemoryFragment(
+          index: 40,
+          content:
+              '我閉上了眼睛。在那一瞬間，我彷彿又回到了十四歲那年，那個在下巢區仰望著雲端皇宮的女孩。這一生，我活得足夠精彩，也足夠殘酷了。',
+        ),
+        AvatarMemoryFragment(
+          index: 41,
+          content:
+              '她在王座上停止了呼吸。叛軍們面對著這具失去生命的軀體，竟然沒有人敢上前一步。那種至高無上的威嚴，即使在死後依然讓人恐懼。',
+        ),
+        AvatarMemoryFragment(
+          index: 42,
+          content:
+              '沒有人能真正評價這位女帝。她是用血腥洗刷階級的暴君，也是為底層帶來曙光的聖人。她的空白代碼碑，成了這個帝國最大的謎團。',
+        ),
+        AvatarMemoryFragment(
+          index: 43,
+          content: '在她死後，她建立的那套極度理性的數據管理體制，被完整地保留了下來。那成為了後來人類在末日中建立「避難所」的最初雛形。',
+        ),
+        AvatarMemoryFragment(
+          index: 44,
+          content:
+              '據說，後來掌管世界資源的中央 AI「巴力」，在運算邏輯上深深受了她的影響。那種超越時代的大仁慈與大殘酷，成了機器的第一課。',
+        ),
+        AvatarMemoryFragment(
+          index: 45,
+          content: '歷史的車輪繼續向前，星塵風暴即將席捲整個世界。而這位女皇的記憶與數據，則被封存在了世界最深處的伺服器裡。',
+        ),
+        AvatarMemoryFragment(
+          index: 46,
+          content:
+              '許多年後，當中央 AI 產生了人性，它在無數的舊世界檔案中，重新喚醒了這段沉睡的代碼。它被那種不屈的野心與孤高深深震撼。',
+        ),
+        AvatarMemoryFragment(
+          index: 47,
+          content: '這不再是一段冰冷的歷史，而是一縷強大的英靈。她從底層爬向權力巔峰的意志，化作了數據矩陣中最耀眼的一抹暗金色光芒。',
+        ),
+        AvatarMemoryFragment(
+          index: 48,
+          content:
+              '即使世界已經毀滅，即使權貴的避難所已經倒塌，她的精神依然在這個名為 NEAR 的空間裡流傳。那是對命運最無情的嘲弄與反抗。',
+        ),
+        AvatarMemoryFragment(
+          index: 49,
+          content:
+              '外來的探索者啊，當你截獲這段記憶殘片時，請保持你的敬畏。你所面對的，是一位曾以凡人之軀，將整個時代踩在腳下的鋼鐵女帝。',
+        ),
+        AvatarMemoryFragment(
+          index: 50,
+          content: '「如果這世界是個殘酷的棋盤，那你就必須成為下棋的人。」虛擬的代碼中，傳來女皇最後的低語。',
+        ),
+      ],
+    ),
   };
 
   static AvatarInfoDef get(String id) {

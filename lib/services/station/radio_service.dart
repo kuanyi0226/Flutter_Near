@@ -61,6 +61,7 @@ class RadioService {
         'basketball_boy',
         'ballerina',
         'dame',
+        'supreme_empress',
       ];
       String selectedCharacter =
           memoryCharacters[_random.nextInt(memoryCharacters.length)];
