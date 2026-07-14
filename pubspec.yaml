@@ -40,6 +40,7 @@ dependencies:
   geolocator: ^14.0.2
   image_picker: ^1.2.2
   image: ^4.9.1
+  video_player: ^2.8.0
 
   record: ^7.0.0 # For low-quality audio recording
   audioplayers: ^6.0.0 # For audio playback
@@ -91,6 +92,7 @@ flutter:
     - assets/img/collections/items/
     - assets/img/avatars/
     - assets/img/firmament_station/
+    - assets/video/gacha_awaken.mp4
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

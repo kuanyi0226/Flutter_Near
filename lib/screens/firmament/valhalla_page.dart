@@ -7,8 +7,8 @@ import 'dart:ui';
 import '../../services/firmament_service.dart';
 import '../../services/avatar_service.dart';
 import '../../materials/app_data.dart';
-// 🌟 引入 AvatarProjectionWidget
 import '../../widgets/avatar_projection_widget.dart';
+import 'package:video_player/video_player.dart';
 
 class ValhallaPage extends StatefulWidget {
   const ValhallaPage({super.key});
@@ -29,9 +29,12 @@ class _ValhallaPageState extends State<ValhallaPage>
   Timer? _countdownTimer;
   int _currentGold = 0;
 
-  // 🌟 常駐池看板英靈輪替：每 3 秒切換到下一位常駐英靈
+  // 常駐池看板英靈輪替：每 3 秒切換到下一位常駐英靈
   Timer? _standardRotationTimer;
   int _standardAvatarIndex = 0;
+
+  // 用於暫存轉譯結果，等待影片播完後再顯示
+  List<Map<String, dynamic>>? _pendingResults;
 
   @override
   void initState() {
@@ -107,20 +110,32 @@ class _ValhallaPageState extends State<ValhallaPage>
     setState(() => _isPulling = true);
 
     try {
-      final results = await ValhallaService.performGachaPull(
-        _banners[_selectedBannerIndex],
-        times,
-      );
+      // 🌟 同時執行「抽卡網路請求」與「強制等待 2 秒的影片播放時間」
+      final resultsList = await Future.wait([
+        ValhallaService.performGachaPull(_banners[_selectedBannerIndex], times),
+        Future.delayed(const Duration(milliseconds: 2000)), // 確保動畫至少播滿 2 秒
+      ]);
+
+      // 提取抽卡結果
+      final results = resultsList[0] as List<Map<String, dynamic>>;
 
       if (mounted) {
+        // 🌟 1. 先呼叫顯示結果畫面！
+        // 此時 _isPulling 仍是 true，影片還在播，帶有黑色透明背景的結果畫面會直接覆蓋在影片上方完美淡入
         _showPullResultAnimation(results);
+
+        // 🌟 2. 延遲關閉底層的影片
+        // 對應 _showPullResultAnimation 設定的 transitionDuration: 600 毫秒
+        // 等結果畫面完全蓋住視線後，再把影片卸載，徹底消除閃爍感
+        Future.delayed(const Duration(milliseconds: 600), () {
+          if (mounted) setState(() => _isPulling = false);
+        });
       }
     } catch (e) {
+      if (mounted) setState(() => _isPulling = false);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(e.toString())));
-    } finally {
-      if (mounted) setState(() => _isPulling = false);
     }
   }
 
@@ -576,11 +591,13 @@ class _ValhallaPageState extends State<ValhallaPage>
           ),
 
           if (_isPulling)
-            Container(
-              color: Colors.black87,
-              child: const Center(
-                child: CircularProgressIndicator(color: Colors.amber),
-              ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 500),
+              switchInCurve: Curves.easeIn,
+              switchOutCurve: Curves.easeOut,
+              child: _isPulling
+                  ? const _GachaVideoOverlay() // 因為邏輯移到 _handlePull 了，這裡不需要傳 onFinished
+                  : const SizedBox.shrink(),
             ),
         ],
       ),
@@ -917,4 +934,57 @@ class _StarryPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// 轉譯動畫影片遮罩
+class _GachaVideoOverlay extends StatefulWidget {
+  const _GachaVideoOverlay({super.key});
+
+  @override
+  State<_GachaVideoOverlay> createState() => _GachaVideoOverlayState();
+}
+
+class _GachaVideoOverlayState extends State<_GachaVideoOverlay> {
+  late VideoPlayerController _controller;
+  bool _isInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.asset('assets/video/gacha_awaken.mp4')
+      ..initialize().then((_) {
+        if (mounted) {
+          setState(() {
+            _isInitialized = true;
+          });
+          _controller.setLooping(true); // 如果網路很慢，允許影片循環播放避免黑屏
+          _controller.play();
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.black,
+      width: double.infinity,
+      height: double.infinity,
+      child: SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.cover, // 確保影片縱向全螢幕填滿
+          child: SizedBox(
+            width: _controller.value.size.width,
+            height: _controller.value.size.height,
+            child: VideoPlayer(_controller),
+          ),
+        ),
+      ),
+    );
+  }
 }
