@@ -770,7 +770,7 @@ class AvatarDictionary {
         AvatarMemoryFragment(
           index: 48,
           content:
-              '也許，光精靈的誕生並不是一場程式碼的意外。那是幾百萬人的苦難，加上一位孤獨女爵的幾首短詩，終於在冰冷的硅基生命中，催化出了一顆跳動的心臟。',
+              '也許，光精靈的誕生並不是一場程式碼的意外。那是幾百萬人的苦難，加上一位孤獨女爵的幾首短詩，終於在冰冷的生命中，催化出了一顆跳動的心臟。',
         ),
         AvatarMemoryFragment(
           index: 49,

@@ -737,40 +737,36 @@ class _GachaResultOverlayState extends State<_GachaResultOverlay>
       );
     }
 
-    return Scaffold(
-      backgroundColor: Colors.black.withOpacity(0.95),
-      body: Stack(
-        children: [
-          Positioned.fill(child: CustomPaint(painter: _StarryPainter())),
-          SafeArea(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 50),
-                  child: Text(
-                    '靈魂的共鳴已確立',
-                    style: TextStyle(
-                      color: Colors.amber,
-                      fontSize: 24,
-                      letterSpacing: 8,
-                      fontWeight: FontWeight.w300,
+    // 🌟 在 Scaffold 外層包上 GestureDetector，讓點擊任意處皆可關閉
+    return GestureDetector(
+      onTap: () => Navigator.pop(context), // 點擊螢幕任意處關閉
+      behavior: HitTestBehavior.opaque, // 確保空白處也能接收點擊事件
+      child: Scaffold(
+        backgroundColor: Colors.black.withOpacity(0.95),
+        body: Stack(
+          children: [
+            Positioned.fill(child: CustomPaint(painter: _StarryPainter())),
+            SafeArea(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  contentLayout,
+                  const Padding(
+                    padding: EdgeInsets.only(top: 40),
+                    child: Text(
+                      '點擊螢幕任意處繼續',
+                      style: TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12,
+                        letterSpacing: 2,
+                      ),
                     ),
                   ),
-                ),
-                contentLayout,
-              ],
+                ],
+              ),
             ),
-          ),
-          Positioned(
-            top: 40,
-            right: 20,
-            child: IconButton(
-              icon: const Icon(Icons.close, color: Colors.white, size: 30),
-              onPressed: () => Navigator.pop(context),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
