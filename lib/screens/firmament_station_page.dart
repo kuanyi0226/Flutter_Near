@@ -41,7 +41,7 @@ class _FirmamentStationPageState extends State<FirmamentStationPage>
     ),
     StationModule(
       id: 'observatory',
-      title: '觀測站',
+      title: '地表觀測站',
       icon: Icons.radar_rounded, // 🌟 Example Icon
     ),
   ];

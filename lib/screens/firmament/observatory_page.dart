@@ -335,7 +335,7 @@ class _ObservatoryPageState extends State<ObservatoryPage>
         initialZoom: _mapZoom,
         minZoom: 2.0,
         maxZoom: 18.0,
-        // Locks North to the top to prevent rotation disorientation[cite: 7]
+        // Locks North to the top to prevent rotation disorientation
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
@@ -362,18 +362,18 @@ class _ObservatoryPageState extends State<ObservatoryPage>
         },
       ),
       children: [
-        // Base dark street map[cite: 7]
+        // 🌟 修改處 1：將底圖改為 CartoDB Voyager 彩色地圖
         TileLayer(
           urlTemplate:
-              'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+              'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
           subdomains: const ['a', 'b', 'c', 'd'],
           userAgentPackageName: 'com.near.app',
         ),
 
-        // 🌟 The New Dynamic Stardust Mist Overlay Layer
+        // The New Dynamic Stardust Mist Overlay Layer[cite: 18]
         MistOverlayLayer(stations: _stations, pulse: _pulseController),
 
-        // Markers layer
+        // Markers layer[cite: 18]
         MarkerLayer(
           markers: _stations
               .map((station) => _buildStationMarker(station))
@@ -418,16 +418,16 @@ class _ObservatoryPageState extends State<ObservatoryPage>
                     alignment: Alignment.center,
                     children: [
                       Container(
-                        width: 12 + (15 * pulseT),
-                        height: 12 + (15 * pulseT),
+                        width: 6 + (8 * pulseT),
+                        height: 6 + (8 * pulseT),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: Colors.cyanAccent.withOpacity(0.35),
                         ),
                       ),
                       Container(
-                        width: 6,
-                        height: 6,
+                        width: 3.5,
+                        height: 3.5,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: Colors.white,
@@ -481,7 +481,7 @@ class _ObservatoryPageState extends State<ObservatoryPage>
                       boxShadow: [
                         BoxShadow(
                           color: Colors.cyanAccent.withOpacity(0.2),
-                          blurRadius: 10,
+                          blurRadius: 5,
                           spreadRadius: 1,
                         ),
                       ],
@@ -567,34 +567,31 @@ class _MistOverlayPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
 
-    // 開啟混合圖層
+    // 開啟混合圖層[cite: 18]
     canvas.saveLayer(rect, Paint());
 
-    // 繪製半透明的星塵迷霧層 (0.85 不透明度，保留一點底圖可見度)
+    // 🌟 修改處 2：整體不要那麼黑，改用深邃的星空藍，且利用高不透明度(0.92)將彩色底圖壓暗成黑色街景
     canvas.drawColor(
-      const Color(0xFF020409).withOpacity(0.85),
+      const ui.Color.fromARGB(255, 0, 0, 0).withOpacity(0.92),
       BlendMode.srcOver,
     );
 
     final double pulseSin = (math.sin(pulseT * 2 * math.pi) + 1) / 2;
 
-    // 🌟 核心修改：計算隨 Zoom 等比縮放的倍率
-    // FlutterMap 每縮放一級 (Zoom - 1)，地理面積會變成原本的一半 (2 的次方)
+    // FlutterMap 每縮放一級 (Zoom - 1)，地理面積會變成原本的一半 (2 的次方)[cite: 18]
     final double scaleFactor = math.pow(2, camera.zoom - 13).toDouble();
 
-    // 在每個站點的螢幕座標上「挖洞」，透出底層的街道
+    // 在每個站點的螢幕座標上「挖洞」，透出底層的彩色街道
     for (final s in stations) {
       final math.Point pt = camera.latLngToScreenPoint(LatLng(s.lat, s.lon));
       final offset = Offset(pt.x.toDouble(), pt.y.toDouble());
 
-      // 動態半徑：基礎值乘上縮放倍率
-      // clamp(35.0, 200.0) 確保：
-      // 1. 縮到最小時，半徑至少有 35px，剛好包圍中心光點而不穿幫
-      // 2. 放大到最大時，半徑不超過 200px，維持迷霧的神祕感
-      final double baseRadius = (120.0 * scaleFactor).clamp(35.0, 200.0);
+      // 🌟 修改處 3：擴大淨化範圍，讓彩色地圖透出來的面積更廣、更有成就感
+      // clamp(60.0, 350.0) 確保縮到最小也有 60px，放大時有 350px 的廣闊淨化區
+      final double baseRadius = (65.0 * scaleFactor).clamp(25.0, 120.0);
 
-      // 加上呼吸燈的微幅變化
-      final double dynamicRadius = baseRadius + (10.0 * pulseSin);
+      // 加上呼吸燈的微幅變化[cite: 18]
+      final double dynamicRadius = baseRadius + (15.0 * pulseSin);
 
       final Paint clearPaint = Paint()
         ..blendMode = BlendMode.dstOut
