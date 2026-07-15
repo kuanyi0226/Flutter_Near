@@ -161,7 +161,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
               backgroundColor: AppColors.accentPink,
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12.0),
+                borderRadius: BorderRadius.circular(4.0),
               ),
             ),
           );
@@ -180,7 +180,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             backgroundColor: AppColors.accentPink,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12.0),
+              borderRadius: BorderRadius.circular(4.0),
             ),
           ),
         );
@@ -216,7 +216,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             backgroundColor: AppColors.accentPink, // 💡 採用溫馨粉橘色
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12.0),
+              borderRadius: BorderRadius.circular(4.0),
             ),
             duration: const Duration(seconds: 3),
           ),
@@ -242,7 +242,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             backgroundColor: AppColors.primaryBlue, // 💡 成功採用主要科技藍
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12.0),
+              borderRadius: BorderRadius.circular(4.0),
             ),
           ),
         );
@@ -262,7 +262,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             backgroundColor: AppColors.accentPink,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12.0),
+              borderRadius: BorderRadius.circular(4.0),
             ),
           ),
         );
@@ -286,7 +286,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
       decoration: BoxDecoration(
         color: AppColors.backgroundDark, // 💡 全息圖騰底座改用深背景
         border: Border.all(color: Colors.white10, width: 0.8),
-        borderRadius: BorderRadius.circular(8.0),
+        borderRadius: BorderRadius.circular(4.0),
         boxShadow: const [
           BoxShadow(
             color: AppColors.softShadow,
@@ -296,7 +296,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(7.0),
+        borderRadius: BorderRadius.circular(3.0),
         child: CustomPaint(
           size: Size(size, size),
           painter: TotemPainter(pixels: pixels, gridSize: gridSize),
@@ -368,9 +368,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                         )
                       : null,
                   color: note.isMascot ? null : standardTrackColor,
-                  borderRadius: BorderRadius.circular(
-                    20.0,
-                  ), // 💡 大卡片統一使用 20.0 圓角
+                  borderRadius: BorderRadius.circular(4.0), // 統一低圓角語彙
                   border: Border.all(
                     color: note.isMascot
                         ? AppColors.accentPink.withOpacity(0.4) // 💡 光精靈改用溫馨粉外框
@@ -420,7 +418,12 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                     padding: EdgeInsets.only(top: 2.0),
                     child: Text(
                       '未讀取的幻象...',
-                      style: TextStyle(color: AppColors.bodyText, fontSize: 12),
+                      style: TextStyle(
+                        color: AppColors.bodyText,
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        letterSpacing: 0.5,
+                      ),
                     ),
                   ),
                   trailing: ElevatedButton(
@@ -434,9 +437,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                       disabledBackgroundColor: AppColors.primaryBlue
                           .withOpacity(0.2),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          16.0,
-                        ), // 💡 統一 16.0 圓角
+                        borderRadius: BorderRadius.circular(4.0),
                       ),
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(
@@ -517,7 +518,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                     vertical: 8,
                   ),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20.0), // 💡 統一圓角語彙
+                    borderRadius: BorderRadius.circular(4.0),
                   ),
                 ),
               ),
@@ -529,7 +530,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: AppColors.primaryBlue.withOpacity(0.06),
-            borderRadius: BorderRadius.circular(16.0),
+            borderRadius: BorderRadius.circular(4.0),
             border: Border.all(
               color: AppColors.primaryBlue.withOpacity(0.2),
               width: 1,
@@ -593,7 +594,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: AppColors.cardBackground, // 💡 採用卡片表面材質色
-              borderRadius: BorderRadius.circular(16.0),
+              borderRadius: BorderRadius.circular(4.0),
               border: Border.all(
                 color: AppColors.primaryBlue.withOpacity(0.15),
               ),
@@ -644,7 +645,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
             width: double.infinity,
             height: 56,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16.0),
+              borderRadius: BorderRadius.circular(4.0),
               boxShadow: _isLeavingNote
                   ? null
                   : const [
@@ -663,7 +664,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                 disabledBackgroundColor: AppColors.primaryBlue.withOpacity(0.3),
                 elevation: 0,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16.0),
+                  borderRadius: BorderRadius.circular(4.0),
                 ),
               ),
               child: _isLeavingNote
@@ -712,13 +713,14 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
           Text(
             note.showOnCover ? '來自: ${note.senderName}' : '來自: 神秘人',
             style: TextStyle(
-              fontSize: 14,
+              fontFamily: 'monospace',
+              fontSize: 13,
               fontWeight: FontWeight.bold,
               color: note.isMascot
                   ? AppColors
                         .accentPink // 💡 採用全域溫馨點綴粉橘色
                   : AppColors.primaryBlue, // 💡 採用主要科技藍
-              letterSpacing: 2.0,
+              letterSpacing: 1.5,
             ),
           ),
           const SizedBox(height: 24),
@@ -749,10 +751,11 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                           const Text(
                             '✦ 來自出發地的圖騰 ✦',
                             style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.primaryBlue, // 💡 改用主要科技藍
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              color: AppColors.primaryBlue,
                               fontWeight: FontWeight.bold,
-                              letterSpacing: 2.0,
+                              letterSpacing: 1.5,
                             ),
                           ),
                           const SizedBox(height: 16),
@@ -792,7 +795,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                 foregroundColor: AppColors.backgroundDark, // 💡 高對比反白
                 elevation: 0,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16.0), // 💡 統一 16.0 圓角
+                  borderRadius: BorderRadius.circular(4.0),
                 ),
               ),
             ),
@@ -836,7 +839,7 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
                   vertical: 14,
                 ),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16.0), // 💡 統一 16.0 圓角
+                  borderRadius: BorderRadius.circular(4.0),
                 ),
               ),
             ),

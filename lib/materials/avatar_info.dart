@@ -785,7 +785,7 @@ class AvatarDictionary {
     'femme_fatale': AvatarInfoDef(
       id: 'femme_fatale',
       nameZh: '毒花女',
-      nameEn: 'Femme_Fatale',
+      nameEn: 'Femme Fatale',
       description:
           '在舊世界腐朽的霓虹暗巷中，她是一朵穿著紅黑和服、以冷笑與傲骨作為武裝的致命毒花；即便身處充滿惡意與偏見的泥沼，她也拒絕任何廉價的同情，選擇以最倔強且艷麗的姿態獨自盛開。',
       imagePath: 'assets/img/avatars/femme_fatale.png',

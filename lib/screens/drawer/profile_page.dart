@@ -502,10 +502,11 @@ class _ProfilePageState extends State<ProfilePage> {
       builder: (context, snapshot) {
         List<String> titles = [];
         String callSign = '0000';
-
-        // 🌟 改變讀取邏輯：讀取含有 [selected] 標籤的陣列
         List<String> currentAvatars = [];
         String? selectedAvatar;
+
+        // 🌟 新增：用於儲存舊世金餘額
+        int oldWorldGold = 0;
 
         if (snapshot.hasData && snapshot.data!.exists) {
           final data = snapshot.data!.data() as Map<String, dynamic>?;
@@ -514,6 +515,11 @@ class _ProfilePageState extends State<ProfilePage> {
               titles = List<String>.from(data['titles'] ?? []);
             if (data.containsKey('callSign'))
               callSign = data['callSign'].toString();
+
+            // 🌟 新增：解析舊世金
+            if (data.containsKey('old_world_gold')) {
+              oldWorldGold = (data['old_world_gold'] ?? 0) as int;
+            }
 
             // 解析 avatars 陣列找尋 [selected] 標籤
             if (data.containsKey('avatars')) {
@@ -535,32 +541,29 @@ class _ProfilePageState extends State<ProfilePage> {
 
         return Scaffold(
           backgroundColor: _isFocusMode
-              ? const Color(0xFF0A0A0F) // 💡 聚焦模式採用沉浸科技深邃黑[cite: 26]
-              : AppColors.backgroundDark, // 💡 修改為高質感深色背景[cite: 26]
+              ? const Color(0xFF0A0A0F)
+              : AppColors.backgroundDark,
           appBar: _isFocusMode
               ? null
               : AppBar(
-                  backgroundColor:
-                      AppColors.backgroundDark, // 💡 採用深色背景[cite: 26]
+                  backgroundColor: AppColors.backgroundDark,
                   elevation: 0,
                   centerTitle: true,
                   title: const Text(
                     '用戶中心',
                     style: TextStyle(
-                      color: AppColors.titleText, // 💡 採用珍珠白[cite: 27]
+                      color: AppColors.titleText,
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  iconTheme: const IconThemeData(
-                    color: AppColors.titleText,
-                  ), // 💡 採用珍珠白圖示[cite: 27]
+                  iconTheme: const IconThemeData(color: AppColors.titleText),
                   actions: [
                     if (currentAvatarDef != null)
                       IconButton(
                         icon: const Icon(
                           Icons.zoom_out_map_rounded,
-                          color: AppColors.primaryBlue, // 💡 採用科技藍[cite: 27]
+                          color: AppColors.primaryBlue,
                         ),
                         tooltip: '欣賞英靈投影',
                         onPressed: () {
@@ -606,18 +609,18 @@ class _ProfilePageState extends State<ProfilePage> {
                   opacity: _isFocusMode ? 0.0 : 1.0,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 24, // 💡 採用設計規範寬鬆 24 邊距[cite: 26]
+                      horizontal: 24,
                       vertical: 16,
                     ),
                     child: Column(
                       children: [
                         _buildProfileHeader(context, user, titles, callSign),
-                        const SizedBox(
-                          height: 24,
-                        ), // 💡 採用 major sections 間距[cite: 26]
-                        _buildWalletCard(user),
                         const SizedBox(height: 24),
-                        // 🌟 把整個 currentAvatars 陣列傳進去供選單操作
+
+                        // 🌟 修改：將 oldWorldGold 傳入卡片中
+                        _buildWalletCard(user, oldWorldGold),
+
+                        const SizedBox(height: 24),
                         _buildSettingsList(context, titles, currentAvatars),
                       ],
                     ),
@@ -652,12 +655,12 @@ class _ProfilePageState extends State<ProfilePage> {
 
               if (_isLoading)
                 Container(
-                  color: Colors.black.withOpacity(0.5), // 💡 加強深色遮罩效果
+                  color: Colors.black.withOpacity(0.5),
                   child: const Center(
                     child: CircularProgressIndicator(
                       valueColor: AlwaysStoppedAnimation<Color>(
                         AppColors.primaryBlue,
-                      ), // 💡 統一科技藍[cite: 27]
+                      ),
                     ),
                   ),
                 ),
@@ -806,15 +809,13 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _buildWalletCard(StationUser user) {
+  // 🌟 修改：加入 oldWorldGold 參數，並將 UI 改為水平分割設計
+  Widget _buildWalletCard(StationUser user, int oldWorldGold) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       decoration: BoxDecoration(
-        color:
-            AppColors.cardBackground, // 💡 採用 cardBackground 材質[cite: 26, 27]
-        borderRadius: BorderRadius.circular(
-          20.0,
-        ), // 💡 採用大卡片統一 20.0 圓角[cite: 26]
+        color: AppColors.cardBackground,
+        borderRadius: BorderRadius.circular(20.0),
         boxShadow: const [
           BoxShadow(
             color: AppColors.softShadow,
@@ -824,32 +825,75 @@ class _ProfilePageState extends State<ProfilePage> {
         ],
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          const Row(
-            children: [
-              Icon(
-                Icons.monetization_on_rounded,
-                color: Colors.amber,
-                size: 28,
-              ),
-              SizedBox(width: 12),
-              Text(
-                '站緣幣',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.titleText, // 💡 採用珍珠白[cite: 27]
+          // 左半部：站緣幣
+          Expanded(
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.monetization_on_rounded,
+                  color: Colors.amber,
+                  size: 28,
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '站緣幣',
+                      style: TextStyle(fontSize: 12, color: AppColors.bodyText),
+                    ),
+                    Text(
+                      '${user.coin}',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.titleText,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          Text(
-            '${user.coin}',
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: AppColors.primaryBlue, // 💡 採用主要科技藍[cite: 27]
+
+          // 中間：精緻的垂直分隔線
+          Container(height: 36, width: 1, color: Colors.white12),
+          const SizedBox(width: 16),
+
+          // 右半部：舊世金
+          Expanded(
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.toll_rounded, // 與抽卡介面呼應的 icon
+                  color: Colors.amber,
+                  size: 28,
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '舊世金',
+                      style: TextStyle(fontSize: 12, color: AppColors.bodyText),
+                    ),
+                    Text(
+                      '$oldWorldGold',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: Color.fromARGB(
+                          255,
+                          142,
+                          187,
+                          255,
+                        ), // 使用科技藍突顯特殊貨幣
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ],

@@ -22,202 +22,221 @@ class HomeDrawerPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Drawer(
       width: MediaQuery.of(context).size.width * 0.75,
-      backgroundColor: AppColors.backgroundDark, // 💡 改用符合規範的深色高質感背景[cite: 35]
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            24,
-          ), // 💡 微調符合設計規範邊距[cite: 35]
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header
-              Row(
+      backgroundColor: AppColors.backgroundDark,
+      child: Stack(
+        children: [
+          // 與主頁一致的細網格背景，維持整個 App 同一套介面語言
+          Positioned.fill(child: CustomPaint(painter: _DrawerGridPainter())),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
-                    Icons.home,
-                    color: AppColors.primaryBlue,
-                  ), // 💡 採用科技藍[cite: 35]
-                  const SizedBox(width: 8),
-                  const Text(
-                    'Near選單',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.titleText, // 💡 採用標題文字顏色[cite: 35]
+                  // Header
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.home_rounded,
+                        color: AppColors.primaryBlue,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Near選單',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.titleText,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Daily check in button
+                  const DailyCheckInButton(),
+                  const SizedBox(height: 12),
+
+                  // App Version（終端機讀數風格）
+                  Padding(
+                    padding: const EdgeInsets.only(left: 2),
+                    child: Text(
+                      '[ NEAR v${AppData.app_version} ]',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        letterSpacing: 1.0,
+                        color: AppColors.bodyText.withOpacity(0.8),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 💡 使用 Expanded 包裹 ListView，將選單卡片變成彈性可滾動區域
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      shrinkWrap: true,
+                      children: [
+                        _DrawerCard(
+                          icon: Icons.person_rounded,
+                          title: '用戶中心',
+                          subtitle: '查看個人資料與設定',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ProfilePage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
+                          icon: Icons.castle_rounded,
+                          title: '我的${AppData.house_name}',
+                          subtitle: '進行次元連結與房產管理',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const MyHousesPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
+                          icon: Icons.star_rounded,
+                          title: '榮譽與成就',
+                          subtitle: '目前的成就達成進度',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const MyAchievementsPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
+                          icon: Icons.mail_rounded,
+                          title: '信箱',
+                          subtitle: '官方公告與私人郵件',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const MailboxPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
+                          icon: Icons.backpack_rounded,
+                          title: '背包',
+                          subtitle: '檢視持有的遺物與物資',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const InventoryPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
+                          icon: Icons.info_rounded,
+                          title: '更多資訊',
+                          subtitle: '關於Near與使用說明',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const InformationPage(),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+                  // 登出按鈕：維持系統紅色（危險動作與品牌色分開，不套用琥珀/珊瑚）
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.logout_rounded),
+                      label: const Text('登出'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.redAccent,
+                        side: BorderSide(
+                          color: Colors.redAccent.withOpacity(0.3),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4.0), // 統一低圓角
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 14.0),
+                      ),
+                      onPressed: () async {
+                        Navigator.of(context).pop();
+
+                        await AuthService.signOut();
+
+                        if (!context.mounted) return;
+
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute(builder: (_) => const AuthPage()),
+                          (route) => false,
+                        );
+                      },
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
-
-              // Daily check in button
-              const DailyCheckInButton(),
-              const SizedBox(height: 12),
-
-              // App Version
-              Padding(
-                padding: const EdgeInsets.only(left: 15),
-                child: Text(
-                  'Near ${AppData.app_version}',
-                  style: const TextStyle(
-                    color: AppColors.bodyText,
-                  ), // 💡 採用內文灰色[cite: 35]
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // 💡 關鍵修正：使用 Expanded 包裹 ListView，將選單卡片變成彈性可滾動區域
-              Expanded(
-                child: ListView(
-                  padding: EdgeInsets.zero,
-                  shrinkWrap: true, // 💡 允許在剩餘空間內自適應高度
-                  children: [
-                    // 用戶中心 Card[cite: 35]
-                    _DrawerCard(
-                      icon: Icons.person_rounded,
-                      title: '用戶中心',
-                      subtitle: '查看個人資料與設定',
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const ProfilePage(),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    _DrawerCard(
-                      icon: Icons.castle_rounded,
-                      title: '我的${AppData.house_name}',
-                      subtitle: '進行次元連結與房產管理',
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const MyHousesPage(),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    _DrawerCard(
-                      icon: Icons.star,
-                      title: '榮譽與成就',
-                      subtitle: '目前的成就達成進度',
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const MyAchievementsPage(),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 信箱 Card[cite: 35]
-                    _DrawerCard(
-                      icon: Icons.mail,
-                      title: '信箱',
-                      subtitle: '官方公告與私人郵件',
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const MailboxPage(),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 背包[cite: 35]
-                    _DrawerCard(
-                      icon: Icons.backpack_rounded, // 背包圖示[cite: 35]
-                      title: '背包',
-                      subtitle: '檢視持有的遺物與物資',
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const InventoryPage(),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 更多資訊 Card[cite: 35]
-                    _DrawerCard(
-                      icon: Icons.info_rounded,
-                      title: '更多資訊',
-                      subtitle: '關於Near與使用說明',
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const InformationPage(),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 16), // 💡 給可滾動區域與底部按鈕留點呼吸空間
-              // 登出按鈕[cite: 35]
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.logout_rounded),
-                  label: const Text('登出'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.redAccent,
-                    side: BorderSide(
-                      color: Colors.redAccent.withOpacity(0.3),
-                    ), // 💡 在深色背景中不過於刺眼[cite: 35]
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(
-                        16.0,
-                      ), // 💡 採用溫馨 16.0 圓角[cite: 35]
-                    ),
-                    padding: const EdgeInsets.symmetric(vertical: 14.0),
-                  ),
-                  onPressed: () async {
-                    // 先關掉抽屜[cite: 35]
-                    Navigator.of(context).pop();
-
-                    await AuthService.signOut();
-
-                    if (!context.mounted) return;
-
-                    // 回到 AuthPage（會自動切去登入/註冊頁）[cite: 35]
-                    Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const AuthPage()),
-                      (route) => false,
-                    );
-                  },
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-// ============================================================================
-// 以下的 _DrawerCard 與 DailyCheckInButton 實作維持原樣（不作任何改動）
-// ============================================================================
+/// 與主頁一致的細網格背景（不含暗角，抽屜面板較小，暗角容易顯得雜亂）
+class _DrawerGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = AppColors.backgroundDark,
+    );
+
+    final gridPaint = Paint()
+      ..color = AppColors.bodyText.withOpacity(0.1)
+      ..strokeWidth = 0.6;
+    const step = 28.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// 選單卡片：終端機面板風格 — 描邊 + 低圓角，取代原本的填色圓角 Card。
 class _DrawerCard extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -233,61 +252,65 @@ class _DrawerCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 0,
-      color: AppColors.cardBackground, // 💡 改用規範中的 cardBackground[cite: 35]
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(
-          20.0,
-        ), // 💡 依據設計規範大卡片統一使用 20.0 圓角[cite: 35]
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground.withOpacity(0.6),
+        borderRadius: BorderRadius.circular(4.0),
+        border: Border.all(color: AppColors.primaryBlue.withOpacity(0.25)),
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20.0), // 💡 保持圓角觸控回饋[cite: 35]
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: AppColors.primaryBlue.withOpacity(
-                    0.12,
-                  ), // 💡 採用半透明科技藍背景[cite: 35]
-                  borderRadius: BorderRadius.circular(12.0),
-                ),
-                child: Icon(icon, size: 20, color: AppColors.primaryBlue),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.titleText, // 💡 採用標題文字顏色[cite: 35]
-                      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4.0),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 14.0,
+              vertical: 12.0,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(4.0),
+                    border: Border.all(
+                      color: AppColors.primaryBlue.withOpacity(0.4),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.bodyText, // 💡 採用內文灰色[cite: 35]
-                      ),
-                    ),
-                  ],
+                  ),
+                  child: Icon(icon, size: 20, color: AppColors.primaryBlue),
                 ),
-              ),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: AppColors.bodyText,
-              ),
-            ],
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.titleText,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.bodyText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.primaryBlue.withOpacity(0.5),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -314,25 +337,21 @@ class _DailyCheckInButtonState extends State<DailyCheckInButton> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: AppColors.cardBackground, // 💡 改用與卡片同色系的深色背景[cite: 35]
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20.0),
-        ), // 💡 統一使用 20.0 圓角[cite: 35]
+        backgroundColor: AppColors.cardBackground,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4.0)),
         title: Row(
           children: [
             Icon(
               isSuccess
                   ? Icons.auto_awesome_rounded
                   : Icons.info_outline_rounded,
-              color: isSuccess
-                  ? AppColors.accentPink
-                  : AppColors.primaryBlue, // 💡 成功改用溫馨粉色[cite: 35]
+              color: isSuccess ? AppColors.accentPink : AppColors.primaryBlue,
             ),
             const SizedBox(width: 10),
             Text(
               title,
               style: const TextStyle(
-                color: AppColors.titleText, // 💡 採用標題白[cite: 35]
+                color: AppColors.titleText,
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
               ),
@@ -342,7 +361,7 @@ class _DailyCheckInButtonState extends State<DailyCheckInButton> {
         content: Text(
           content,
           style: const TextStyle(
-            color: AppColors.bodyText, // 💡 採用內文灰[cite: 35]
+            color: AppColors.bodyText,
             fontSize: 15,
             height: 1.5,
           ),
@@ -413,52 +432,63 @@ class _DailyCheckInButtonState extends State<DailyCheckInButton> {
       return const SizedBox.shrink();
     }
 
-    // 💡 設計規範：簽到按鈕改為具備科技發光感 (Glow) 與溫馨圓角[cite: 35]
+    // 與主頁的主要 CTA 同一套樣式：科技藍 → 暖珊瑚漸層 + 發光，低圓角
     return Container(
       width: double.infinity,
+      height: 46,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16.0), // 💡 採用 16.0 圓角[cite: 35]
+        borderRadius: BorderRadius.circular(4.0),
+        gradient: const LinearGradient(
+          colors: [AppColors.primaryBlue, AppColors.accentPink],
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+        ),
         boxShadow: _isLoading
             ? null
             : const [
                 BoxShadow(
-                  color: AppColors.glowShadow, // 💡 科技藍微光[cite: 35]
+                  color: AppColors.glowShadow,
                   blurRadius: 12.0,
                   offset: Offset(0, 4),
                 ),
               ],
       ),
-      child: ElevatedButton.icon(
-        onPressed: _isLoading ? null : _handleCheckIn,
-        label: _isLoading
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    AppColors.backgroundDark,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4.0),
+          onTap: _isLoading ? null : _handleCheckIn,
+          child: Center(
+            child: _isLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        AppColors.backgroundDark,
+                      ),
+                    ),
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: const [
+                      Icon(
+                        Icons.auto_awesome,
+                        size: 16,
+                        color: AppColors.backgroundDark,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        '每日簽到',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: AppColors.backgroundDark,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              )
-            : const Text(
-                '每日簽到',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14, // 💡 微調字型大小（原 15 改為 14）避開水平擠壓
-                ),
-              ),
-        icon: _isLoading
-            ? const SizedBox.shrink()
-            : const Icon(Icons.auto_awesome, size: 16), // 💡 微調圖示大小（原 18 改為 16）
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.primaryBlue, // 💡 採用主要科技藍[cite: 35]
-          foregroundColor: AppColors.backgroundDark, // 💡 高對比反白文字[cite: 35]
-          elevation: 0,
-          // 💡 改由內部 padding 決定高度，確保文字跟圖示上下有足夠空間，絕不切字
-          padding: const EdgeInsets.symmetric(vertical: 12.0),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16.0),
           ),
         ),
       ),

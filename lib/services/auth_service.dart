@@ -69,6 +69,7 @@ class AuthService {
         userName: defaultName,
         imgUrl: null,
         coin: 0,
+        old_world_gold: 0,
         notification: defaultNotif,
       );
 
@@ -145,7 +146,7 @@ class AuthService {
 
     await _updateFcmToken(user.uid);
 
-    // 🌟 同樣在開啟 App 讀取快取時檢查是否缺漏呼號
+    // 同樣在開啟 App 讀取快取時檢查是否缺漏呼號
     if (!data.containsKey('callSign')) {
       final String newCallSign = math.Random()
           .nextInt(10000)
