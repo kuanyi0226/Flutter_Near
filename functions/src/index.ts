@@ -219,3 +219,223 @@ export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{m
     console.error(`[Notification] 發送 FCM 失敗給用戶 ${userId}:`, error);
   }
 });
+
+// ============================================================================
+// 功能五：萬國交易所
+// ============================================================================
+import { onSchedule } from "firebase-functions/v2/scheduler";
+
+export const processExpiredMarketStalls = onSchedule(
+  "every 5 minutes",
+  async () => {
+    const stallsRef = db.collection("marketplace");
+    const now = admin.firestore.Timestamp.now();
+
+    console.log("[Marketplace] 排程開始", {
+      serverNow: now.toDate().toISOString(),
+      projectId: process.env.GCLOUD_PROJECT,
+    });
+
+    try {
+      const expiredSellingStalls = await stallsRef
+        .where("status", "==", "selling")
+        .where("expiresAt", "<=", now)
+        .get();
+
+      console.log("[Marketplace] 過期營業攤位查詢完成", {
+        count: expiredSellingStalls.size,
+      });
+
+      const ghostPrepStalls = await stallsRef
+        .where("status", "==", "preparing")
+        .where("prepLockedUntil", "<=", now)
+        .get();
+
+      console.log("[Marketplace] 過期準備攤位查詢完成", {
+        count: ghostPrepStalls.size,
+      });
+
+      // 額外掃描所有攤位，找出為什麼查詢沒有命中
+      const allStallsSnapshot = await stallsRef.get();
+
+      for (const doc of allStallsSnapshot.docs) {
+        const data = doc.data();
+
+        if (
+          data.status !== "selling" &&
+          data.status !== "preparing"
+        ) {
+          continue;
+        }
+
+        const expiresAt = data.expiresAt;
+        const prepLockedUntil = data.prepLockedUntil;
+
+        console.log(`[Marketplace] 攤位 ${doc.id} 原始資料`, {
+          status: data.status,
+          sellerId: data.sellerId ?? null,
+
+          expiresAtValue: expiresAt ?? null,
+          expiresAtIsTimestamp:
+            expiresAt instanceof admin.firestore.Timestamp,
+          expiresAtISO:
+            expiresAt instanceof admin.firestore.Timestamp
+              ? expiresAt.toDate().toISOString()
+              : null,
+
+          prepLockedUntilValue: prepLockedUntil ?? null,
+          prepLockedUntilIsTimestamp:
+            prepLockedUntil instanceof admin.firestore.Timestamp,
+          prepLockedUntilISO:
+            prepLockedUntil instanceof admin.firestore.Timestamp
+              ? prepLockedUntil.toDate().toISOString()
+              : null,
+
+          serverNow: now.toDate().toISOString(),
+        });
+      }
+
+      if (
+        expiredSellingStalls.empty &&
+        ghostPrepStalls.empty
+      ) {
+        console.log(
+          "[Marketplace] 本次沒有查詢到需要結算或清理的攤位",
+        );
+        return;
+      }
+
+      const batch = db.batch();
+
+      for (const doc of expiredSellingStalls.docs) {
+        const stall = doc.data();
+
+        console.log(`[Marketplace] 開始結算攤位 ${doc.id}`, {
+          sellerId: stall.sellerId ?? null,
+          expiresAt:
+            stall.expiresAt instanceof admin.firestore.Timestamp
+              ? stall.expiresAt.toDate().toISOString()
+              : stall.expiresAt,
+          earnedCoins: stall.earnedCoins ?? 0,
+        });
+
+        const items = stall.items ?? {};
+        const unsoldItems: Record<string, number> = {};
+        let totalSoldAmount = 0;
+
+        for (const [itemId, rawItemData] of Object.entries(items)) {
+          const itemData = rawItemData as {
+            stock?: number;
+            soldAmount?: number;
+          };
+
+          const stock =
+            typeof itemData.stock === "number"
+              ? itemData.stock
+              : 0;
+
+          const soldAmount =
+            typeof itemData.soldAmount === "number"
+              ? itemData.soldAmount
+              : 0;
+
+          totalSoldAmount += soldAmount;
+
+          if (stock > 0) {
+            unsoldItems[itemId] = stock;
+          }
+        }
+
+        if (stall.sellerId) {
+          // 使用固定信件 ID，避免重複排程造成重複結算信
+          const mailboxRef = db
+            .collection("users")
+            .doc(stall.sellerId)
+            .collection("mailbox")
+            .doc(`market_settlement_${doc.id}`);
+
+          const rawCoins =
+            typeof stall.earnedCoins === "number"
+              ? stall.earnedCoins
+              : 0;
+
+          const finalCoins = Math.floor(rawCoins * 0.9);
+
+          batch.set(
+            mailboxRef,
+            {
+              type: "marketReward",
+              senderId: "system_market",
+              senderName: "萬國交易所管理處",
+              title: `攤位 #${doc.id} 結算通知`,
+              content:
+                `您的攤位營業時間已結束。\n` +
+                `本次共售出 ${totalSoldAmount} 件商品。\n` +
+                `總銷售額：${rawCoins} 站緣幣\n` +
+                `扣除 10% 手續費後，實際獲得：${finalCoins} 站緣幣。`,
+              attachedCoin: finalCoins,
+              unsoldItems,
+              isRead: false,
+              isClaimed: false,
+              createdAt:
+                admin.firestore.FieldValue.serverTimestamp(),
+              envelopeType: "basic",
+              sourceStallId: doc.id,
+            },
+            { merge: true },
+          );
+        } else {
+          console.warn(
+            `[Marketplace] 攤位 ${doc.id} 沒有 sellerId，將清空但無法寄信`,
+          );
+        }
+
+        batch.update(doc.ref, {
+          status: "empty",
+          sellerId: null,
+          sellerName: null,
+          items: admin.firestore.FieldValue.delete(),
+          earnedCoins: 0,
+          expiresAt: null,
+          prepLockedUntil: null,
+        });
+      }
+
+      for (const doc of ghostPrepStalls.docs) {
+        console.log(
+          `[Marketplace] 清理過期準備攤位 ${doc.id}`,
+        );
+
+        batch.update(doc.ref, {
+          status: "empty",
+          sellerId: null,
+          sellerName: null,
+          prepLockedUntil: null,
+          expiresAt: null,
+          items: admin.firestore.FieldValue.delete(),
+          earnedCoins: 0,
+        });
+      }
+
+      console.log("[Marketplace] 準備提交 batch", {
+        expiredSellingCount: expiredSellingStalls.size,
+        expiredPreparingCount: ghostPrepStalls.size,
+      });
+
+      await batch.commit();
+
+      console.log("[Marketplace] batch.commit 成功", {
+        settled: expiredSellingStalls.size,
+        cleanedPreparing: ghostPrepStalls.size,
+      });
+    } catch (error) {
+      console.error(
+        "[Marketplace] 結算函式執行失敗",
+        error,
+      );
+
+      // 一定要重新 throw，讓 Cloud Console 將這次執行標記為失敗
+      throw error;
+    }
+  },
+);
