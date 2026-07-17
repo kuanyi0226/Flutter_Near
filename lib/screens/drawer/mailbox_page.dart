@@ -1,12 +1,14 @@
 // lib/screens/mailbox_page.dart
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../services/mail_service.dart';
-import '../../materials/app_data.dart';
+import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../../materials/app_colors.dart';
 
-/// 🌟 建立一個共用的信件模型，用來統合「私人信件」與「全服信件」
+import '../../materials/app_colors.dart';
+import '../../materials/app_data.dart';
+import '../../materials/inventory_dictionary.dart';
+import '../../services/mail_service.dart';
+
+/// 統合私人信件與全服信件的顯示模型。
 class MailItem {
   final String id;
   final String title;
@@ -18,7 +20,12 @@ class MailItem {
   final String type;
   final String envelopeType;
 
-  MailItem({
+  /// 交易所結算附件。
+  final int attachedCoin;
+  final Map<String, int> unsoldItems;
+  final bool isClaimed;
+
+  const MailItem({
     required this.id,
     required this.title,
     required this.senderName,
@@ -28,10 +35,19 @@ class MailItem {
     required this.isGlobal,
     required this.type,
     required this.envelopeType,
+    this.attachedCoin = 0,
+    this.unsoldItems = const <String, int>{},
+    this.isClaimed = true,
   });
+
+  bool get isMarketReward => type == MailType.marketReward.name;
+
+  bool get hasUnclaimedAttachment => isMarketReward && !isClaimed;
+
+  int get returnedItemCount =>
+      unsoldItems.values.fold<int>(0, (total, amount) => total + amount);
 }
 
-/// 🌟 新增：結構化信紙樣式管理器（高擴充性設計，方便日後添加新款式）
 class EnvelopeConfig {
   final Color backgroundColor;
   final Color titleColor;
@@ -57,7 +73,6 @@ class EnvelopeConfig {
     this.hasHeartWatermark = false,
   });
 
-  /// 依據信紙種類、郵件類型、已讀狀態與全域狀態快速獲取配置
   static EnvelopeConfig getConfig({
     required String envelopeType,
     required String mailType,
@@ -65,8 +80,8 @@ class EnvelopeConfig {
     required bool isGlobal,
   }) {
     final bool isPinkHeart = envelopeType == 'pinkHeart';
+    final bool isMarketReward = mailType == MailType.marketReward.name;
 
-    // 1. 基礎信紙主題色系配置 (微調為 Premium Dark Theme 配色)
     Color bg = isPinkHeart ? const Color(0xFF200F12) : AppColors.cardBackground;
     Color title = isPinkHeart ? AppColors.accentPink : AppColors.primaryBlue;
     Color subtitle = isPinkHeart && !isRead
@@ -85,28 +100,35 @@ class EnvelopeConfig {
         ? AppColors.accentPink
         : AppColors.primaryBlue;
 
-    // 2. 依據郵件本質決定左側 Icon 與高亮色彩
-    IconData ic;
-    Color icColor;
+    IconData icon;
+    Color iconColor;
 
-    if (mailType == MailType.reward.name) {
-      ic = Icons.card_giftcard;
-      icColor = isRead
+    if (isMarketReward) {
+      icon = Icons.storefront_rounded;
+      iconColor = isRead
+          ? AppColors.bodyText.withOpacity(0.55)
+          : Colors.amberAccent;
+      title = Colors.amberAccent;
+      unreadBorder = Colors.amberAccent.withOpacity(0.35);
+      unreadDot = Colors.amberAccent;
+    } else if (mailType == MailType.reward.name) {
+      icon = Icons.card_giftcard;
+      iconColor = isRead
           ? AppColors.bodyText.withOpacity(0.5)
-          : const Color(0xFF4DFF94); // 鮮亮科技綠
+          : const Color(0xFF4DFF94);
     } else if (mailType == MailType.system.name) {
-      ic = Icons.campaign;
-      icColor = isRead
+      icon = Icons.campaign;
+      iconColor = isRead
           ? AppColors.bodyText.withOpacity(0.5)
           : AppColors.accentPink;
     } else if (isPinkHeart) {
-      ic = Icons.favorite;
-      icColor = isRead
+      icon = Icons.favorite;
+      iconColor = isRead
           ? AppColors.bodyText.withOpacity(0.5)
           : AppColors.accentPink;
     } else {
-      ic = Icons.mail;
-      icColor = isRead
+      icon = Icons.mail;
+      iconColor = isRead
           ? AppColors.bodyText.withOpacity(0.5)
           : AppColors.primaryBlue;
     }
@@ -119,8 +141,8 @@ class EnvelopeConfig {
       closeButtonTextColor: closeText,
       unreadBorderColor: unreadBorder,
       unreadDotColor: unreadDot,
-      leadingIcon: ic,
-      iconColor: icColor,
+      leadingIcon: icon,
+      iconColor: iconColor,
       hasHeartWatermark: isPinkHeart,
     );
   }
@@ -136,21 +158,93 @@ class MailboxPage extends StatelessWidget {
 
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => MailDetailPage(mail: mail)),
+      MaterialPageRoute<void>(builder: (_) => MailDetailPage(mail: mail)),
     );
+  }
+
+  Future<bool> _confirmAndDelete(BuildContext context, MailItem mail) async {
+    final messenger = ScaffoldMessenger.of(context);
+
+    if (!mail.isRead) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            '請先閱讀信件再進行刪除！',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.accentPink,
+        ),
+      );
+      return false;
+    }
+
+    if (mail.hasUnclaimedAttachment) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            '此信件仍有尚未領取的站緣幣或回收商品，無法刪除！',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.accentPink,
+        ),
+      );
+      return false;
+    }
+
+    if (mail.type == MailType.reward.name) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            '官方獎勵信件目前無法刪除！',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.accentPink,
+        ),
+      );
+      return false;
+    }
+
+    try {
+      await MailService.deleteMail(mail.id, mail.isGlobal);
+      return true;
+    } catch (error) {
+      if (!context.mounted) return false;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceAll('Exception: ', ''),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.accentPink,
+        ),
+      );
+      return false;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final uid = AppData.stationUser?.uid ?? '';
 
+    if (uid.isEmpty) {
+      return const Scaffold(
+        backgroundColor: AppColors.backgroundDark,
+        body: Center(
+          child: Text(
+            '請先登入後再查看信箱',
+            style: TextStyle(color: AppColors.bodyText),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
-      backgroundColor: AppColors.backgroundDark, // 💡 改用全域高質感暗色底座
+      backgroundColor: AppColors.backgroundDark,
       appBar: AppBar(
         title: const Text(
           '信箱',
           style: TextStyle(
-            color: AppColors.titleText, // 💡 採用標題珍珠白
+            color: AppColors.titleText,
             fontWeight: FontWeight.bold,
             letterSpacing: 2,
           ),
@@ -159,26 +253,37 @@ class MailboxPage extends StatelessWidget {
         elevation: 0,
         iconTheme: const IconThemeData(color: AppColors.titleText),
       ),
-      body: StreamBuilder<QuerySnapshot>(
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: FirebaseFirestore.instance
             .collection('official')
             .doc('global_mails')
             .collection('mails')
             .snapshots(),
         builder: (context, globalSnap) {
-          return StreamBuilder<QuerySnapshot>(
+          return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: FirebaseFirestore.instance
                 .collection('users')
                 .doc(uid)
                 .collection('mailbox')
                 .snapshots(),
             builder: (context, privateSnap) {
-              return StreamBuilder<DocumentSnapshot>(
+              return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                 stream: FirebaseFirestore.instance
                     .collection('users')
                     .doc(uid)
                     .snapshots(),
                 builder: (context, userSnap) {
+                  if (globalSnap.hasError ||
+                      privateSnap.hasError ||
+                      userSnap.hasError) {
+                    return const Center(
+                      child: Text(
+                        '讀取信箱失敗，請稍後再試。',
+                        style: TextStyle(color: AppColors.accentPink),
+                      ),
+                    );
+                  }
+
                   if (!globalSnap.hasData ||
                       !privateSnap.hasData ||
                       !userSnap.hasData) {
@@ -191,50 +296,64 @@ class MailboxPage extends StatelessWidget {
                     );
                   }
 
-                  final userData =
-                      userSnap.data!.data() as Map<String, dynamic>? ?? {};
-                  final List<dynamic> readGlobals =
-                      userData['readGlobalMails'] ?? [];
-                  final List<dynamic> deletedGlobals =
-                      userData['deletedGlobalMails'] ?? [];
+                  final userData = userSnap.data?.data() ?? <String, dynamic>{};
+                  final readGlobals = List<dynamic>.from(
+                    userData['readGlobalMails'] as List? ?? const [],
+                  );
+                  final deletedGlobals = List<dynamic>.from(
+                    userData['deletedGlobalMails'] as List? ?? const [],
+                  );
 
-                  List<MailItem> allMails = [];
+                  final allMails = <MailItem>[];
 
-                  for (var doc in globalSnap.data!.docs) {
+                  for (final doc in globalSnap.data!.docs) {
                     if (deletedGlobals.contains(doc.id)) continue;
-                    final data = doc.data() as Map<String, dynamic>;
+                    final data = doc.data();
+
                     allMails.add(
                       MailItem(
                         id: doc.id,
-                        title: data['title'] ?? '系統公告',
-                        senderName: data['senderName'] ?? 'SHELTER 官方',
-                        content: data['content'] ?? '',
+                        title: data['title'] as String? ?? '系統公告',
+                        senderName:
+                            data['senderName'] as String? ?? 'SHELTER 官方',
+                        content: data['content'] as String? ?? '',
                         isRead: readGlobals.contains(doc.id),
                         createdAt:
                             (data['createdAt'] as Timestamp?)?.toDate() ??
-                            DateTime.now(),
+                            DateTime.fromMillisecondsSinceEpoch(0),
                         isGlobal: true,
-                        type: data['type'] ?? MailType.system.name,
-                        envelopeType: data['envelopeType'] ?? 'basic',
+                        type: data['type'] as String? ?? MailType.system.name,
+                        envelopeType:
+                            data['envelopeType'] as String? ?? 'basic',
                       ),
                     );
                   }
 
-                  for (var doc in privateSnap.data!.docs) {
-                    final data = doc.data() as Map<String, dynamic>;
+                  for (final doc in privateSnap.data!.docs) {
+                    final data = doc.data();
+                    final type =
+                        data['type'] as String? ?? MailType.userMsg.name;
+
                     allMails.add(
                       MailItem(
                         id: doc.id,
-                        title: data['title'] ?? '無主旨',
-                        senderName: data['senderName'] ?? '系統',
-                        content: data['content'] ?? '',
-                        isRead: data['isRead'] ?? false,
+                        title: data['title'] as String? ?? '無主旨',
+                        senderName: data['senderName'] as String? ?? '系統',
+                        content: data['content'] as String? ?? '',
+                        isRead: data['isRead'] == true,
                         createdAt:
                             (data['createdAt'] as Timestamp?)?.toDate() ??
-                            DateTime.now(),
+                            DateTime.fromMillisecondsSinceEpoch(0),
                         isGlobal: false,
-                        type: data['type'] ?? MailType.userMsg.name,
-                        envelopeType: data['envelopeType'] ?? 'basic',
+                        type: type,
+                        envelopeType:
+                            data['envelopeType'] as String? ?? 'basic',
+                        attachedCoin:
+                            (data['attachedCoin'] as num?)?.toInt() ?? 0,
+                        unsoldItems: _parseUnsoldItems(data),
+                        isClaimed: type == MailType.marketReward.name
+                            ? data['isClaimed'] == true
+                            : true,
                       ),
                     );
                   }
@@ -245,7 +364,6 @@ class MailboxPage extends StatelessWidget {
                     return const Center(
                       child: Text(
                         '收件匣是空的...',
-                        textAlign: TextAlign.center,
                         style: TextStyle(color: AppColors.bodyText),
                       ),
                     );
@@ -255,11 +373,10 @@ class MailboxPage extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
                       vertical: 16,
-                    ), // 💡 採用標準邊距
+                    ),
                     itemCount: allMails.length,
                     itemBuilder: (context, index) {
                       final mail = allMails[index];
-
                       final config = EnvelopeConfig.getConfig(
                         envelopeType: mail.envelopeType,
                         mailType: mail.type,
@@ -268,62 +385,31 @@ class MailboxPage extends StatelessWidget {
                       );
 
                       return Dismissible(
-                        key: Key(mail.id),
+                        key: ValueKey<String>(
+                          '${mail.isGlobal ? 'global' : 'private'}_${mail.id}',
+                        ),
                         direction: DismissDirection.endToStart,
-                        confirmDismiss: (direction) async {
-                          if (!mail.isRead) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  '請先閱讀信件再進行刪除！',
-                                  style: TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                                backgroundColor: AppColors.accentPink,
-                              ),
-                            );
-                            return false;
-                          }
-                          if (mail.type == MailType.reward.name) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  '包含獎勵的信件無法被刪除！',
-                                  style: TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                                backgroundColor: AppColors.accentPink,
-                              ),
-                            );
-                            return false;
-                          }
-                          return true;
-                        },
+                        confirmDismiss: (_) => _confirmAndDelete(context, mail),
                         background: Container(
                           alignment: Alignment.centerRight,
                           padding: const EdgeInsets.only(right: 24),
                           margin: const EdgeInsets.only(bottom: 12),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF3A1A1A), // 💡 微暗暗酒紅色
-                            borderRadius: BorderRadius.circular(16.0),
+                            color: const Color(0xFF3A1A1A),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                           child: const Icon(
                             Icons.delete_sweep_rounded,
                             color: AppColors.accentPink,
                           ),
                         ),
-                        onDismissed: (direction) {
-                          MailService.deleteMail(mail.id, mail.isGlobal);
-                        },
                         child: Card(
                           color: mail.isRead
-                              ? AppColors.cardBackground.withOpacity(
-                                  0.5,
-                                ) // 💡 使用 cardBackground
+                              ? AppColors.cardBackground.withOpacity(0.5)
                               : AppColors.cardBackground,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              20.0,
-                            ), // 💡 統一 20.0 溫馨圓角
+                            borderRadius: BorderRadius.circular(20),
                             side: BorderSide(
                               color: mail.isRead
                                   ? Colors.transparent
@@ -337,62 +423,61 @@ class MailboxPage extends StatelessWidget {
                               horizontal: 18,
                               vertical: 10,
                             ),
-                            leading: Stack(
+                            leading: _buildMailIcon(mail, config),
+                            title: Row(
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: config.iconColor.withOpacity(0.1),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    config.leadingIcon,
-                                    color: config.iconColor,
-                                    size: 24,
-                                  ),
-                                ),
-                                if (!mail.isRead)
-                                  Positioned(
-                                    right: 2,
-                                    top: 2,
-                                    child: Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: config.unreadDotColor,
-                                        shape: BoxShape.circle,
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: config.unreadDotColor
-                                                .withOpacity(0.6),
-                                            blurRadius: 6,
-                                          ),
-                                        ],
-                                      ),
+                                Expanded(
+                                  child: Text(
+                                    mail.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: mail.isRead
+                                          ? AppColors.bodyText
+                                          : AppColors.titleText,
+                                      fontWeight: mail.isRead
+                                          ? FontWeight.normal
+                                          : FontWeight.bold,
+                                      fontSize: 15,
                                     ),
                                   ),
+                                ),
+                                if (mail.isMarketReward) ...[
+                                  const SizedBox(width: 8),
+                                  _AttachmentStatusBadge(
+                                    isClaimed: mail.isClaimed,
+                                  ),
+                                ],
                               ],
                             ),
-                            title: Text(
-                              mail.title,
-                              style: TextStyle(
-                                color: mail.isRead
-                                    ? AppColors.bodyText
-                                    : AppColors.titleText,
-                                fontWeight: mail.isRead
-                                    ? FontWeight.normal
-                                    : FontWeight.bold,
-                                fontSize: 15,
-                              ),
-                            ),
                             subtitle: Padding(
-                              padding: const EdgeInsets.only(top: 4.0),
-                              child: Text(
-                                mail.senderName,
-                                style: TextStyle(
-                                  color: config.subtitleColor,
-                                  fontSize: 12,
-                                ),
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    mail.senderName,
+                                    style: TextStyle(
+                                      color: config.subtitleColor,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  if (mail.isMarketReward) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      '站緣幣 ${mail.attachedCoin}｜回收商品 ${mail.returnedItemCount} 件',
+                                      style: TextStyle(
+                                        color: mail.isClaimed
+                                            ? AppColors.bodyText.withOpacity(
+                                                0.6,
+                                              )
+                                            : Colors.amberAccent,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                             onTap: () => _openMail(context, mail),
@@ -409,22 +494,222 @@ class MailboxPage extends StatelessWidget {
       ),
     );
   }
+
+  Widget _buildMailIcon(MailItem mail, EnvelopeConfig config) {
+    return Stack(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: config.iconColor.withOpacity(0.1),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(config.leadingIcon, color: config.iconColor, size: 24),
+        ),
+        if (!mail.isRead)
+          Positioned(
+            right: 2,
+            top: 2,
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: config.unreadDotColor,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: config.unreadDotColor.withOpacity(0.6),
+                    blurRadius: 6,
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  static Map<String, int> _parseUnsoldItems(Map<String, dynamic> data) {
+    final result = <String, int>{};
+    final raw = data['unsoldItems'];
+
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        final amount = (entry.value as num?)?.toInt() ?? 0;
+        if (amount > 0) result[entry.key.toString()] = amount;
+      }
+    }
+
+    // 舊版結算信相容。
+    final oldItemId = data['unsoldItemId'] as String?;
+    final oldAmount = (data['unsoldAmount'] as num?)?.toInt() ?? 0;
+    if (oldItemId != null && oldItemId.isNotEmpty && oldAmount > 0) {
+      result[oldItemId] = (result[oldItemId] ?? 0) + oldAmount;
+    }
+
+    return result;
+  }
 }
 
-/// 🌟 新增：獨立信件詳細閱讀頁面 (Push Route Pattern)
-class MailDetailPage extends StatelessWidget {
+class _AttachmentStatusBadge extends StatelessWidget {
+  final bool isClaimed;
+
+  const _AttachmentStatusBadge({required this.isClaimed});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: isClaimed
+            ? AppColors.bodyText.withOpacity(0.08)
+            : Colors.amberAccent.withOpacity(0.12),
+        border: Border.all(
+          color: isClaimed
+              ? AppColors.bodyText.withOpacity(0.2)
+              : Colors.amberAccent.withOpacity(0.45),
+        ),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        isClaimed ? '已領取' : '待領取',
+        style: TextStyle(
+          color: isClaimed ? AppColors.bodyText : Colors.amberAccent,
+          fontSize: 9,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+}
+
+class MailDetailPage extends StatefulWidget {
   final MailItem mail;
+
   const MailDetailPage({super.key, required this.mail});
+
+  @override
+  State<MailDetailPage> createState() => _MailDetailPageState();
+}
+
+class _MailDetailPageState extends State<MailDetailPage> {
+  late bool _isClaimed;
+  bool _isClaiming = false;
+  bool _isDeleting = false;
+
+  MailItem get mail => widget.mail;
+
+  @override
+  void initState() {
+    super.initState();
+    _isClaimed = mail.isClaimed;
+  }
+
+  Future<void> _claimMarketReward() async {
+    if (_isClaimed || _isClaiming) return;
+
+    setState(() => _isClaiming = true);
+
+    try {
+      final result = await MailService.claimMarketReward(mail.id);
+      if (!mounted) return;
+
+      setState(() {
+        _isClaimed = true;
+        _isClaiming = false;
+      });
+
+      final returnedCount = result.returnedItems.values.fold<int>(
+        0,
+        (total, amount) => total + amount,
+      );
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已領取 ${result.coins} 站緣幣，並回收 $returnedCount 件商品。',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.primaryBlue,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isClaiming = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceAll('Exception: ', '')),
+          backgroundColor: AppColors.accentPink,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteCurrentMail() async {
+    if (_isDeleting) return;
+
+    if (mail.isMarketReward && !_isClaimed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('請先領取站緣幣與回收商品，才能刪除此信件。'),
+          backgroundColor: AppColors.accentPink,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isDeleting = true);
+
+    try {
+      await MailService.deleteMail(mail.id, mail.isGlobal);
+      if (!mounted) return;
+
+      // 必須在 pop 前取得 Messenger
+      final messenger = ScaffoldMessenger.of(context);
+
+      Navigator.of(context).pop();
+
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text(
+              '信件已徹底銷毀',
+              style: TextStyle(
+                color: AppColors.titleText,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            backgroundColor: AppColors.cardBackground,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() => _isDeleting = false);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceAll('Exception: ', '')),
+          backgroundColor: AppColors.accentPink,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final dateStr = DateFormat('yyyy-MM-dd HH:mm').format(mail.createdAt);
-    final messenger = ScaffoldMessenger.of(context);
-
     final config = EnvelopeConfig.getConfig(
       envelopeType: mail.envelopeType,
       mailType: mail.type,
-      isRead: mail.isRead,
+      isRead: true,
       isGlobal: mail.isGlobal,
     );
 
@@ -437,7 +722,6 @@ class MailDetailPage extends StatelessWidget {
       ),
       body: Stack(
         children: [
-          // 🌟 將愛心浮水印不透明度調高至明顯的 0.12 (維持與原本同樣邏輯)
           if (config.hasHeartWatermark) ...[
             Positioned(
               top: -10,
@@ -457,175 +741,363 @@ class MailDetailPage extends StatelessWidget {
                 color: AppColors.accentPink.withOpacity(0.12),
               ),
             ),
-            Positioned(
-              top: 260,
-              right: 50,
-              child: Icon(
-                Icons.favorite,
-                size: 90,
-                color: AppColors.accentPink.withOpacity(0.12),
-              ),
-            ),
-            Positioned(
-              bottom: 30,
-              right: 30,
-              child: Icon(
-                Icons.favorite,
-                size: 60,
-                color: AppColors.accentPink.withOpacity(0.12),
-              ),
-            ),
           ],
-
-          // 信件主體內容
-          Padding(
-            padding: const EdgeInsets.only(
-              left: 24,
-              right: 24,
-              bottom: 24,
-              top: 10,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (mail.isGlobal)
-                      Container(
-                        margin: const EdgeInsets.only(right: 8, top: 4),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.accentPink.withOpacity(
-                            0.2,
-                          ), // 💡 官方改用帶有透感的高質感紅粉標籤
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                            color: AppColors.accentPink.withOpacity(0.5),
-                          ),
-                        ),
-                        child: const Text(
-                          '官方',
-                          style: TextStyle(
-                            color: AppColors.accentPink,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    Expanded(
-                      child: Text(
-                        mail.title,
-                        style: TextStyle(
-                          color: config.titleColor,
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 10, 24, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildTitle(config),
+                  const SizedBox(height: 12),
+                  Text(
+                    '寄件人: ${mail.senderName}\n時間: $dateStr',
+                    style: const TextStyle(
+                      color: AppColors.bodyText,
+                      fontSize: 12,
+                      height: 1.4,
                     ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '寄件人: ${mail.senderName}\n時間: $dateStr',
-                  style: const TextStyle(
-                    color: AppColors.bodyText,
-                    fontSize: 12,
-                    height: 1.4,
                   ),
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Divider(color: Colors.white10),
-                ),
-
-                // 內文滾動區域
-                Expanded(
-                  child: SizedBox(
-                    width: double.infinity,
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Divider(color: Colors.white10),
+                  ),
+                  Expanded(
                     child: SingleChildScrollView(
                       physics: const BouncingScrollPhysics(),
-                      child: Text(
-                        mail.content,
-                        style: const TextStyle(
-                          color: AppColors.titleText,
-                          fontSize: 16,
-                          height: 1.6,
-                          letterSpacing: 0.5,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: double.infinity,
+                            child: Text(
+                              mail.content,
+                              style: const TextStyle(
+                                color: AppColors.titleText,
+                                fontSize: 16,
+                                height: 1.6,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ),
+                          if (mail.isMarketReward) ...[
+                            const SizedBox(height: 24),
+                            _buildMarketAttachmentPanel(),
+                          ],
+                        ],
                       ),
                     ),
                   ),
-                ),
-
-                const SizedBox(height: 24),
-
-                // 底部低調控制列
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context),
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(
-                            color: config.closeButtonBorderColor,
-                            width: 1.2,
-                          ),
-                          foregroundColor: config.closeButtonTextColor,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              16.0,
-                            ), // 💡 採用溫馨 16.0 圓角
-                          ),
-                        ),
-                        child: const Text(
-                          '關閉郵件',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                    if (mail.type != MailType.reward.name) ...[
-                      const SizedBox(width: 12),
-                      TextButton.icon(
-                        onPressed: () async {
-                          await MailService.deleteMail(mail.id, mail.isGlobal);
-                          if (context.mounted) Navigator.pop(context);
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: const Text(
-                                '信件已徹底銷毀',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                              backgroundColor: AppColors.cardBackground,
-                              behavior: SnackBarBehavior.floating,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12.0),
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.delete_outline, size: 18),
-                        label: const Text('刪除'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppColors.bodyText,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 18),
+                  if (mail.isMarketReward) ...[
+                    _buildClaimButton(),
+                    const SizedBox(height: 12),
                   ],
-                ),
-              ],
+                  _buildBottomActions(config),
+                ],
+              ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTitle(EnvelopeConfig config) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (mail.isGlobal)
+          Container(
+            margin: const EdgeInsets.only(right: 8, top: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: AppColors.accentPink.withOpacity(0.2),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: AppColors.accentPink.withOpacity(0.5)),
+            ),
+            child: const Text(
+              '官方',
+              style: TextStyle(
+                color: AppColors.accentPink,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        Expanded(
+          child: Text(
+            mail.title,
+            style: TextStyle(
+              color: config.titleColor,
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        if (mail.isMarketReward) _AttachmentStatusBadge(isClaimed: _isClaimed),
+      ],
+    );
+  }
+
+  Widget _buildMarketAttachmentPanel() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.backgroundDark.withOpacity(0.72),
+        border: Border.all(
+          color: _isClaimed
+              ? AppColors.bodyText.withOpacity(0.16)
+              : Colors.amberAccent.withOpacity(0.35),
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                _isClaimed
+                    ? Icons.inventory_2_outlined
+                    : Icons.inventory_2_rounded,
+                color: _isClaimed ? AppColors.bodyText : Colors.amberAccent,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _isClaimed ? '附件已領取' : '交易所結算附件',
+                style: TextStyle(
+                  color: _isClaimed ? AppColors.bodyText : Colors.amberAccent,
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _buildCoinAttachment(),
+          if (mail.unsoldItems.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text(
+              '未售出回收商品',
+              style: TextStyle(
+                color: AppColors.bodyText,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...mail.unsoldItems.entries.map(_buildReturnedItemRow),
+          ] else ...[
+            const SizedBox(height: 12),
+            const Text(
+              '本次沒有未售出商品需要回收。',
+              style: TextStyle(color: AppColors.bodyText, fontSize: 12),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCoinAttachment() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: Colors.amberAccent.withOpacity(0.07),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.amberAccent.withOpacity(0.18)),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.monetization_on_rounded,
+            color: Colors.amberAccent,
+            size: 24,
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              '可領取站緣幣',
+              style: TextStyle(
+                color: AppColors.titleText,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Text(
+            '${mail.attachedCoin}',
+            style: const TextStyle(
+              color: Colors.amberAccent,
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReturnedItemRow(MapEntry<String, int> entry) {
+    final itemDef = InventoryDictionary.get(entry.key);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground.withOpacity(0.62),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.primaryBlue.withOpacity(0.14)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: AppColors.backgroundDark,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: itemDef.imagePath.isNotEmpty
+                ? Image.asset(
+                    itemDef.imagePath,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Icon(
+                      Icons.category_rounded,
+                      color: AppColors.primaryBlue,
+                    ),
+                  )
+                : const Icon(
+                    Icons.category_rounded,
+                    color: AppColors.primaryBlue,
+                  ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              itemDef.nameZh,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          Text(
+            '× ${entry.value}',
+            style: const TextStyle(
+              color: AppColors.primaryBlue,
+              fontSize: 15,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClaimButton() {
+    final enabled = !_isClaimed && !_isClaiming;
+
+    return SizedBox(
+      width: double.infinity,
+      height: 50,
+      child: ElevatedButton.icon(
+        onPressed: enabled ? _claimMarketReward : null,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.amberAccent,
+          disabledBackgroundColor: AppColors.bodyText.withOpacity(0.12),
+          foregroundColor: AppColors.backgroundDark,
+          disabledForegroundColor: AppColors.bodyText,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          elevation: 0,
+        ),
+        icon: _isClaiming
+            ? const SizedBox(
+                width: 19,
+                height: 19,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: AppColors.backgroundDark,
+                ),
+              )
+            : Icon(
+                _isClaimed
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.download_for_offline_rounded,
+              ),
+        label: Text(
+          _isClaiming
+              ? '領取中...'
+              : _isClaimed
+              ? '附件已領取'
+              : '領取站緣幣與回收商品',
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            letterSpacing: 0.5,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomActions(EnvelopeConfig config) {
+    final bool canDelete =
+        mail.type != MailType.reward.name &&
+        (!mail.isMarketReward || _isClaimed);
+
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            style: OutlinedButton.styleFrom(
+              side: BorderSide(
+                color: config.closeButtonBorderColor,
+                width: 1.2,
+              ),
+              foregroundColor: config.closeButtonTextColor,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            child: const Text(
+              '關閉郵件',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+        if (mail.type != MailType.reward.name) ...[
+          const SizedBox(width: 12),
+          TextButton.icon(
+            onPressed: canDelete && !_isDeleting ? _deleteCurrentMail : null,
+            icon: _isDeleting
+                ? const SizedBox(
+                    width: 17,
+                    height: 17,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.bodyText,
+                    ),
+                  )
+                : const Icon(Icons.delete_outline, size: 18),
+            label: Text(mail.isMarketReward && !_isClaimed ? '領取後可刪除' : '刪除'),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.bodyText,
+              disabledForegroundColor: AppColors.bodyText.withOpacity(0.35),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

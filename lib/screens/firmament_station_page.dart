@@ -4,7 +4,7 @@ import 'dart:ui';
 
 import 'firmament/observatory_page.dart';
 import 'firmament/valhalla_page.dart';
-// import '../materials/app_colors.dart'; // Uncomment if you want to use AppColors
+import 'firmament/market_place_page.dart';
 
 /// Data model for the revolving cards
 class StationModule {
@@ -39,11 +39,8 @@ class _FirmamentStationPageState extends State<FirmamentStationPage>
       title: '英靈殿',
       icon: Icons.folder_open_rounded,
     ),
-    StationModule(
-      id: 'observatory',
-      title: '地表觀測站',
-      icon: Icons.radar_rounded, // 🌟 Example Icon
-    ),
+    StationModule(id: 'observatory', title: '地表觀測站', icon: Icons.radar_rounded),
+    StationModule(id: 'market', title: '萬國交易所', icon: Icons.store_rounded),
   ];
 
   @override
@@ -72,6 +69,11 @@ class _FirmamentStationPageState extends State<FirmamentStationPage>
       Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => const ValhallaPage()),
+      );
+    } else if (module.id == 'market') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => const MarketplacePage()),
       );
     } else {
       // 其他尚未實作的圖卡保留原本的提示

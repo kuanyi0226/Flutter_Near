@@ -1,0 +1,2841 @@
+import 'dart:async'; // 🌟 確保引入 Timer
+
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../../materials/app_colors.dart';
+import '../../materials/inventory_dictionary.dart';
+import '../../services/firmament_service.dart';
+import '../../materials/app_data.dart';
+
+class MarketplacePage extends StatefulWidget {
+  const MarketplacePage({super.key});
+
+  @override
+  State<MarketplacePage> createState() => _MarketplacePageState();
+}
+
+class _MarketplacePageState extends State<MarketplacePage> {
+  int _currentPage = 1;
+  final ScrollController _scrollController = ScrollController();
+  final double _scrollOffset = 250.0;
+
+  Timer? _tickTimer;
+  Stream<QuerySnapshot>? _stallsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _initStream(); // 初始化當前頁面的 Stream
+
+    // 每秒強制畫面重繪，確保「準備中」與「結算中」能毫秒不差地切換
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  // 🌟 獨立出 Stream 的初始化函式
+  void _initStream() {
+    _stallsStream = MarketService.streamStalls(_currentPage);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _tickTimer?.cancel();
+    super.dispose();
+  }
+
+  void _scrollList(bool scrollRight) {
+    if (!_scrollController.hasClients) return;
+
+    double targetPosition =
+        _scrollController.offset +
+        (scrollRight ? _scrollOffset : -_scrollOffset);
+
+    targetPosition = targetPosition.clamp(
+      0.0,
+      _scrollController.position.maxScrollExtent,
+    );
+
+    _scrollController.animateTo(
+      targetPosition,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _changePage(int delta) {
+    final nextPage = (_currentPage + delta).clamp(1, 5);
+    if (nextPage == _currentPage) return;
+
+    setState(() {
+      _currentPage = nextPage;
+      _initStream();
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+    });
+  }
+
+  String _effectiveStatus(Map<String, dynamic> data) {
+    final String rawStatus = data['status'] as String? ?? 'empty';
+    final now = DateTime.now();
+
+    if (rawStatus == 'preparing') {
+      final lockedUntil = data['prepLockedUntil'];
+      if (lockedUntil is! Timestamp || !lockedUntil.toDate().isAfter(now)) {
+        return 'empty';
+      }
+    }
+
+    if (rawStatus == 'selling') {
+      final expiresAt = data['expiresAt'];
+      // 判斷是否過期，若過期回傳結算中
+      if (expiresAt is! Timestamp || !expiresAt.toDate().isAfter(now)) {
+        return 'settling';
+      }
+    }
+
+    return rawStatus;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.backgroundDark,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final bool compactHeight = constraints.maxHeight < 680;
+
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(painter: _TechWoodBackgroundPainter()),
+                ),
+                Column(
+                  children: [
+                    _buildTopHeader(compactHeight: compactHeight),
+                    SizedBox(height: compactHeight ? 8 : 12),
+                    SizedBox(height: compactHeight ? 10 : 14),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+                        child: _buildMarketViewport(),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopHeader({required bool compactHeight}) {
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        compactHeight ? 10 : 14,
+        16,
+        compactHeight ? 10 : 14,
+      ),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: AppColors.primaryBlue.withOpacity(0.16)),
+        ),
+      ),
+      child: Row(
+        children: [
+          _buildBackButton(),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '萬國交易所',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.titleText,
+                      fontSize: compactHeight ? 22 : 26,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 4,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  '第 ${_currentPage.toString()} 商街',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.primaryBlue.withOpacity(0.86),
+                    fontSize: 10,
+                    letterSpacing: 1.25,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 52),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMarketViewport() {
+    return _HudFrame(
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: CustomPaint(painter: _MarketAislePainter()),
+          ),
+          Positioned.fill(
+            child: StreamBuilder<QuerySnapshot>(
+              stream: _stallsStream,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return _MarketEmptyState(
+                    icon: Icons.warning_amber_rounded,
+                    title: '市集連線異常',
+                    message: '${snapshot.error}',
+                  );
+                }
+
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    !snapshot.hasData) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.primaryBlue,
+                      strokeWidth: 2,
+                    ),
+                  );
+                }
+
+                final Map<String, Map<String, dynamic>> fetchedStalls = {};
+
+                for (final doc
+                    in snapshot.data?.docs ?? <QueryDocumentSnapshot>[]) {
+                  fetchedStalls[doc.id] = Map<String, dynamic>.from(
+                    doc.data() as Map,
+                  );
+                }
+
+                final bool hasPrevPage = _currentPage > 1;
+                final bool hasNextPage = _currentPage < 5;
+                final int itemCount =
+                    10 + (hasPrevPage ? 1 : 0) + (hasNextPage ? 1 : 0);
+
+                return ListView.builder(
+                  controller: _scrollController,
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(34, 12, 34, 28),
+                  itemCount: itemCount,
+                  itemBuilder: (context, index) {
+                    if (hasPrevPage && index == 0) {
+                      return _buildPortal(isLeft: true);
+                    }
+
+                    if (hasNextPage && index == itemCount - 1) {
+                      return _buildPortal(isLeft: false);
+                    }
+
+                    final int stallIndex = hasPrevPage ? index - 1 : index;
+                    final int stallNum =
+                        (_currentPage - 1) * 10 + (stallIndex + 1);
+                    final String stallId = stallNum.toString().padLeft(2, '0');
+
+                    final data =
+                        fetchedStalls[stallId] ??
+                        <String, dynamic>{'status': 'empty'};
+
+                    return _buildStallWidget(stallId, data);
+                  },
+                );
+              },
+            ),
+          ),
+          Positioned(
+            left: 3,
+            top: 0,
+            bottom: 0,
+            child: Center(child: _buildScrollControlButton(isRight: false)),
+          ),
+          Positioned(
+            right: 3,
+            top: 0,
+            bottom: 0,
+            child: Center(child: _buildScrollControlButton(isRight: true)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScrollControlButton({required bool isRight}) {
+    return SizedBox(
+      width: 34,
+      height: 72,
+      child: Material(
+        color: AppColors.cardBackground.withOpacity(0.92),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(4),
+          side: BorderSide(color: AppColors.primaryBlue.withOpacity(0.45)),
+        ),
+        child: InkWell(
+          onTap: () => _scrollList(isRight),
+          borderRadius: BorderRadius.circular(4),
+          child: Icon(
+            isRight ? Icons.chevron_right_rounded : Icons.chevron_left_rounded,
+            color: AppColors.primaryBlue,
+            size: 27,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPortal({required bool isLeft}) {
+    return SizedBox(
+      width: 142,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 18),
+        child: _MarketPanel(
+          borderColor: AppColors.primaryBlue.withOpacity(0.38),
+          fillOpacity: 0.5,
+          padding: const EdgeInsets.all(12),
+          child: InkWell(
+            onTap: () => _changePage(isLeft ? -1 : 1),
+            borderRadius: BorderRadius.circular(4),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 72,
+                  height: 86,
+                  decoration: BoxDecoration(
+                    color: AppColors.backgroundDark.withOpacity(0.7),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(36),
+                    ),
+                    border: Border.all(
+                      color: AppColors.primaryBlue.withOpacity(0.42),
+                    ),
+                  ),
+                  child: Icon(
+                    isLeft
+                        ? Icons.keyboard_double_arrow_left_rounded
+                        : Icons.keyboard_double_arrow_right_rounded,
+                    size: 42,
+                    color: AppColors.primaryBlue,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  isLeft ? '上一條街' : '下一條街',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: AppColors.titleText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  isLeft ? '返回前一條商街' : '前往後一條商街',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.bodyText.withOpacity(0.68),
+                    fontSize: 9,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStallWidget(String stallId, Map<String, dynamic> data) {
+    final String status = _effectiveStatus(data);
+
+    late final String statusText;
+    late final String helperText;
+    late final IconData statusIcon;
+    late final Color statusColor;
+
+    switch (status) {
+      case 'preparing':
+        statusText = '布置中';
+        helperText = '攤位正在整理貨架';
+        statusIcon = Icons.construction_rounded;
+        statusColor = AppColors.primaryBlue;
+        break;
+      case 'selling':
+        final rawItems = data['items'];
+        final itemCount = rawItems is Map ? rawItems.length : 0;
+        statusText = '營業中';
+        helperText = itemCount > 0 ? '陳列 $itemCount 種商品' : '點擊進入選購';
+        statusIcon = Icons.store_mall_directory_rounded;
+        statusColor = AppColors.primaryBlue;
+        break;
+      case 'settling':
+        statusText = '收攤結算';
+        helperText = '交易帳目整理中';
+        statusIcon = Icons.hourglass_bottom_rounded;
+        statusColor = AppColors.bodyText;
+        break;
+      default:
+        statusText = '開放設攤';
+        helperText = '等待行商進駐';
+        statusIcon = Icons.add_business_rounded;
+        statusColor = AppColors.titleText;
+    }
+
+    return SizedBox(
+      width: 164,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final double boothHeight = (constraints.maxHeight - 54)
+                .clamp(0.0, 500.0)
+                .toDouble();
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 46),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SizedBox(
+                  height: boothHeight,
+                  child: Material(
+                    color: AppColors.backgroundDark.withOpacity(0),
+                    child: InkWell(
+                      onTap: () => _handleStallTap(stallId, status, data),
+                      borderRadius: BorderRadius.circular(4),
+                      child: Column(
+                        children: [
+                          Container(
+                            constraints: const BoxConstraints(minWidth: 108),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.backgroundDark.withOpacity(0.9),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: statusColor.withOpacity(0.48),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AppColors.glowShadow.withOpacity(0.18),
+                                  blurRadius: 8,
+                                ),
+                              ],
+                            ),
+                            child: Text(
+                              '第 $stallId 號攤',
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.titleText,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1.1,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          _StallCanopy(color: statusColor),
+                          Expanded(
+                            child: Container(
+                              width: double.infinity,
+                              decoration: BoxDecoration(
+                                color: AppColors.cardBackground.withOpacity(
+                                  0.7,
+                                ),
+                                border: Border(
+                                  left: BorderSide(
+                                    color: statusColor.withOpacity(0.42),
+                                    width: 2,
+                                  ),
+                                  right: BorderSide(
+                                    color: statusColor.withOpacity(0.42),
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              child: Stack(
+                                children: [
+                                  Positioned(
+                                    left: 9,
+                                    top: 0,
+                                    bottom: 0,
+                                    child: Container(
+                                      width: 5,
+                                      color: AppColors.backgroundDark
+                                          .withOpacity(0.72),
+                                    ),
+                                  ),
+                                  Positioned(
+                                    right: 9,
+                                    top: 0,
+                                    bottom: 0,
+                                    child: Container(
+                                      width: 5,
+                                      color: AppColors.backgroundDark
+                                          .withOpacity(0.72),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      20,
+                                      18,
+                                      20,
+                                      14,
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        const Spacer(),
+                                        Container(
+                                          width: 66,
+                                          height: 66,
+                                          decoration: BoxDecoration(
+                                            color: AppColors.backgroundDark
+                                                .withOpacity(0.74),
+                                            borderRadius: BorderRadius.circular(
+                                              4,
+                                            ),
+                                            border: Border.all(
+                                              color: statusColor.withOpacity(
+                                                0.34,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            statusIcon,
+                                            color: statusColor,
+                                            size: 34,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 13),
+                                        Text(
+                                          statusText,
+                                          textAlign: TextAlign.center,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: statusColor,
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 1.1,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          helperText,
+                                          textAlign: TextAlign.center,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: AppColors.bodyText
+                                                .withOpacity(0.7),
+                                            fontSize: 10,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        Container(
+                                          width: double.infinity,
+                                          height: 38,
+                                          decoration: BoxDecoration(
+                                            color: AppColors.backgroundDark
+                                                .withOpacity(0.78),
+                                            borderRadius: BorderRadius.circular(
+                                              4,
+                                            ),
+                                            border: Border.all(
+                                              color: AppColors.primaryBlue
+                                                  .withOpacity(0.2),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                status == 'empty'
+                                                    ? Icons.touch_app_rounded
+                                                    : Icons
+                                                          .shopping_bag_rounded,
+                                                color: statusColor.withOpacity(
+                                                  0.86,
+                                                ),
+                                                size: 16,
+                                              ),
+                                              const SizedBox(width: 7),
+                                              Text(
+                                                status == 'empty'
+                                                    ? '點擊設攤'
+                                                    : '點擊查看',
+                                                style: const TextStyle(
+                                                  color: AppColors.titleText,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Container(
+                            width: double.infinity,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: AppColors.backgroundDark.withOpacity(0.92),
+                              borderRadius: const BorderRadius.vertical(
+                                bottom: Radius.circular(4),
+                              ),
+                              border: Border.all(
+                                color: statusColor.withOpacity(0.36),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    height: 4,
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    color: statusColor.withOpacity(0.28),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleStallTap(
+    String stallId,
+    String status,
+    Map<String, dynamic> data,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+
+    if (status == 'empty') {
+      try {
+        await MarketService.lockStallForPrep(stallId);
+        if (!mounted) return;
+        _showSetupStallDialog(stallId);
+      } catch (e) {
+        if (!mounted) return;
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              e.toString().replaceAll('Exception: ', ''),
+              style: const TextStyle(color: AppColors.titleText),
+            ),
+            backgroundColor: AppColors.cardBackground,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (status == 'selling') {
+      showDialog<void>(
+        context: context,
+        builder: (_) => _PurchaseStallDialog(stallId: stallId),
+      );
+      return;
+    }
+
+    if (status == 'settling') {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('攤位結算中', style: TextStyle(color: AppColors.titleText)),
+          backgroundColor: AppColors.cardBackground,
+        ),
+      );
+      return;
+    }
+
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text(
+          '該攤位正在整理中，請稍後再來。',
+          style: TextStyle(color: AppColors.titleText),
+        ),
+        backgroundColor: AppColors.cardBackground,
+      ),
+    );
+  }
+
+  void _showSetupStallDialog(String stallId) {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _SetupStallDialog(stallId: stallId),
+    );
+  }
+
+  Widget _buildBackButton() {
+    return SizedBox(
+      width: 40,
+      height: 40,
+      child: Material(
+        color: AppColors.cardBackground.withOpacity(0.86),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(4),
+          side: BorderSide(color: AppColors.primaryBlue.withOpacity(0.52)),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: () => Navigator.of(context).maybePop(),
+          child: const Icon(
+            Icons.arrow_back_rounded,
+            color: AppColors.primaryBlue,
+            size: 22,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 市集步道：在攤位下方繪製帶透視感的石板小路，增加商場與街市空間感。
+class _MarketAislePainter extends CustomPainter {
+  const _MarketAislePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double aisleTop = size.height * 0.78;
+    final aisleRect = Rect.fromLTRB(0, aisleTop, size.width, size.height);
+
+    canvas.drawRect(
+      aisleRect,
+      Paint()..color = AppColors.backgroundDark.withOpacity(0.74),
+    );
+
+    final edgePaint = Paint()
+      ..color = AppColors.primaryBlue.withOpacity(0.22)
+      ..strokeWidth = 1.2;
+    canvas.drawLine(
+      Offset(0, aisleTop),
+      Offset(size.width, aisleTop),
+      edgePaint,
+    );
+
+    final tilePaint = Paint()
+      ..color = AppColors.bodyText.withOpacity(0.08)
+      ..strokeWidth = 0.8
+      ..style = PaintingStyle.stroke;
+
+    for (double y = aisleTop + 14; y < size.height; y += 18) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), tilePaint);
+    }
+
+    final centerX = size.width / 2;
+    for (double x = -40; x <= size.width + 40; x += 42) {
+      canvas.drawLine(
+        Offset(centerX + (x - centerX) * 0.34, aisleTop),
+        Offset(x, size.height),
+        tilePaint,
+      );
+    }
+
+    final centerPaint = Paint()
+      ..color = AppColors.primaryBlue.withOpacity(0.1)
+      ..strokeWidth = 1;
+    canvas.drawLine(
+      Offset(centerX, aisleTop + 4),
+      Offset(centerX, size.height),
+      centerPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// 攤販棚頂，以深色布棚與科技藍細框呈現中式行商街的店面節奏。
+class _StallCanopy extends StatelessWidget {
+  final Color color;
+
+  const _StallCanopy({required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      height: 34,
+      decoration: BoxDecoration(
+        color: AppColors.backgroundDark.withOpacity(0.9),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+        border: Border.all(color: color.withOpacity(0.46)),
+      ),
+      child: Row(
+        children: List.generate(6, (index) {
+          return Expanded(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 1, vertical: 4),
+              decoration: BoxDecoration(
+                color: index.isEven
+                    ? color.withOpacity(0.3)
+                    : AppColors.cardBackground.withOpacity(0.86),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+/// 以既有色票的透明度製作木紋、格柵與科技網格，不引入額外色碼。
+class _TechWoodBackgroundPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = AppColors.backgroundDark,
+    );
+
+    final latticePaint = Paint()
+      ..color = AppColors.cardBackground.withOpacity(0.24)
+      ..style = PaintingStyle.fill;
+    for (double x = 18; x < size.width; x += 92) {
+      canvas.drawRect(Rect.fromLTWH(x, 0, 34, size.height), latticePaint);
+    }
+
+    final gridPaint = Paint()
+      ..color = AppColors.bodyText.withOpacity(0.055)
+      ..strokeWidth = 0.6;
+    const double gridStep = 32;
+    for (double x = 0; x <= size.width; x += gridStep) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y <= size.height; y += gridStep) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    for (int i = 0; i < 17; i++) {
+      final double baseY = size.height * (i / 17);
+      final paint = Paint()
+        ..color = (i.isEven ? AppColors.titleText : AppColors.bodyText)
+            .withOpacity(i.isEven ? 0.035 : 0.024)
+        ..strokeWidth = i.isEven ? 1.2 : 0.8
+        ..style = PaintingStyle.stroke;
+
+      final path = Path()..moveTo(0, baseY);
+      double x = 0;
+      bool rise = i.isEven;
+      while (x < size.width) {
+        final double nextX = (x + 72).clamp(0.0, size.width).toDouble();
+        final double controlOffset = rise ? -7 : 7;
+        path.cubicTo(
+          x + 20,
+          baseY + controlOffset,
+          nextX - 20,
+          baseY - controlOffset,
+          nextX,
+          baseY,
+        );
+        x = nextX;
+        rise = !rise;
+      }
+      canvas.drawPath(path, paint);
+    }
+
+    final signalPaint = Paint()
+      ..color = AppColors.primaryBlue.withOpacity(0.13)
+      ..strokeWidth = 1;
+    for (double x = 35; x < size.width; x += 92) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), signalPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _HudFrame extends StatelessWidget {
+  final Widget child;
+
+  const _HudFrame({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      foregroundPainter: _HudFramePainter(),
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground.withOpacity(0.42),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: AppColors.primaryBlue.withOpacity(0.28)),
+        ),
+        child: ClipRRect(borderRadius: BorderRadius.circular(4), child: child),
+      ),
+    );
+  }
+}
+
+class _HudFramePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const double corner = 18;
+    const double inset = 1;
+    final paint = Paint()
+      ..color = AppColors.primaryBlue
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+
+    final path = Path()
+      ..moveTo(inset, corner)
+      ..lineTo(inset, inset)
+      ..lineTo(corner, inset)
+      ..moveTo(size.width - corner, inset)
+      ..lineTo(size.width - inset, inset)
+      ..lineTo(size.width - inset, corner)
+      ..moveTo(size.width - inset, size.height - corner)
+      ..lineTo(size.width - inset, size.height - inset)
+      ..lineTo(size.width - corner, size.height - inset)
+      ..moveTo(corner, size.height - inset)
+      ..lineTo(inset, size.height - inset)
+      ..lineTo(inset, size.height - corner);
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _MarketPanel extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final Color? borderColor;
+  final double fillOpacity;
+
+  const _MarketPanel({
+    required this.child,
+    this.padding = EdgeInsets.zero,
+    this.borderColor,
+    this.fillOpacity = 0.55,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground.withOpacity(fillOpacity),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: borderColor ?? AppColors.primaryBlue.withOpacity(0.32),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.glowShadow.withOpacity(0.22),
+            blurRadius: 10,
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _DialogHeader extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onClose;
+  final bool isBusy;
+
+  const _DialogHeader({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onClose,
+    this.isBusy = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+        border: Border(
+          bottom: BorderSide(color: AppColors.primaryBlue.withOpacity(0.22)),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: AppColors.backgroundDark.withOpacity(0.7),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: AppColors.primaryBlue.withOpacity(0.3)),
+            ),
+            child: Icon(icon, color: AppColors.primaryBlue, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.titleText,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppColors.bodyText.withOpacity(0.72),
+                    fontSize: 10,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 38,
+            height: 38,
+            child: IconButton(
+              tooltip: '關閉',
+              padding: EdgeInsets.zero,
+              onPressed: isBusy ? null : onClose,
+              icon: isBusy
+                  ? const SizedBox(
+                      width: 17,
+                      height: 17,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.primaryBlue,
+                      ),
+                    )
+                  : const Icon(
+                      Icons.close_rounded,
+                      color: AppColors.bodyText,
+                      size: 21,
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? trailing;
+
+  const _SectionHeader({
+    required this.icon,
+    required this.title,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: AppColors.primaryBlue, size: 18),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.titleText,
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 0.8,
+            ),
+          ),
+        ),
+        if (trailing != null)
+          Text(
+            trailing!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: AppColors.bodyText.withOpacity(0.68),
+              fontSize: 9,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _MarketStepper extends StatelessWidget {
+  final String label;
+  final int value;
+  final IconData icon;
+  final Color? iconColor;
+  final VoidCallback? onMinus;
+  final VoidCallback? onPlus;
+  final VoidCallback? onValueTap;
+
+  const _MarketStepper({
+    required this.label,
+    required this.value,
+    required this.icon,
+    this.iconColor,
+    required this.onMinus,
+    required this.onPlus,
+    this.onValueTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onMinus != null || onPlus != null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: AppColors.bodyText.withOpacity(0.82),
+            fontFamily: 'monospace',
+            fontSize: 9,
+            letterSpacing: 1.1,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          height: 42,
+          decoration: BoxDecoration(
+            color: AppColors.backgroundDark.withOpacity(0.7),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(
+              color: AppColors.primaryBlue.withOpacity(enabled ? 0.42 : 0.18),
+            ),
+          ),
+          child: Row(
+            children: [
+              _StepperButton(icon: Icons.remove_rounded, onTap: onMinus),
+              Expanded(
+                child: InkWell(
+                  onTap: enabled ? onValueTap : null,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      border: Border.symmetric(
+                        vertical: BorderSide(
+                          color: AppColors.primaryBlue.withOpacity(0.28),
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          icon,
+                          color: enabled
+                              ? (iconColor ?? AppColors.primaryBlue)
+                              : AppColors.bodyText.withOpacity(0.45),
+                          size: 16,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          '$value',
+                          style: TextStyle(
+                            color: enabled
+                                ? AppColors.titleText
+                                : AppColors.bodyText.withOpacity(0.52),
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              _StepperButton(icon: Icons.add_rounded, onTap: onPlus),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StepperButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  const _StepperButton({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 44,
+      height: double.infinity,
+      child: InkWell(
+        onTap: onTap,
+        child: Icon(
+          icon,
+          color: onTap == null
+              ? AppColors.bodyText.withOpacity(0.36)
+              : AppColors.primaryBlue,
+          size: 20,
+        ),
+      ),
+    );
+  }
+}
+
+class _PrimaryMarketButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+  final bool isLoading;
+
+  const _PrimaryMarketButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.isLoading = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onTap != null || isLoading;
+
+    return Opacity(
+      opacity: enabled ? 1 : 0.42,
+      child: Container(
+        width: double.infinity,
+        height: 48,
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [AppColors.primaryBlue, AppColors.accentPink],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+          ),
+          borderRadius: BorderRadius.circular(4),
+          boxShadow: const [
+            BoxShadow(
+              color: AppColors.glowShadow,
+              blurRadius: 9,
+              offset: Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Material(
+          color: AppColors.backgroundDark.withOpacity(0),
+          child: InkWell(
+            onTap: isLoading ? null : onTap,
+            borderRadius: BorderRadius.circular(4),
+            child: Center(
+              child: isLoading
+                  ? const SizedBox(
+                      width: 21,
+                      height: 21,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: AppColors.backgroundDark,
+                      ),
+                    )
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, color: AppColors.backgroundDark, size: 19),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.backgroundDark,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.1,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MarketMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool showCoinIcon;
+
+  const _MarketMetric({
+    required this.label,
+    required this.value,
+    this.showCoinIcon = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.backgroundDark.withOpacity(0.62),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: AppColors.primaryBlue.withOpacity(0.24)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: AppColors.bodyText.withOpacity(0.76),
+                fontSize: 10,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (showCoinIcon) ...[
+            const Icon(
+              Icons.monetization_on_rounded,
+              color: Colors.amber,
+              size: 14,
+            ),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.primaryBlue,
+                fontFamily: 'monospace',
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MarketEmptyState extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String message;
+
+  const _MarketEmptyState({
+    required this.icon,
+    required this.title,
+    required this.message,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: AppColors.primaryBlue, size: 34),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontFamily: 'monospace',
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1,
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.bodyText.withOpacity(0.72),
+                fontSize: 11,
+                height: 1.45,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SetupStallDialog extends StatefulWidget {
+  final String stallId;
+
+  const _SetupStallDialog({required this.stallId});
+
+  @override
+  State<_SetupStallDialog> createState() => _SetupStallDialogState();
+}
+
+class _SetupStallDialogState extends State<_SetupStallDialog> {
+  Map<String, int> _inventory = {};
+
+  final Map<String, int> _selectedQuantities = {};
+  final Map<String, int> _selectedPrices = {};
+
+  String? _focusedItem;
+
+  bool _isLoadingInventory = true;
+  bool _isSubmitting = false;
+  bool _isReleasing = false;
+  bool _allowPop = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInventory();
+  }
+
+  Future<void> _loadInventory() async {
+    final uid = AppData.stationUser?.uid;
+
+    if (uid == null) {
+      if (mounted) {
+        setState(() {
+          _isLoadingInventory = false;
+        });
+      }
+      return;
+    }
+
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get();
+
+      final rawInventory =
+          doc.data()?['inventory'] as Map<String, dynamic>? ?? {};
+
+      final parsedInventory = <String, int>{};
+
+      rawInventory.forEach((key, value) {
+        if (value is num && value > 0) {
+          parsedInventory[key] = value.toInt();
+        }
+      });
+
+      if (!mounted) return;
+
+      setState(() {
+        _inventory = parsedInventory;
+        _isLoadingInventory = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingInventory = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('讀取背包失敗：$e'),
+          backgroundColor: AppColors.cardBackground,
+        ),
+      );
+    }
+  }
+
+  void _selectItem(String itemId, int inventoryCount) {
+    if (inventoryCount <= 0 || _isSubmitting || _isReleasing) return;
+
+    setState(() {
+      _focusedItem = itemId;
+      _selectedQuantities.putIfAbsent(itemId, () => 1);
+      _selectedPrices.putIfAbsent(itemId, () => 10);
+
+      final selectedAmount = _selectedQuantities[itemId] ?? 1;
+      if (selectedAmount > inventoryCount) {
+        _selectedQuantities[itemId] = inventoryCount;
+      }
+    });
+  }
+
+  void _focusSelectedItem(String itemId) {
+    if (_isSubmitting || _isReleasing) return;
+
+    setState(() {
+      _focusedItem = itemId;
+    });
+  }
+
+  void _removeSelectedItem(String itemId) {
+    if (_isSubmitting || _isReleasing) return;
+
+    setState(() {
+      _selectedQuantities.remove(itemId);
+      _selectedPrices.remove(itemId);
+
+      if (_focusedItem == itemId) {
+        _focusedItem = _selectedQuantities.keys.isEmpty
+            ? null
+            : _selectedQuantities.keys.first;
+      }
+    });
+  }
+
+  void _changeFocusedPrice(int delta) {
+    final itemId = _focusedItem;
+    if (itemId == null || _isSubmitting || _isReleasing) return;
+
+    final current = _selectedPrices[itemId] ?? 10;
+    final next = (current + delta).clamp(1, 9999);
+
+    if (next == current) return;
+
+    setState(() {
+      _selectedPrices[itemId] = next;
+    });
+  }
+
+  void _changeFocusedQuantity(int delta) {
+    final itemId = _focusedItem;
+    if (itemId == null || _isSubmitting || _isReleasing) return;
+
+    final current = _selectedQuantities[itemId] ?? 1;
+    final maximum = _inventory[itemId] ?? 0;
+    final next = (current + delta).clamp(1, maximum);
+
+    if (next == current) return;
+
+    setState(() {
+      _selectedQuantities[itemId] = next;
+    });
+  }
+
+  Future<void> _editFocusedValue({required bool isPrice}) async {
+    final itemId = _focusedItem;
+    if (itemId == null || _isSubmitting || _isReleasing) return;
+
+    final maximum = isPrice ? 9999 : (_inventory[itemId] ?? 0);
+    if (maximum < 1) return;
+
+    final current = isPrice
+        ? (_selectedPrices[itemId] ?? 10)
+        : (_selectedQuantities[itemId] ?? 1);
+    String inputValue = '$current';
+
+    final enteredValue = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          title: Text(
+            isPrice ? '輸入單價' : '輸入出售數量',
+            style: const TextStyle(
+              color: AppColors.titleText,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: TextFormField(
+            initialValue: inputValue,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            maxLength: isPrice ? 4 : null,
+            style: const TextStyle(
+              color: AppColors.titleText,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+            decoration: InputDecoration(
+              counterText: '',
+              hintText: '1 - $maximum',
+              hintStyle: TextStyle(color: AppColors.bodyText.withOpacity(0.5)),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(
+                  color: AppColors.primaryBlue.withOpacity(0.4),
+                ),
+              ),
+              focusedBorder: const OutlineInputBorder(
+                borderSide: BorderSide(
+                  color: AppColors.primaryBlue,
+                  width: 1.5,
+                ),
+              ),
+            ),
+            onChanged: (value) => inputValue = value,
+            onFieldSubmitted: (value) {
+              final parsed = int.tryParse(value);
+              if (parsed != null) {
+                Navigator.of(dialogContext).pop(parsed);
+              }
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text(
+                '取消',
+                style: TextStyle(color: AppColors.bodyText),
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                final parsed = int.tryParse(inputValue);
+                if (parsed != null) {
+                  Navigator.of(dialogContext).pop(parsed);
+                }
+              },
+              child: const Text(
+                '確認',
+                style: TextStyle(color: AppColors.primaryBlue),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!mounted || enteredValue == null) return;
+
+    final normalizedValue = enteredValue.clamp(1, maximum);
+    setState(() {
+      if (isPrice) {
+        _selectedPrices[itemId] = normalizedValue;
+      } else {
+        _selectedQuantities[itemId] = normalizedValue;
+      }
+    });
+  }
+
+  Future<void> _releaseStall() async {
+    if (_isSubmitting || _isReleasing) return;
+
+    setState(() {
+      _isReleasing = true;
+    });
+
+    final uid = AppData.stationUser?.uid;
+    final stallRef = FirebaseFirestore.instance
+        .collection('marketplace')
+        .doc(widget.stallId);
+
+    try {
+      if (uid != null) {
+        await FirebaseFirestore.instance.runTransaction((transaction) async {
+          final stallSnapshot = await transaction.get(stallRef);
+          if (!stallSnapshot.exists || stallSnapshot.data() == null) return;
+
+          final data = stallSnapshot.data()!;
+          final sellerId = data['sellerId'];
+          final status = data['status'];
+
+          if (sellerId == uid && status == 'preparing') {
+            transaction.set(stallRef, {
+              'status': 'empty',
+              'sellerId': null,
+              'sellerName': null,
+              'prepLockedUntil': null,
+              'expiresAt': null,
+              'items': FieldValue.delete(),
+              'itemId': FieldValue.delete(),
+              'stock': FieldValue.delete(),
+              'price': FieldValue.delete(),
+              'soldAmount': FieldValue.delete(),
+              'earnedCoins': 0,
+            }, SetOptions(merge: true));
+          }
+        });
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _allowPop = true;
+      });
+
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isReleasing = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('釋放攤位失敗：${e.toString().replaceAll('Exception: ', '')}'),
+          backgroundColor: AppColors.cardBackground,
+        ),
+      );
+    }
+  }
+
+  Future<void> _submitSale() async {
+    if (_selectedQuantities.isEmpty || _isSubmitting || _isReleasing) {
+      if (_selectedQuantities.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('請至少選擇一項要出售的商品'),
+            backgroundColor: AppColors.cardBackground,
+          ),
+        );
+      }
+      return;
+    }
+
+    final listingItems = _selectedQuantities.entries.map((entry) {
+      return MarketListingItem(
+        itemId: entry.key,
+        amount: entry.value,
+        price: _selectedPrices[entry.key] ?? 10,
+      );
+    }).toList();
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      await MarketService.startSelling(widget.stallId, listingItems);
+
+      if (!mounted) return;
+
+      setState(() {
+        _allowPop = true;
+      });
+
+      Navigator.of(context).pop();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '成功上架 ${listingItems.length} 種商品',
+            style: const TextStyle(fontFamily: 'monospace'),
+          ),
+          backgroundColor: AppColors.primaryBlue,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isSubmitting = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll('Exception: ', '')),
+          backgroundColor: AppColors.cardBackground,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final focusedItemId = _focusedItem;
+    final InventoryItemDef? currentDef = focusedItemId == null
+        ? null
+        : InventoryDictionary.get(focusedItemId);
+
+    final int currentQuantity = focusedItemId == null
+        ? 0
+        : (_selectedQuantities[focusedItemId] ?? 1);
+
+    final int currentPrice = focusedItemId == null
+        ? 0
+        : (_selectedPrices[focusedItemId] ?? 10);
+
+    final int maximumQuantity = focusedItemId == null
+        ? 0
+        : (_inventory[focusedItemId] ?? 0);
+
+    final media = MediaQuery.of(context);
+    final double usableHeight =
+        media.size.height - media.padding.vertical - media.viewInsets.bottom;
+
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && !_allowPop) {
+          _releaseStall();
+        }
+      },
+      child: Dialog(
+        backgroundColor: AppColors.backgroundDark,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(4),
+          side: BorderSide(
+            color: AppColors.primaryBlue.withOpacity(0.48),
+            width: 1.4,
+          ),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520, maxHeight: 760),
+          child: SizedBox(
+            width: double.maxFinite,
+            height: usableHeight * 0.92,
+            child: Column(
+              children: [
+                _DialogHeader(
+                  icon: Icons.add_business_rounded,
+                  title: '設置第 ${widget.stallId} 號攤位',
+                  subtitle: '已選擇 ${_selectedQuantities.length} 種商品',
+                  onClose: _releaseStall,
+                  isBusy: _isSubmitting || _isReleasing,
+                ),
+                Expanded(
+                  child: _buildDialogContent(
+                    currentDef: currentDef,
+                    currentQuantity: currentQuantity,
+                    currentPrice: currentPrice,
+                    maximumQuantity: maximumQuantity,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDialogContent({
+    required InventoryItemDef? currentDef,
+    required int currentQuantity,
+    required int currentPrice,
+    required int maximumQuantity,
+  }) {
+    if (_isLoadingInventory) {
+      return const Center(
+        child: CircularProgressIndicator(
+          color: AppColors.primaryBlue,
+          strokeWidth: 2,
+        ),
+      );
+    }
+
+    if (_inventory.isEmpty) {
+      return const _MarketEmptyState(
+        icon: Icons.inventory_2_rounded,
+        title: '背包沒有可出售物資',
+        message: '偵測不到可出售的物資。',
+      );
+    }
+
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionHeader(icon: Icons.inventory_2_rounded, title: '背包物資'),
+          const SizedBox(height: 10),
+          _buildInventoryGrid(),
+          const SizedBox(height: 16),
+          Divider(height: 1, color: AppColors.primaryBlue.withOpacity(0.16)),
+          const SizedBox(height: 16),
+          _SectionHeader(
+            icon: Icons.receipt_long_rounded,
+            title: '販售清單',
+            trailing: '${_selectedQuantities.length} 種',
+          ),
+          const SizedBox(height: 10),
+          _buildSelectedItemsBar(),
+          const SizedBox(height: 12),
+          if (currentDef == null)
+            const _MarketPanel(
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 22),
+              child: _MarketEmptyState(
+                icon: Icons.touch_app_rounded,
+                title: '尚未選擇商品',
+                message: '從上方背包點選要出售的商品。',
+              ),
+            )
+          else
+            _buildFocusedItemEditor(
+              currentDef: currentDef,
+              currentQuantity: currentQuantity,
+              currentPrice: currentPrice,
+              maximumQuantity: maximumQuantity,
+            ),
+          const SizedBox(height: 14),
+          _buildSubmitButton(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInventoryGrid() {
+    final entries = _inventory.entries.toList();
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 96,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+        childAspectRatio: 0.78,
+      ),
+      itemCount: entries.length,
+      itemBuilder: (context, index) {
+        final itemId = entries[index].key;
+        final inventoryCount = entries[index].value;
+        final itemDef = InventoryDictionary.get(itemId);
+        final bool isIncluded = _selectedQuantities.containsKey(itemId);
+        final bool isFocused = _focusedItem == itemId;
+
+        return Material(
+          color: AppColors.backgroundDark.withOpacity(0),
+          child: InkWell(
+            onTap: () => _selectItem(itemId, inventoryCount),
+            borderRadius: BorderRadius.circular(4),
+            child: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: AppColors.cardBackground.withOpacity(0.58),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: isFocused
+                      ? AppColors.primaryBlue
+                      : isIncluded
+                      ? AppColors.primaryBlue.withOpacity(0.62)
+                      : AppColors.primaryBlue.withOpacity(0.18),
+                  width: isFocused ? 1.7 : 1,
+                ),
+              ),
+              child: Stack(
+                children: [
+                  Column(
+                    children: [
+                      const SizedBox(height: 15),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: itemDef.imagePath.isNotEmpty
+                              ? Image.asset(
+                                  itemDef.imagePath,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, __, ___) {
+                                    return Icon(
+                                      Icons.category_rounded,
+                                      color: AppColors.primaryBlue.withOpacity(
+                                        0.56,
+                                      ),
+                                    );
+                                  },
+                                )
+                              : Icon(
+                                  Icons.category_rounded,
+                                  color: AppColors.primaryBlue.withOpacity(
+                                    0.56,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        itemDef.nameZh,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: isFocused
+                              ? AppColors.primaryBlue
+                              : AppColors.titleText,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Text(
+                      '×$inventoryCount',
+                      style: const TextStyle(
+                        color: AppColors.titleText,
+                        fontFamily: 'monospace',
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  if (isIncluded)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryBlue,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                        child: Text(
+                          '售 ${_selectedQuantities[itemId]}',
+                          style: const TextStyle(
+                            color: AppColors.backgroundDark,
+                            fontFamily: 'monospace',
+                            fontSize: 7,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSelectedItemsBar() {
+    if (_selectedQuantities.isEmpty) {
+      return _MarketPanel(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+        child: Center(
+          child: Text(
+            '販售清單尚未加入商品',
+            style: TextStyle(
+              color: AppColors.bodyText.withOpacity(0.72),
+              fontFamily: 'monospace',
+              fontSize: 10,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 62,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        itemCount: _selectedQuantities.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final itemId = _selectedQuantities.keys.elementAt(index);
+          final itemDef = InventoryDictionary.get(itemId);
+          final quantity = _selectedQuantities[itemId] ?? 1;
+          final price = _selectedPrices[itemId] ?? 10;
+          final bool isFocused = itemId == _focusedItem;
+
+          return Material(
+            color: AppColors.backgroundDark.withOpacity(0),
+            child: InkWell(
+              onTap: () => _focusSelectedItem(itemId),
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 138, maxWidth: 190),
+                padding: const EdgeInsets.fromLTRB(10, 7, 4, 7),
+                decoration: BoxDecoration(
+                  color: AppColors.cardBackground.withOpacity(0.55),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: AppColors.primaryBlue.withOpacity(
+                      isFocused ? 0.92 : 0.38,
+                    ),
+                    width: isFocused ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            itemDef.nameZh,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.titleText,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.monetization_on_rounded,
+                                color: Colors.amber,
+                                size: 12,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  '$price × $quantity 個',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.primaryBlue,
+                                    fontFamily: 'monospace',
+                                    fontSize: 9,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '移除',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      onPressed: () => _removeSelectedItem(itemId),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: AppColors.bodyText,
+                        size: 17,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildFocusedItemEditor({
+    required InventoryItemDef currentDef,
+    required int currentQuantity,
+    required int currentPrice,
+    required int maximumQuantity,
+  }) {
+    return _MarketPanel(
+      fillOpacity: 0.6,
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: AppColors.backgroundDark.withOpacity(0.7),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: AppColors.primaryBlue.withOpacity(0.34),
+                  ),
+                ),
+                child: currentDef.imagePath.isNotEmpty
+                    ? Image.asset(
+                        currentDef.imagePath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) {
+                          return const Icon(
+                            Icons.category_rounded,
+                            color: AppColors.primaryBlue,
+                          );
+                        },
+                      )
+                    : const Icon(
+                        Icons.category_rounded,
+                        color: AppColors.primaryBlue,
+                      ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      currentDef.nameZh,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.titleText,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: '移除商品',
+                onPressed: _focusedItem == null
+                    ? null
+                    : () => _removeSelectedItem(_focusedItem!),
+                icon: const Icon(
+                  Icons.remove_circle_outline_rounded,
+                  color: AppColors.bodyText,
+                  size: 21,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _buildAdjusterRow(
+            label: '單價',
+            value: currentPrice,
+            icon: Icons.monetization_on_rounded,
+            iconColor: Colors.amber,
+            onMinus: () => _changeFocusedPrice(-1),
+            onPlus: () => _changeFocusedPrice(1),
+            onValueTap: () => _editFocusedValue(isPrice: true),
+          ),
+          const SizedBox(height: 12),
+          _buildAdjusterRow(
+            label: '出售數量',
+            value: currentQuantity,
+            icon: Icons.inventory_2_rounded,
+            onMinus: () => _changeFocusedQuantity(-1),
+            onPlus: () => _changeFocusedQuantity(1),
+            onValueTap: () => _editFocusedValue(isPrice: false),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _MarketMetric(label: '背包剩餘', value: '$maximumQuantity'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _MarketMetric(
+                  label: '品項總值',
+                  value: '${currentQuantity * currentPrice}',
+                  showCoinIcon: true,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdjusterRow({
+    required String label,
+    required int value,
+    required IconData icon,
+    Color? iconColor,
+    required VoidCallback onMinus,
+    required VoidCallback onPlus,
+    required VoidCallback onValueTap,
+  }) {
+    return _MarketStepper(
+      label: label,
+      value: value,
+      icon: icon,
+      iconColor: iconColor,
+      onMinus: onMinus,
+      onPlus: onPlus,
+      onValueTap: onValueTap,
+    );
+  }
+
+  Widget _buildSubmitButton() {
+    final bool enabled =
+        _selectedQuantities.isNotEmpty && !_isSubmitting && !_isReleasing;
+
+    return _PrimaryMarketButton(
+      label: '確認出售 ${_selectedQuantities.length} 種商品',
+      icon: Icons.upload_rounded,
+      onTap: enabled ? _submitSale : null,
+      isLoading: _isSubmitting,
+    );
+  }
+}
+
+class _PurchaseStallDialog extends StatefulWidget {
+  final String stallId;
+
+  const _PurchaseStallDialog({required this.stallId});
+
+  @override
+  State<_PurchaseStallDialog> createState() => _PurchaseStallDialogState();
+}
+
+class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
+  String? _selectedItemId;
+  int _purchaseQuantity = 1;
+  bool _isSubmitting = false;
+
+  Timer? _kickTimer;
+  DateTime? _expiresAt;
+  Stream<DocumentSnapshot>? _stallStream; // 🌟 新增：快取 Stream
+
+  @override
+  void initState() {
+    super.initState();
+    _initStream();
+
+    // 🌟 新增：每秒檢查是否過期，過期直接踢出
+    _kickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_expiresAt != null && DateTime.now().isAfter(_expiresAt!)) {
+        _kickTimer?.cancel();
+        if (mounted) {
+          final messenger = ScaffoldMessenger.of(context);
+          Navigator.of(context).pop(); // 強制關閉對話框
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                content: Text(
+                  '攤位營業時間已結束，已離開攤位。',
+                  style: TextStyle(
+                    color: AppColors.titleText,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+                backgroundColor: AppColors.cardBackground,
+              ),
+            );
+        }
+      }
+    });
+  }
+
+  void _initStream() {
+    _stallStream = FirebaseFirestore.instance
+        .collection('marketplace')
+        .doc(widget.stallId)
+        .snapshots();
+  }
+
+  @override
+  void dispose() {
+    _kickTimer?.cancel(); // 🌟 記得釋放資源
+    super.dispose();
+  }
+
+  void _selectItem(String itemId, int currentStock) {
+    if (currentStock <= 0) return;
+    setState(() {
+      _selectedItemId = itemId;
+      _purchaseQuantity = 1;
+    });
+  }
+
+  void _changeQuantity(int delta, int maxStock) {
+    if (_selectedItemId == null) return;
+    final next = (_purchaseQuantity + delta).clamp(1, maxStock);
+    if (next == _purchaseQuantity) return;
+    setState(() {
+      _purchaseQuantity = next;
+    });
+  }
+
+  Future<void> _submitPurchase(int unitPrice) async {
+    if (_selectedItemId == null || _isSubmitting) return;
+
+    setState(() => _isSubmitting = true);
+
+    try {
+      await MarketService.buyItem(
+        widget.stallId,
+        _selectedItemId!,
+        _purchaseQuantity,
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '成功購買 $_purchaseQuantity 份物品',
+            style: const TextStyle(fontFamily: 'monospace'),
+          ),
+          backgroundColor: AppColors.primaryBlue,
+        ),
+      );
+
+      setState(() => _isSubmitting = false);
+      // 購買後不清空選擇，讓玩家可以繼續買，但 StreamBuilder 會自動更新庫存上限
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll('Exception: ', '')),
+          backgroundColor: AppColors.cardBackground,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final double usableHeight =
+        media.size.height - media.padding.vertical - media.viewInsets.bottom;
+
+    return Dialog(
+      backgroundColor: AppColors.backgroundDark,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(4),
+        side: BorderSide(
+          color: AppColors.primaryBlue.withOpacity(0.48),
+          width: 1.4,
+        ),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 740),
+        child: SizedBox(
+          width: double.maxFinite,
+          height: usableHeight * 0.88,
+          child: StreamBuilder<DocumentSnapshot>(
+            stream: _stallStream,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting &&
+                  !snapshot.hasData) {
+                return const Center(
+                  child: CircularProgressIndicator(
+                    color: AppColors.primaryBlue,
+                    strokeWidth: 2,
+                  ),
+                );
+              }
+
+              if (!snapshot.hasData || !snapshot.data!.exists) {
+                return _buildErrorState('STALL_NOT_FOUND');
+              }
+
+              final data = snapshot.data!.data() as Map<String, dynamic>;
+              final status = data['status'] as String? ?? 'empty';
+              final sellerId = data['sellerId'] as String?;
+              final sellerName = data['sellerName'] as String? ?? '未知賣家';
+
+              _expiresAt = (data['expiresAt'] as Timestamp?)?.toDate();
+
+              if (status != 'selling' ||
+                  (_expiresAt != null &&
+                      !_expiresAt!.isAfter(DateTime.now()))) {
+                return _buildErrorState('STALL_CLOSED_OR_SETTLING');
+              }
+
+              if (status != 'selling') {
+                return _buildErrorState('STALL_CLOSED_OR_EXPIRED');
+              }
+
+              final rawItems = data['items'];
+              if (rawItems is! Map || rawItems.isEmpty) {
+                return _buildErrorState('NO_ITEMS_AVAILABLE');
+              }
+
+              final itemsMap = Map<String, dynamic>.from(rawItems);
+              final currentUserId = AppData.stationUser?.uid;
+              final isMyStall = sellerId == currentUserId;
+
+              return Column(
+                children: [
+                  _DialogHeader(
+                    icon: Icons.storefront_rounded,
+                    title: '第 ${widget.stallId} 號攤位',
+                    subtitle: '賣家：$sellerName',
+                    onClose: () => Navigator.pop(context),
+                  ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final double checkoutMaxHeight =
+                            (constraints.maxHeight * 0.44)
+                                .clamp(152.0, 248.0)
+                                .toDouble();
+
+                        return Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                              child: _SectionHeader(
+                                icon: Icons.shopping_bag_rounded,
+                                title: '商品陳列',
+                                trailing: '${itemsMap.length} 種',
+                              ),
+                            ),
+                            Expanded(child: _buildItemsList(itemsMap)),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxHeight: checkoutMaxHeight,
+                              ),
+                              child: _buildCheckoutPanel(itemsMap, isMyStall),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState(String message) {
+    String displayMessage = '此攤位目前無法交易';
+    if (message == 'STALL_NOT_FOUND') {
+      displayMessage = '找不到這個攤位';
+    } else if (message == 'STALL_CLOSED_OR_SETTLING' ||
+        message == 'STALL_CLOSED_OR_EXPIRED') {
+      displayMessage = '攤位已收攤或正在結算';
+    } else if (message == 'NO_ITEMS_AVAILABLE') {
+      displayMessage = '攤位目前沒有可購買商品';
+    }
+
+    return Column(
+      children: [
+        _DialogHeader(
+          icon: Icons.storefront_rounded,
+          title: '攤位暫停營業',
+          subtitle: displayMessage,
+          onClose: () => Navigator.pop(context),
+        ),
+        Expanded(
+          child: _MarketEmptyState(
+            icon: Icons.storefront_rounded,
+            title: displayMessage,
+            message: '請關閉視窗後選擇其他攤位。',
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+          child: _PrimaryMarketButton(
+            label: '返回市集',
+            icon: Icons.close_rounded,
+            onTap: () => Navigator.pop(context),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildItemsList(Map<String, dynamic> itemsMap) {
+    final entries = itemsMap.entries.toList();
+
+    return ListView.separated(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+      itemCount: entries.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final itemId = entries[index].key;
+        final itemData = entries[index].value as Map<String, dynamic>;
+
+        final stock = (itemData['stock'] as num?)?.toInt() ?? 0;
+        final price = (itemData['price'] as num?)?.toInt() ?? 0;
+
+        final itemDef = InventoryDictionary.get(itemId);
+        final bool isSelected = _selectedItemId == itemId;
+        final bool isOutOfStock = stock <= 0;
+
+        return Material(
+          color: AppColors.backgroundDark.withOpacity(0),
+          child: InkWell(
+            onTap: isOutOfStock ? null : () => _selectItem(itemId, stock),
+            borderRadius: BorderRadius.circular(4),
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.cardBackground.withOpacity(
+                  isOutOfStock ? 0.28 : 0.58,
+                ),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: isSelected
+                      ? AppColors.primaryBlue
+                      : AppColors.primaryBlue.withOpacity(
+                          isOutOfStock ? 0.12 : 0.28,
+                        ),
+                  width: isSelected ? 1.6 : 1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: AppColors.backgroundDark.withOpacity(0.68),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: AppColors.primaryBlue.withOpacity(0.22),
+                      ),
+                    ),
+                    child: itemDef.imagePath.isNotEmpty && !isOutOfStock
+                        ? Image.asset(
+                            itemDef.imagePath,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) {
+                              return Icon(
+                                Icons.category_rounded,
+                                color: AppColors.primaryBlue.withOpacity(0.52),
+                              );
+                            },
+                          )
+                        : Icon(
+                            Icons.category_rounded,
+                            color: AppColors.primaryBlue.withOpacity(
+                              isOutOfStock ? 0.22 : 0.62,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          itemDef.nameZh,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isOutOfStock
+                                ? AppColors.bodyText.withOpacity(0.52)
+                                : AppColors.titleText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          isOutOfStock ? '已售罄' : '庫存 $stock',
+                          style: TextStyle(
+                            color: AppColors.bodyText.withOpacity(
+                              isOutOfStock ? 0.42 : 0.72,
+                            ),
+                            fontFamily: 'monospace',
+                            fontSize: 9,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 62),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.backgroundDark.withOpacity(0.66),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: AppColors.primaryBlue.withOpacity(0.26),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.monetization_on_rounded,
+                          color: Colors.amber,
+                          size: 13,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            '$price',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: isOutOfStock
+                                  ? AppColors.bodyText.withOpacity(0.42)
+                                  : AppColors.titleText,
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCheckoutPanel(Map<String, dynamic> itemsMap, bool isMyStall) {
+    if (_selectedItemId == null) {
+      return Container(
+        width: double.infinity,
+        color: AppColors.cardBackground,
+        padding: const EdgeInsets.all(14),
+        child: const _MarketEmptyState(
+          icon: Icons.touch_app_rounded,
+          title: '尚未選擇商品',
+          message: '請先從上方目錄選擇商品。',
+        ),
+      );
+    }
+
+    final itemData = itemsMap[_selectedItemId] as Map<String, dynamic>?;
+    if (itemData == null) return const SizedBox.shrink();
+
+    final stock = (itemData['stock'] as num?)?.toInt() ?? 0;
+    final unitPrice = (itemData['price'] as num?)?.toInt() ?? 0;
+
+    if (_purchaseQuantity > stock) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() => _purchaseQuantity = stock > 0 ? stock : 1);
+        }
+      });
+    }
+
+    final totalCost = _purchaseQuantity * unitPrice;
+    final itemDef = InventoryDictionary.get(_selectedItemId!);
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        border: Border(
+          top: BorderSide(color: AppColors.primaryBlue.withOpacity(0.18)),
+        ),
+      ),
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _SectionHeader(
+              icon: Icons.receipt_long_rounded,
+              title: itemDef.nameZh,
+              trailing: '庫存 $stock',
+            ),
+            const SizedBox(height: 10),
+            _MarketStepper(
+              label: '購買數量',
+              value: _purchaseQuantity,
+              icon: Icons.shopping_bag_rounded,
+              onMinus: isMyStall ? null : () => _changeQuantity(-1, stock),
+              onPlus: isMyStall ? null : () => _changeQuantity(1, stock),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _MarketMetric(
+                    label: '單價',
+                    value: '$unitPrice',
+                    showCoinIcon: true,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _MarketMetric(
+                    label: '總花費',
+                    value: '$totalCost',
+                    showCoinIcon: true,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _PrimaryMarketButton(
+              label: isMyStall ? '無法購買自己的商品' : '確認購買',
+              icon: isMyStall
+                  ? Icons.lock_outline_rounded
+                  : Icons.shopping_cart_checkout_rounded,
+              onTap: isMyStall ? null : () => _submitPurchase(unitPrice),
+              isLoading: _isSubmitting,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

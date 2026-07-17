@@ -1,25 +1,28 @@
 // lib/services/mail_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../materials/app_data.dart';
-import '../classes/station_user.dart';
 
-/// 定義信件類型（擴充性極高）
-enum MailType {
-  system, // 官方公告
-  reward, // 官方發放福利 (未來可擴充領取附件功能)
-  coffeeThank, // 咖啡感謝信
-  userMsg, // 玩家私訊
+import '../classes/station_user.dart';
+import '../materials/app_data.dart';
+
+/// 定義信件類型
+enum MailType { system, reward, coffeeThank, userMsg, marketReward }
+
+/// 交易所附件領取結果，供 UI 顯示本次實際領到的內容。
+class MarketClaimResult {
+  final int coins;
+  final Map<String, int> returnedItems;
+
+  const MarketClaimResult({required this.coins, required this.returnedItems});
 }
 
 class MailService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  /// 取得使用者個人信箱的路徑
   static CollectionReference<Map<String, dynamic>> _myMailboxRef(String uid) {
     return _db.collection('users').doc(uid).collection('mailbox');
   }
 
-  /// 1. 發送私人咖啡感謝信給指定玩家
+  /// 發送私人咖啡感謝信。
   static Future<void> sendCoffeeThankYou({
     required String targetUserId,
     required String senderName,
@@ -41,44 +44,67 @@ class MailService {
     });
   }
 
-  /// 2. 將信件標記為已讀 (區分全服與私人)
+  /// 將信件標記為已讀。
   static Future<void> markAsRead(String mailId, bool isGlobal) async {
     final uid = AppData.stationUser?.uid;
     if (uid == null) return;
 
     if (isGlobal) {
-      // 全服公告：把 ID 塞進自己的 readGlobalMails 陣列裡
       await _db.collection('users').doc(uid).update({
         'readGlobalMails': FieldValue.arrayUnion([mailId]),
       });
     } else {
-      // 私人信件：直接更改文檔狀態
       await _myMailboxRef(uid).doc(mailId).update({'isRead': true});
     }
   }
 
-  /// 3. 刪除信件 (區分全服與私人)
+  /// 刪除信件。
+  ///
+  /// 私人信件除了 UI 檢查外，Service 層也會再次驗證：
+  /// 1. 未閱讀不能刪除。
+  /// 2. 尚未領取的交易所結算信不能刪除。
+  /// 3. 一般官方 reward 信目前仍維持不可刪除。
   static Future<void> deleteMail(String mailId, bool isGlobal) async {
     final uid = AppData.stationUser?.uid;
-    if (uid == null) return;
+    if (uid == null) throw Exception('未登入');
 
     if (isGlobal) {
-      // 全服公告：把 ID 塞進自己的 deletedGlobalMails 陣列裡，UI 端就會過濾掉
       await _db.collection('users').doc(uid).update({
         'deletedGlobalMails': FieldValue.arrayUnion([mailId]),
       });
-    } else {
-      // 私人信件：直接從資料庫刪除
-      await _myMailboxRef(uid).doc(mailId).delete();
+      return;
     }
+
+    final mailRef = _myMailboxRef(uid).doc(mailId);
+
+    await _db.runTransaction((transaction) async {
+      final mailSnap = await transaction.get(mailRef);
+      if (!mailSnap.exists || mailSnap.data() == null) {
+        throw Exception('信件不存在');
+      }
+
+      final data = mailSnap.data()!;
+      final type = data['type'] as String? ?? MailType.userMsg.name;
+      final isRead = data['isRead'] == true;
+      final isClaimed = data['isClaimed'] == true;
+
+      if (!isRead) {
+        throw Exception('請先閱讀信件再進行刪除');
+      }
+
+      if (type == MailType.marketReward.name && !isClaimed) {
+        throw Exception('此信件仍有尚未領取的交易所附件');
+      }
+
+      if (type == MailType.reward.name) {
+        throw Exception('官方獎勵信件目前無法刪除');
+      }
+
+      transaction.delete(mailRef);
+    });
   }
 
-  // ==========================================
-  // 📻 荒野呼號與私訊系統
-  // ==========================================
-
-  /// 🌟 4. 驗證呼號是否有效，若有效則回傳目標 UID
-  /// 此設計能極大化減少 Firebase 讀取次數，一次 Query 即可確認
+  /// 驗證呼號是否有效，若有效則回傳目標 UID。
   static Future<String?> verifyCallSign(
     String userName,
     String callSign,
@@ -96,7 +122,7 @@ class MailService {
     return null;
   }
 
-  /// 🌟 5. 安全扣款並發送私人信件 (綁定 Transaction 防止超扣)
+  /// 安全扣款並發送私人信件。
   static Future<void> sendPrivateMail({
     required String targetUserId,
     required String title,
@@ -110,12 +136,11 @@ class MailService {
     int newCoinBalance = 0;
     final docRef = _db.collection('users').doc(user.uid);
 
-    // Step A: 安全扣除站緣幣
     await _db.runTransaction((transaction) async {
       final snapshot = await transaction.get(docRef);
       if (!snapshot.exists) throw Exception('找不到您的使用者資料');
 
-      final currentCoin = snapshot.data()?['coin'] ?? 0;
+      final currentCoin = (snapshot.data()?['coin'] as num?)?.toInt() ?? 0;
       if (currentCoin < cost) {
         throw Exception('站緣幣不足，無法購買該款訊號紙。');
       }
@@ -124,7 +149,6 @@ class MailService {
       transaction.update(docRef, {'coin': FieldValue.increment(-cost)});
     });
 
-    // Step B: 更新本地狀態
     AppData.stationUser = StationUser(
       uid: user.uid,
       userName: user.userName,
@@ -132,16 +156,127 @@ class MailService {
       coin: newCoinBalance,
     );
 
-    // Step C: 投遞信件到對方信箱
     await _myMailboxRef(targetUserId).add({
       'type': MailType.userMsg.name,
       'senderId': user.uid,
       'senderName': user.userName,
       'title': title,
       'content': content,
-      'envelopeType': envelopeType, // 儲存信封樣式 (basic, pinkHeart)
+      'envelopeType': envelopeType,
       'isRead': false,
       'createdAt': FieldValue.serverTimestamp(),
     });
+  }
+
+  /// 安全領取交易所附件。
+  ///
+  /// Cloud Function 新格式：
+  ///   attachedCoin: int
+  ///   unsoldItems: { itemId: amount, ... }
+  ///
+  /// 同時保留舊格式 unsoldItemId / unsoldAmount 的相容處理。
+  static Future<MarketClaimResult> claimMarketReward(String mailId) async {
+    final user = AppData.stationUser;
+    if (user == null) throw Exception('未登入');
+
+    final userRef = _db.collection('users').doc(user.uid);
+    final mailRef = _myMailboxRef(user.uid).doc(mailId);
+
+    int newCoinBalance = user.coin;
+    int claimedCoins = 0;
+    Map<String, int> claimedItems = <String, int>{};
+
+    await _db.runTransaction((transaction) async {
+      final mailSnap = await transaction.get(mailRef);
+      final userSnap = await transaction.get(userRef);
+
+      if (!mailSnap.exists || mailSnap.data() == null) {
+        throw Exception('信件不存在');
+      }
+      if (!userSnap.exists || userSnap.data() == null) {
+        throw Exception('找不到使用者資料');
+      }
+
+      final mailData = mailSnap.data()!;
+      final mailType = mailData['type'] as String?;
+
+      if (mailType != MailType.marketReward.name) {
+        throw Exception('這不是交易所結算信件');
+      }
+      if (mailData['isClaimed'] == true) {
+        throw Exception('此附件已經領取過了！');
+      }
+
+      claimedCoins = (mailData['attachedCoin'] as num?)?.toInt() ?? 0;
+      if (claimedCoins < 0) claimedCoins = 0;
+
+      claimedItems = _parseUnsoldItems(mailData);
+
+      final userData = userSnap.data()!;
+      final currentCoin = (userData['coin'] as num?)?.toInt() ?? 0;
+      newCoinBalance = currentCoin + claimedCoins;
+
+      final updatedInventory = Map<String, dynamic>.from(
+        userData['inventory'] as Map? ?? <String, dynamic>{},
+      );
+
+      for (final entry in claimedItems.entries) {
+        if (entry.value <= 0) continue;
+
+        final currentAmount =
+            (updatedInventory[entry.key] as num?)?.toInt() ?? 0;
+        updatedInventory[entry.key] = currentAmount + entry.value;
+      }
+
+      // 使用完整 inventory map 寫回，避免 itemId 內含特殊字元時，
+      // inventory.xxx 的點路徑更新造成解析錯誤。
+      transaction.set(userRef, {
+        'coin': newCoinBalance,
+        'inventory': updatedInventory,
+      }, SetOptions(merge: true));
+
+      transaction.update(mailRef, {
+        'isClaimed': true,
+        'isRead': true,
+        'claimedAt': FieldValue.serverTimestamp(),
+      });
+    });
+
+    // 讓依賴 AppData 的頁面立即取得新的幣值。
+    AppData.stationUser = StationUser(
+      uid: user.uid,
+      userName: user.userName,
+      imgUrl: user.imgUrl,
+      coin: newCoinBalance,
+    );
+
+    return MarketClaimResult(
+      coins: claimedCoins,
+      returnedItems: Map<String, int>.unmodifiable(claimedItems),
+    );
+  }
+
+  static Map<String, int> _parseUnsoldItems(Map<String, dynamic> mailData) {
+    final result = <String, int>{};
+    final rawUnsoldItems = mailData['unsoldItems'];
+
+    if (rawUnsoldItems is Map) {
+      for (final entry in rawUnsoldItems.entries) {
+        final itemId = entry.key.toString();
+        final amount = (entry.value as num?)?.toInt() ?? 0;
+        if (itemId.isNotEmpty && amount > 0) {
+          result[itemId] = amount;
+        }
+      }
+    }
+
+    // 舊版單品結構相容。
+    final oldItemId = mailData['unsoldItemId'] as String?;
+    final oldAmount = (mailData['unsoldAmount'] as num?)?.toInt() ?? 0;
+    if (oldItemId != null && oldItemId.isNotEmpty && oldAmount > 0) {
+      result[oldItemId] = (result[oldItemId] ?? 0) + oldAmount;
+    }
+
+    return result;
   }
 }
