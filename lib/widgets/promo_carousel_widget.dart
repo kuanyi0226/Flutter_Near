@@ -40,6 +40,8 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
   );
   Timer? _carouselTimer;
   int _currentPage = 25200;
+  int _carouselItemCount = 0;
+  bool _isPageAnimating = false;
 
   @override
   void dispose() {
@@ -50,19 +52,52 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
 
   // Auto Timer
   void _setupCarouselTimer(int itemCount) {
+    // 資料數量沒有改變，而且計時器仍在運作時，不要在每次 build 後重建 Timer。
+    if (_carouselItemCount == itemCount && _carouselTimer?.isActive == true) {
+      return;
+    }
+
     _carouselTimer?.cancel();
+    _carouselItemCount = itemCount;
+
     if (itemCount <= 1) return;
 
-    _carouselTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
-      if (_pageController.hasClients) {
-        _currentPage++;
-        _pageController.animateToPage(
-          _currentPage,
+    _carouselTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (!mounted || !_pageController.hasClients) return;
+
+      // 當其他頁面、Dialog 或 BottomSheet 蓋住目前頁面時暫停輪播。
+      // 這樣返回時不會把背景期間累積的頁面一次快速播放出來。
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isCurrent) return;
+
+      // 前一次翻頁動畫尚未完成時，不重複排入新的動畫。
+      if (_isPageAnimating) return;
+
+      _isPageAnimating = true;
+      final nextPage = _currentPage + 1;
+
+      try {
+        await _pageController.animateToPage(
+          nextPage,
           duration: const Duration(milliseconds: 500),
-          curve: Curves.easeIn,
+          curve: Curves.easeInOut,
         );
+
+        if (mounted) {
+          _currentPage = nextPage;
+        }
+      } finally {
+        _isPageAnimating = false;
       }
     });
+  }
+
+  void _restartCarouselTimer() {
+    final itemCount = _carouselItemCount;
+    _carouselTimer?.cancel();
+    _carouselTimer = null;
+    _carouselItemCount = 0;
+    _setupCarouselTimer(itemCount);
   }
 
   // Click URL
@@ -105,10 +140,14 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
           );
         }).toList();
 
-        // Start the auto carousel timer after the first frame is rendered to ensure PageController is ready
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _setupCarouselTimer(announcements.length);
-        });
+        // 只在公告數量改變或尚未建立 Timer 時啟動，避免每次 build 都重設。
+        if (_carouselItemCount != announcements.length ||
+            _carouselTimer?.isActive != true) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _setupCarouselTimer(announcements.length);
+          });
+        }
 
         return SizedBox(
           height: 250, //
@@ -286,7 +325,7 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                               duration: const Duration(milliseconds: 400),
                               curve: Curves.easeInOut,
                             );
-                            _setupCarouselTimer(announcements.length);
+                            _restartCarouselTimer();
                           }
                         },
                       ),
@@ -317,7 +356,7 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                               duration: const Duration(milliseconds: 400),
                               curve: Curves.easeInOut,
                             );
-                            _setupCarouselTimer(announcements.length);
+                            _restartCarouselTimer();
                           }
                         },
                       ),
