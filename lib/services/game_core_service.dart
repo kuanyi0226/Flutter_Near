@@ -69,7 +69,7 @@ class GameCoreService {
       userName: user.userName,
       imgUrl: user.imgUrl,
       coin: newCoin,
-      notification: user.notification,
+      settings: user.settings,
       energy: {'current': newEnergy, 'lastUpdated': today},
     );
   }
@@ -154,7 +154,7 @@ class GameCoreService {
       userName: user.userName,
       imgUrl: user.imgUrl,
       coin: newCoin,
-      notification: user.notification,
+      settings: user.settings,
       energy: {'current': newEnergy, 'lastUpdated': today},
     );
   }

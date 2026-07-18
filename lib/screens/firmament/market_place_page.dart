@@ -2,13 +2,13 @@ import 'dart:async'; // 🌟 確保引入 Timer
 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
 
 import '../../materials/app_colors.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../services/firmament_service.dart';
 import '../../materials/app_data.dart';
+import '../../widgets/bgm_player.dart';
 
 /// 古銅金：唯一在 AppColors 之外沿用的材質色，僅用於中式市集裝飾
 /// （燈籠束座、回紋邊框、布置中狀態燈），與 design.md 中「一個主題例外」
@@ -26,11 +26,10 @@ class _MarketplacePageState extends State<MarketplacePage> {
   int _currentPage = 1;
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _stallJumpController = TextEditingController();
+  final FocusNode _stallJumpFocusNode = FocusNode();
+  final FocusNode _marketPageFocusNode = FocusNode(skipTraversal: true);
   final double _scrollOffset = 250.0;
 
-  final AudioPlayer _marketBgmPlayer = AudioPlayer();
-  StreamSubscription<void>? _marketBgmCompleteSubscription;
-  Timer? _marketBgmReplayTimer;
   Timer? _tickTimer;
   Stream<QuerySnapshot>? _stallsStream;
 
@@ -38,35 +37,11 @@ class _MarketplacePageState extends State<MarketplacePage> {
   void initState() {
     super.initState();
     _initStream(); // 初始化當前頁面的 Stream
-    _initMarketBgm();
 
     // 每秒強制畫面重繪，確保「準備中」與「結算中」能毫秒不差地切換
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
-  }
-
-  void _initMarketBgm() {
-    _marketBgmCompleteSubscription = _marketBgmPlayer.onPlayerComplete.listen((
-      _,
-    ) {
-      _marketBgmReplayTimer?.cancel();
-      _marketBgmReplayTimer = Timer(const Duration(seconds: 30), () {
-        if (mounted) _playMarketBgm();
-      });
-    });
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _playMarketBgm();
-    });
-  }
-
-  Future<void> _playMarketBgm() async {
-    try {
-      await _marketBgmPlayer.play(AssetSource('bgm/market_bgm.mp3'));
-    } catch (_) {
-      // 音訊載入失敗不影響交易所原本功能。
-    }
   }
 
   // 🌟 獨立出 Stream 的初始化函式
@@ -78,9 +53,8 @@ class _MarketplacePageState extends State<MarketplacePage> {
   void dispose() {
     _scrollController.dispose();
     _stallJumpController.dispose();
-    _marketBgmReplayTimer?.cancel();
-    _marketBgmCompleteSubscription?.cancel();
-    _marketBgmPlayer.dispose();
+    _stallJumpFocusNode.dispose();
+    _marketPageFocusNode.dispose();
     _tickTimer?.cancel();
     super.dispose();
   }
@@ -104,6 +78,17 @@ class _MarketplacePageState extends State<MarketplacePage> {
     );
   }
 
+  void _dismissStallJumpKeyboard() {
+    _stallJumpFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    // 將焦點交給不可輸入文字的頁面節點，避免 Dialog 關閉後
+    // Flutter 自動把焦點還給攤位編號 TextField 而再次彈出鍵盤。
+    if (_marketPageFocusNode.canRequestFocus) {
+      _marketPageFocusNode.requestFocus();
+    }
+  }
+
   void _jumpToStall() {
     final stallNumber = int.tryParse(_stallJumpController.text.trim());
     if (stallNumber == null || stallNumber < 1 || stallNumber > 50) {
@@ -121,7 +106,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
       return;
     }
 
-    FocusScope.of(context).unfocus();
+    _dismissStallJumpKeyboard();
 
     final targetPage = ((stallNumber - 1) ~/ 10) + 1;
     final localIndex = (stallNumber - 1) % 10;
@@ -205,6 +190,11 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
             return Stack(
               children: [
+                BgmPlayer(
+                  assetPath: 'bgm/market_bgm.mp3',
+                  replayDelay: const Duration(seconds: 30),
+                  volume: 1,
+                ),
                 Positioned.fill(
                   child: CustomPaint(painter: _TechWoodBackgroundPainter()),
                 ),
@@ -319,10 +309,12 @@ class _MarketplacePageState extends State<MarketplacePage> {
             Expanded(
               child: TextField(
                 controller: _stallJumpController,
+                focusNode: _stallJumpFocusNode,
                 keyboardType: TextInputType.number,
                 textInputAction: TextInputAction.go,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 onSubmitted: (_) => _jumpToStall(),
+                onTapOutside: (_) => _dismissStallJumpKeyboard(),
                 style: const TextStyle(
                   color: AppColors.titleText,
                   fontSize: 14,
@@ -561,7 +553,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
         statusText = '營業中';
         helperText = itemCount > 0 ? '陳列 $itemCount 種商品' : '點擊進入選購';
         statusIcon = Icons.store_mall_directory_rounded;
-        statusColor = AppColors.primaryBlue;
+        statusColor = Colors.greenAccent;
         break;
       case 'settling':
         statusText = '收攤結算';
@@ -824,6 +816,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
     String status,
     Map<String, dynamic> data,
   ) async {
+    _dismissStallJumpKeyboard();
     final messenger = ScaffoldMessenger.of(context);
 
     if (status == 'empty') {

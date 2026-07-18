@@ -4,7 +4,7 @@ class StationUser {
   final String? imgUrl;
   final int coin;
   final int old_world_gold;
-  final Map<String, dynamic> notification;
+  final Map<String, dynamic> settings;
   final Map<String, dynamic> energy;
 
   StationUser({
@@ -13,7 +13,7 @@ class StationUser {
     this.imgUrl,
     this.coin = 0,
     this.old_world_gold = 0,
-    this.notification = const {'mail': false},
+    this.settings = const {'mail_notification': false, 'bgmMuted': false},
     this.energy = const {'current': 100, 'lastUpdated': ''},
   });
 
@@ -24,9 +24,9 @@ class StationUser {
       imgUrl: json['imgUrl'],
       coin: json['coin'] ?? 0,
       old_world_gold: json['old_world_gold'] ?? 0,
-      notification: json['notification'] != null
-          ? Map<String, dynamic>.from(json['notification'])
-          : {'mail': false},
+      settings: json['settings'] != null
+          ? Map<String, dynamic>.from(json['settings'])
+          : {'mail_notification': false, 'bgmMuted': false},
       energy: json['energy'] != null
           ? Map<String, dynamic>.from(json['energy'])
           : {'current': 100, 'lastUpdated': ''},
@@ -39,7 +39,7 @@ class StationUser {
       'userName': userName,
       'imgUrl': imgUrl,
       'coin': coin,
-      'notification': notification,
+      'settings': settings,
       'energy': energy,
     };
   }

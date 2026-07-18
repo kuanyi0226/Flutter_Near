@@ -9,7 +9,7 @@ import '../../classes/station_user.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../services/auth_service.dart';
-import 'notification_settings_page.dart';
+import 'other_settings_page.dart';
 import '../../widgets/avatar_projection_widget.dart';
 import '../../materials/avatar_info.dart';
 
@@ -939,13 +939,13 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
             const Divider(height: 1, indent: 56, color: Colors.white10),
             _buildListTile(
-              icon: Icons.notifications_rounded,
-              title: '通知設定',
+              icon: Icons.settings,
+              title: '其他設定',
               onTap: () {
                 Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (context) => const NotificationSettingsPage(),
+                    builder: (context) => const OtherSettingsPage(),
                   ),
                 ).then((_) => setState(() {}));
               },

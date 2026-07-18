@@ -31,7 +31,7 @@ class _WorkshopPageState extends State<WorkshopPage> {
         userName: user.userName,
         imgUrl: user.imgUrl,
         coin: user.coin,
-        notification: user.notification,
+        settings: user.settings,
         energy: {'current': 100, 'lastUpdated': today},
       );
       return 100;
@@ -448,7 +448,7 @@ class _WorkshopPageState extends State<WorkshopPage> {
                       userName: userData['userName'] ?? '匿名用戶',
                       imgUrl: userData['imgUrl'],
                       coin: userData['coin'] ?? 0,
-                      notification: userData['notification'] ?? {'mail': false},
+                      settings: userData['settings'] ?? {'mail': false},
                       energy: {'current': 100, 'lastUpdated': today},
                     );
                   } else {

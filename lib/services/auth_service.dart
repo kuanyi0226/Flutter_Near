@@ -62,7 +62,10 @@ class AuthService {
           .toString()
           .padLeft(4, '0');
 
-      Map<String, dynamic> defaultNotif = {'mail': false};
+      Map<String, dynamic> defaultSettings = {
+        'mail_notification': false,
+        'bgmMuted': false,
+      };
 
       final info = StationUser(
         uid: uid,
@@ -70,7 +73,7 @@ class AuthService {
         imgUrl: null,
         coin: 0,
         old_world_gold: 0,
-        notification: defaultNotif,
+        settings: defaultSettings,
       );
 
       // 🌟 確保寫入 Firestore 時包含 callSign 欄位
