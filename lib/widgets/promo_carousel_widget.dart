@@ -1,9 +1,29 @@
 import 'dart:async';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../classes/announcement.dart';
 import 'dart:ui';
+
+/// 宣傳輪播圖片專用快取。
+///
+/// 公告圖片下載後會保留 15 天。輪播的模糊背景與主圖共用相同 URL
+/// 與同一個 CacheManager，因此同一張圖片不會重複下載。
+class PromoImageCacheManager {
+  PromoImageCacheManager._();
+
+  static final CacheManager instance = CacheManager(
+    Config(
+      'near_promo_image_cache_v1',
+      stalePeriod: const Duration(days: 15),
+      maxNrOfCacheObjects: 30,
+      repo: JsonCacheInfoRepository(databaseName: 'near_promo_image_cache_v1'),
+      fileService: HttpFileService(),
+    ),
+  );
+}
 
 class PromoCarouselWidget extends StatefulWidget {
   const PromoCarouselWidget({super.key});
@@ -160,9 +180,22 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                                       sigmaX: 15.0,
                                       sigmaY: 15.0,
                                     ),
-                                    child: Image.network(
-                                      ad.imageUrl,
+                                    child: CachedNetworkImage(
+                                      imageUrl: ad.imageUrl,
+                                      cacheManager:
+                                          PromoImageCacheManager.instance,
                                       fit: BoxFit.cover,
+                                      fadeInDuration: const Duration(
+                                        milliseconds: 180,
+                                      ),
+                                      placeholder: (_, __) => Image.asset(
+                                        'assets/img/lighthouse.jpg',
+                                        fit: BoxFit.cover,
+                                      ),
+                                      errorWidget: (_, __, ___) => Image.asset(
+                                        'assets/img/lighthouse.jpg',
+                                        fit: BoxFit.cover,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -175,18 +208,25 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
 
                               // 🌟 第二層：原本完整顯示的主圖
                               ad.imageUrl.isNotEmpty
-                                  ? Image.network(
-                                      ad.imageUrl,
-                                      fit: BoxFit.contain, // 主圖保持不裁切
-                                      errorBuilder:
-                                          (context, error, stackTrace) =>
-                                              Image.asset(
-                                                'assets/imgs/lighthouse.jpg',
-                                                fit: BoxFit.cover,
-                                              ),
+                                  ? CachedNetworkImage(
+                                      imageUrl: ad.imageUrl,
+                                      cacheManager:
+                                          PromoImageCacheManager.instance,
+                                      fit: BoxFit.contain,
+                                      fadeInDuration: const Duration(
+                                        milliseconds: 180,
+                                      ),
+                                      placeholder: (_, __) => Image.asset(
+                                        'assets/img/lighthouse.jpg',
+                                        fit: BoxFit.cover,
+                                      ),
+                                      errorWidget: (_, __, ___) => Image.asset(
+                                        'assets/img/lighthouse.jpg',
+                                        fit: BoxFit.cover,
+                                      ),
                                     )
                                   : Image.asset(
-                                      'assets/imgs/lighthouse.jpg',
+                                      'assets/img/lighthouse.jpg',
                                       fit: BoxFit.cover,
                                     ),
 

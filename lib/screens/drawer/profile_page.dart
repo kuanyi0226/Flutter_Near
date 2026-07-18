@@ -1,6 +1,8 @@
 // lib/screens/drawer/profile_page.dart
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
@@ -12,6 +14,26 @@ import '../../services/auth_service.dart';
 import 'other_settings_page.dart';
 import '../../widgets/avatar_projection_widget.dart';
 import '../../materials/avatar_info.dart';
+
+/// 使用者大頭照專用快取。
+///
+/// 網路大頭照會保留 15 天；在期限內再次開啟個人頁面時，會優先使用
+/// 本機快取，不需要重新下載相同圖片。
+class ProfileAvatarCacheManager {
+  ProfileAvatarCacheManager._();
+
+  static final CacheManager instance = CacheManager(
+    Config(
+      'near_profile_avatar_cache_v1',
+      stalePeriod: const Duration(days: 15),
+      maxNrOfCacheObjects: 100,
+      repo: JsonCacheInfoRepository(
+        databaseName: 'near_profile_avatar_cache_v1',
+      ),
+      fileService: HttpFileService(),
+    ),
+  );
+}
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -698,22 +720,36 @@ class _ProfilePageState extends State<ProfilePage> {
                 width: 100,
                 height: 100,
                 decoration: BoxDecoration(
-                  color: AppColors.primaryBlue.withOpacity(0.12), // 💡 採用半透明科技藍
+                  color: AppColors.primaryBlue.withOpacity(0.12),
                   shape: BoxShape.circle,
-                  image: user.imgUrl != null && user.imgUrl!.isNotEmpty
-                      ? DecorationImage(
-                          image: NetworkImage(user.imgUrl!),
-                          fit: BoxFit.cover,
-                        )
-                      : null,
                 ),
-                child: user.imgUrl == null || user.imgUrl!.isEmpty
-                    ? const Icon(
-                        Icons.person_rounded,
-                        size: 50,
-                        color: AppColors.primaryBlue,
-                      )
-                    : null,
+                child: ClipOval(
+                  child: user.imgUrl != null && user.imgUrl!.isNotEmpty
+                      ? CachedNetworkImage(
+                          imageUrl: user.imgUrl!,
+                          cacheManager: ProfileAvatarCacheManager.instance,
+                          fit: BoxFit.cover,
+                          width: 100,
+                          height: 100,
+                          fadeInDuration: const Duration(milliseconds: 180),
+                          placeholder: (_, __) => const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.primaryBlue,
+                              strokeWidth: 2,
+                            ),
+                          ),
+                          errorWidget: (_, __, ___) => const Icon(
+                            Icons.person_rounded,
+                            size: 50,
+                            color: AppColors.primaryBlue,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.person_rounded,
+                          size: 50,
+                          color: AppColors.primaryBlue,
+                        ),
+                ),
               ),
               Container(
                 padding: const EdgeInsets.all(6),

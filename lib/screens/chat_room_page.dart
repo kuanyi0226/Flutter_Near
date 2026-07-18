@@ -2,6 +2,8 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
@@ -26,6 +28,24 @@ import '../materials/avatar_info.dart';
 import '../widgets/avatar_projection_widget.dart';
 import '../widgets/station/station_law_widget.dart';
 import '../widgets/station/info_center_widget.dart';
+
+/// 聊天室訊息大頭照專用快取。
+///
+/// 頭像下載後會保留 15 天；同一個頭像在聊天室重複出現時，會直接使用
+/// 本機快取，不需要重新下載。
+class ChatAvatarCacheManager {
+  ChatAvatarCacheManager._();
+
+  static final CacheManager instance = CacheManager(
+    Config(
+      'near_chat_avatar_cache_v1',
+      stalePeriod: const Duration(days: 15),
+      maxNrOfCacheObjects: 300,
+      repo: JsonCacheInfoRepository(databaseName: 'near_chat_avatar_cache_v1'),
+      fileService: HttpFileService(),
+    ),
+  );
+}
 
 enum StationViewMode {
   chat,
@@ -799,7 +819,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       case StationViewMode.coffee:
         return CoffeeShopWidget(stationId: widget.station.id);
       case StationViewMode.mail:
-        return MailSenderWidget();
+        return MailSenderWidget(stationId: widget.station.id);
       case StationViewMode.gather:
         return GatheringFieldWidget(stationId: widget.station.id);
       case StationViewMode.law:
@@ -945,19 +965,48 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     clipBehavior: Clip.none, // 允許小徽章稍微突出邊界，更有立體感
                     children: [
                       // 1. 原本的圓形大頭貼
-                      CircleAvatar(
-                        radius: 16,
-                        backgroundColor: AppColors.primaryBlue.withOpacity(0.2),
-                        backgroundImage: message.senderImgUrl != null
-                            ? NetworkImage(message.senderImgUrl!)
-                            : null,
-                        child: message.senderImgUrl == null
-                            ? const Icon(
-                                Icons.person,
-                                size: 20,
-                                color: AppColors.primaryBlue,
-                              )
-                            : null,
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryBlue.withOpacity(0.2),
+                          shape: BoxShape.circle,
+                        ),
+                        child: ClipOval(
+                          child:
+                              message.senderImgUrl != null &&
+                                  message.senderImgUrl!.isNotEmpty
+                              ? CachedNetworkImage(
+                                  imageUrl: message.senderImgUrl!,
+                                  cacheManager: ChatAvatarCacheManager.instance,
+                                  fit: BoxFit.cover,
+                                  width: 32,
+                                  height: 32,
+                                  fadeInDuration: const Duration(
+                                    milliseconds: 150,
+                                  ),
+                                  placeholder: (_, __) => const Center(
+                                    child: SizedBox(
+                                      width: 12,
+                                      height: 12,
+                                      child: CircularProgressIndicator(
+                                        color: AppColors.primaryBlue,
+                                        strokeWidth: 1.5,
+                                      ),
+                                    ),
+                                  ),
+                                  errorWidget: (_, __, ___) => const Icon(
+                                    Icons.person,
+                                    size: 20,
+                                    color: AppColors.primaryBlue,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.person,
+                                  size: 20,
+                                  color: AppColors.primaryBlue,
+                                ),
+                        ),
                       ),
 
                       // 2. 判斷是否有英靈，有的話在左下角加上小神靈 icon
