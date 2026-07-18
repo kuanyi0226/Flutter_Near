@@ -439,3 +439,137 @@ export const processExpiredMarketStalls = onSchedule(
     }
   },
 );
+
+// ============================================================================
+// 功能六：站點法律－紀念章條例通過後套用
+// ============================================================================
+//
+// Flutter 端在投票結算時，會把通過的紀念章提案狀態改為：
+// approved_pending_finalize
+//
+// 此 Function 負責：
+// 1. 把 Storage 的 stamps/voting/... 搬到 stamps/decided/...
+// 2. 更新 stations/{stationId}/laws/stamp
+// 3. 將提案狀態改為 stamp_applied
+//
+// 這樣紀念章條例不會進入一般法律的 active／執行中清單。
+export const finalizeApprovedStationStamp = onDocumentUpdated(
+  "stations/{stationId}/laws/registry",
+  async (event) => {
+    const change = event.data;
+    if (!change) return;
+
+    const stationId = event.params.stationId;
+    const beforeLaws = (change.before.data()?.laws ?? {}) as Record<string, any>;
+    const afterLaws = (change.after.data()?.laws ?? {}) as Record<string, any>;
+
+    const pendingEntries = Object.entries(afterLaws).filter(
+      ([proposalId, proposal]) => {
+        const beforeStatus = beforeLaws[proposalId]?.status;
+        return (
+          proposal?.proposalType === "stamp_amendment" &&
+          proposal?.status === "approved_pending_finalize" &&
+          beforeStatus !== "approved_pending_finalize"
+        );
+      },
+    );
+
+    if (pendingEntries.length === 0) return;
+
+    const bucket = admin.storage().bucket();
+
+    for (const [proposalId, proposal] of pendingEntries) {
+      const stamp = proposal.stamp ?? {};
+      const votingPath = stamp.votingStoragePath as string | undefined;
+
+      if (!votingPath || !votingPath.startsWith("stamps/voting/")) {
+        console.error(
+          `[StationStamp] ${stationId}/${proposalId} 缺少合法 votingStoragePath`,
+        );
+        continue;
+      }
+
+      const destinationPath =
+        `stamps/decided/${stationId}_${proposalId}.png`;
+
+      const sourceFile = bucket.file(votingPath);
+      const destinationFile = bucket.file(destinationPath);
+
+      try {
+        const [destinationExists] = await destinationFile.exists();
+
+        if (!destinationExists) {
+          const [sourceExists] = await sourceFile.exists();
+          if (!sourceExists) {
+            throw new Error(`找不到來源圖片：${votingPath}`);
+          }
+
+          await sourceFile.copy(destinationFile);
+        }
+
+        const batch = db.batch();
+
+        const stampDocRef = db
+          .collection("stations")
+          .doc(stationId)
+          .collection("laws")
+          .doc("stamp");
+
+        const registryRef = db
+          .collection("stations")
+          .doc(stationId)
+          .collection("laws")
+          .doc("registry");
+
+        batch.set(
+          stampDocRef,
+          {
+            imagePath: destinationPath,
+            themeColor: stamp.themeColor ?? null,
+            stationNameZh: stamp.stationNameZh ?? stationId,
+            sourceProposalId: proposalId,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          {merge: true},
+        );
+
+        batch.set(
+          registryRef,
+          {
+            laws: {
+              [proposalId]: {
+                status: "stamp_applied",
+                stamp: {
+                  decidedStoragePath: destinationPath,
+                  appliedAt:
+                    admin.firestore.FieldValue.serverTimestamp(),
+                },
+              },
+            },
+          },
+          {merge: true},
+        );
+
+        await batch.commit();
+
+        try {
+          await sourceFile.delete();
+        } catch (deleteError) {
+          console.warn(
+            `[StationStamp] 已套用但無法刪除 voting 圖片 ${votingPath}`,
+            deleteError,
+          );
+        }
+
+        console.log(
+          `[StationStamp] ${stationId}/${proposalId} 已套用至 ${destinationPath}`,
+        );
+      } catch (error) {
+        console.error(
+          `[StationStamp] 套用 ${stationId}/${proposalId} 失敗`,
+          error,
+        );
+      }
+    }
+  },
+);
