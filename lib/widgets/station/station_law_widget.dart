@@ -98,112 +98,200 @@ class _StationLawWidgetState extends State<StationLawWidget> {
 
     showDialog<void>(
       context: context,
+      barrierColor: Colors.black.withOpacity(0.78),
       builder: (ctx) {
+        final screenSize = MediaQuery.of(ctx).size;
+
         return Dialog(
-          backgroundColor: _darkBg,
-          shape: Border.all(color: _goldColor, width: 3),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            height: MediaQuery.of(context).size.height * 0.7,
-            child: Column(
-              children: [
-                Text(
-                  '法典之牆',
-                  style: TextStyle(
-                    color: _goldColor,
-                    fontSize: 24,
-                    fontFamily: 'serif',
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 24,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 560,
+              maxHeight: screenSize.height * 0.84,
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFF211F1B),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFF9B8254), width: 2),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Colors.black87,
+                    blurRadius: 28,
+                    offset: Offset(0, 14),
                   ),
-                ),
-                const Divider(color: Colors.white24),
-                const Text(
-                  '歷史的餘燼，刻印著舊日榮光與被推翻的教訓',
-                  style: TextStyle(color: Colors.white54, fontSize: 12),
-                ),
-                const SizedBox(height: 16),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: historicalLaws.length,
-                    itemBuilder: (context, index) {
-                      final law = historicalLaws[index];
-                      final status = law['status'] as String? ?? '';
-                      final isPassed =
-                          status == 'active' ||
-                          status == 'repealed_success' ||
-                          status == 'stamp_applied';
-
-                      final timestamp = law['proposeTime'] as Timestamp?;
-                      final date = timestamp?.toDate();
-                      final timeText = date == null
-                          ? ''
-                          : '${date.year}/${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')}';
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.05),
-                          border: Border(
-                            left: BorderSide(
-                              color: isPassed ? _goldColor : Colors.redAccent,
-                              width: 4,
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Stack(
+                  children: [
+                    const Positioned.fill(
+                      child: CustomPaint(
+                        painter: _StoneWallBackgroundPainter(),
+                      ),
+                    ),
+                    Column(
+                      children: [
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.28),
+                            border: const Border(
+                              bottom: BorderSide(
+                                color: Color(0x665F513B),
+                                width: 1,
+                              ),
                             ),
                           ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              law['title'] as String? ?? '未命名提案',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.account_balance_rounded,
+                                color: Color(0xFFD6B76A),
+                                size: 27,
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '提案者：${law['proposerName'] ?? '未知'}  |  $timeText',
-                              style: const TextStyle(
-                                color: Colors.white54,
-                                fontSize: 11,
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '法典之牆',
+                                      style: TextStyle(
+                                        color: Color(0xFFE6D5AA),
+                                        fontSize: 25,
+                                        fontWeight: FontWeight.w900,
+                                        fontFamily: 'serif',
+                                        letterSpacing: 3,
+                                        shadows: [
+                                          Shadow(
+                                            color: Colors.black,
+                                            blurRadius: 4,
+                                            offset: Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    SizedBox(height: 3),
+                                    Text(
+                                      '每一道裂痕，都記錄著站點曾經做出的選擇',
+                                      style: TextStyle(
+                                        color: Color(0xFFB7A98A),
+                                        fontSize: 11,
+                                        height: 1.4,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              law['content'] as String? ?? '',
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                              ),
-                            ),
-                            if (_isStampProposal(law)) ...[
-                              const SizedBox(height: 12),
-                              _StampPreview(
-                                stampData: _stampData(law),
-                                size: 160,
+                              IconButton(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: Color(0xFFC9B98F),
+                                ),
                               ),
                             ],
-                            const SizedBox(height: 8),
-                            Text(
-                              '狀態：${status.toUpperCase()}',
-                              style: TextStyle(
-                                color: isPassed ? _goldColor : Colors.redAccent,
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      );
-                    },
-                  ),
+                        Expanded(
+                          child: historicalLaws.isEmpty
+                              ? const Center(
+                                  child: Text(
+                                    '石壁尚未留下任何法令',
+                                    style: TextStyle(
+                                      color: Color(0xFFB7A98A),
+                                      fontFamily: 'serif',
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                )
+                              : ListView.builder(
+                                  physics: const BouncingScrollPhysics(),
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    14,
+                                    14,
+                                    20,
+                                  ),
+                                  itemCount: historicalLaws.length,
+                                  itemBuilder: (context, index) {
+                                    final law = historicalLaws[index];
+                                    final status =
+                                        law['status'] as String? ?? '';
+                                    final statusInfo = _lawStatusInfo(status);
+
+                                    final timestamp =
+                                        law['proposeTime'] as Timestamp?;
+                                    final date = timestamp?.toDate();
+                                    final timeText = date == null
+                                        ? '日期不詳'
+                                        : '${date.year}/${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')}';
+
+                                    return _StoneLawTablet(
+                                      title: law['title'] as String? ?? '未命名提案',
+                                      proposer:
+                                          law['proposerName'] as String? ??
+                                          '未知',
+                                      dateText: timeText,
+                                      content: law['content'] as String? ?? '',
+                                      statusLabel: statusInfo.label,
+                                      statusColor: statusInfo.color,
+                                      supportVotes:
+                                          (law['supportVotes'] as num?)
+                                              ?.toInt() ??
+                                          0,
+                                      opposeVotes:
+                                          (law['opposeVotes'] as num?)
+                                              ?.toInt() ??
+                                          0,
+                                      isStampProposal: _isStampProposal(law),
+                                      stampData: _isStampProposal(law)
+                                          ? _stampData(law)
+                                          : null,
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         );
       },
     );
+  }
+
+  _LawStatusInfo _lawStatusInfo(String status) {
+    switch (status) {
+      case 'active':
+        return const _LawStatusInfo('執行中', Color(0xFFB9D59B));
+      case 'pending':
+        return const _LawStatusInfo('審議中', Color(0xFFD8C27A));
+      case 'approved_pending_finalize':
+        return const _LawStatusInfo('已通過・待套用', Color(0xFFD8C27A));
+      case 'stamp_applied':
+        return const _LawStatusInfo('紀念章已生效', Color(0xFF86C9B0));
+      case 'repealed_success':
+        return const _LawStatusInfo('罷黜通過', Color(0xFFD99A7C));
+      case 'repealed':
+        return const _LawStatusInfo('已廢止', Color(0xFF9F9A91));
+      case 'rejected':
+        return const _LawStatusInfo('未通過', Color(0xFFC77E72));
+      case 'rejected_insufficient_votes':
+        return const _LawStatusInfo('未達最低投票人數', Color(0xFFC77E72));
+      default:
+        return const _LawStatusInfo('狀態不明', Color(0xFFA8A39A));
+    }
   }
 
   Widget _buildTab(String title, int index) {
@@ -614,6 +702,332 @@ class _StationLawWidgetState extends State<StationLawWidget> {
     return value is Map
         ? Map<String, dynamic>.from(value)
         : const <String, dynamic>{};
+  }
+}
+
+class _LawStatusInfo {
+  final String label;
+  final Color color;
+
+  const _LawStatusInfo(this.label, this.color);
+}
+
+class _StoneLawTablet extends StatelessWidget {
+  final String title;
+  final String proposer;
+  final String dateText;
+  final String content;
+  final String statusLabel;
+  final Color statusColor;
+  final int supportVotes;
+  final int opposeVotes;
+  final bool isStampProposal;
+  final Map<String, dynamic>? stampData;
+
+  const _StoneLawTablet({
+    required this.title,
+    required this.proposer,
+    required this.dateText,
+    required this.content,
+    required this.statusLabel,
+    required this.statusColor,
+    required this.supportVotes,
+    required this.opposeVotes,
+    required this.isStampProposal,
+    this.stampData,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: CustomPaint(
+        painter: _StoneTabletPainter(accentColor: statusColor),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        color: Color(0xFFE5D8BC),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        fontFamily: 'serif',
+                        letterSpacing: 1.2,
+                        shadows: [
+                          Shadow(
+                            color: Colors.black,
+                            blurRadius: 3,
+                            offset: Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: statusColor.withOpacity(0.72),
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              Text(
+                '提案者：$proposer　｜　$dateText',
+                style: const TextStyle(
+                  color: Color(0xFFADA087),
+                  fontSize: 11,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                height: 1,
+                color: const Color(0xFF8B7A5C).withOpacity(0.28),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                content,
+                style: const TextStyle(
+                  color: Color(0xFFC9BDA4),
+                  fontSize: 13,
+                  height: 1.6,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: _CodexVoteCount(
+                      icon: Icons.thumb_up_alt_rounded,
+                      label: '贊成',
+                      count: supportVotes,
+                      color: const Color(0xFFC7B56E),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _CodexVoteCount(
+                      icon: Icons.thumb_down_alt_rounded,
+                      label: '反對',
+                      count: opposeVotes,
+                      color: const Color(0xFFC17A70),
+                    ),
+                  ),
+                ],
+              ),
+              if (isStampProposal && stampData != null) ...[
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.center,
+                  child: _StampPreview(stampData: stampData!, size: 165),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CodexVoteCount extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final int count;
+  final Color color;
+
+  const _CodexVoteCount({
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.16),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withOpacity(0.42), width: 0.8),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, color: color, size: 14),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              '$label：$count 人',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                fontFamily: 'serif',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StoneWallBackgroundPainter extends CustomPainter {
+  const _StoneWallBackgroundPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final base = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFF2B2924), Color(0xFF1E1D19), Color(0xFF25231F)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(Offset.zero & size);
+
+    canvas.drawRect(Offset.zero & size, base);
+
+    final stainPaint = Paint()
+      ..color = const Color(0xFF6D6048).withOpacity(0.08);
+
+    final stains = <Rect>[
+      Rect.fromLTWH(size.width * 0.08, 48, 90, 44),
+      Rect.fromLTWH(size.width * 0.62, 110, 120, 62),
+      Rect.fromLTWH(size.width * 0.18, size.height * 0.54, 135, 74),
+      Rect.fromLTWH(size.width * 0.66, size.height * 0.72, 90, 48),
+    ];
+
+    for (final stain in stains) {
+      canvas.drawOval(stain, stainPaint);
+    }
+
+    final crackPaint = Paint()
+      ..color = const Color(0xFF0D0C0A).withOpacity(0.42)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+
+    final cracks = <Path>[
+      Path()
+        ..moveTo(18, 86)
+        ..lineTo(42, 112)
+        ..lineTo(35, 141)
+        ..lineTo(58, 167),
+      Path()
+        ..moveTo(size.width - 28, 58)
+        ..lineTo(size.width - 52, 92)
+        ..lineTo(size.width - 44, 128),
+      Path()
+        ..moveTo(12, size.height * 0.74)
+        ..lineTo(39, size.height * 0.70)
+        ..lineTo(55, size.height * 0.75)
+        ..lineTo(74, size.height * 0.72),
+    ];
+
+    for (final crack in cracks) {
+      canvas.drawPath(crack, crackPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _StoneTabletPainter extends CustomPainter {
+  final Color accentColor;
+
+  const _StoneTabletPainter({required this.accentColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromLTWH(0, 0, size.width, size.height);
+
+    final stonePaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFF4A4842), Color(0xFF34332F), Color(0xFF403E39)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(rect);
+
+    final path = Path()
+      ..moveTo(9, 0)
+      ..lineTo(size.width - 14, 0)
+      ..lineTo(size.width, 10)
+      ..lineTo(size.width - 3, size.height - 13)
+      ..lineTo(size.width - 15, size.height)
+      ..lineTo(11, size.height - 2)
+      ..lineTo(0, size.height - 14)
+      ..lineTo(3, 11)
+      ..close();
+
+    canvas.drawShadow(path, Colors.black87, 10, false);
+    canvas.drawPath(path, stonePaint);
+
+    final edgePaint = Paint()
+      ..color = const Color(0xFF8F8777).withOpacity(0.28)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    canvas.drawPath(path, edgePaint);
+
+    final accentPaint = Paint()
+      ..color = accentColor.withOpacity(0.68)
+      ..strokeWidth = 3;
+    canvas.drawLine(
+      const Offset(4, 18),
+      Offset(4, size.height - 18),
+      accentPaint,
+    );
+
+    final stainPaint = Paint()
+      ..color = const Color(0xFF161512).withOpacity(0.14);
+
+    canvas.drawOval(Rect.fromLTWH(size.width * 0.62, 18, 95, 32), stainPaint);
+    canvas.drawOval(Rect.fromLTWH(22, size.height * 0.62, 76, 28), stainPaint);
+
+    final crackPaint = Paint()
+      ..color = const Color(0xFF171612).withOpacity(0.62)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9;
+
+    final crack = Path()
+      ..moveTo(size.width - 24, size.height * 0.20)
+      ..lineTo(size.width - 41, size.height * 0.28)
+      ..lineTo(size.width - 34, size.height * 0.36)
+      ..lineTo(size.width - 52, size.height * 0.44);
+    canvas.drawPath(crack, crackPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _StoneTabletPainter oldDelegate) {
+    return oldDelegate.accentColor != accentColor;
   }
 }
 
