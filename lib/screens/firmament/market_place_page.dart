@@ -2,11 +2,18 @@ import 'dart:async'; // 🌟 確保引入 Timer
 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/services.dart';
 
 import '../../materials/app_colors.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../services/firmament_service.dart';
 import '../../materials/app_data.dart';
+
+/// 古銅金：唯一在 AppColors 之外沿用的材質色，僅用於中式市集裝飾
+/// （燈籠束座、回紋邊框、布置中狀態燈），與 design.md 中「一個主題例外」
+/// 的既有慣例一致，不作為新的品牌色使用。
+const Color _antiqueGold = Color(0xFFD4AF37);
 
 class MarketplacePage extends StatefulWidget {
   const MarketplacePage({super.key});
@@ -18,8 +25,12 @@ class MarketplacePage extends StatefulWidget {
 class _MarketplacePageState extends State<MarketplacePage> {
   int _currentPage = 1;
   final ScrollController _scrollController = ScrollController();
+  final TextEditingController _stallJumpController = TextEditingController();
   final double _scrollOffset = 250.0;
 
+  final AudioPlayer _marketBgmPlayer = AudioPlayer();
+  StreamSubscription<void>? _marketBgmCompleteSubscription;
+  Timer? _marketBgmReplayTimer;
   Timer? _tickTimer;
   Stream<QuerySnapshot>? _stallsStream;
 
@@ -27,11 +38,35 @@ class _MarketplacePageState extends State<MarketplacePage> {
   void initState() {
     super.initState();
     _initStream(); // 初始化當前頁面的 Stream
+    _initMarketBgm();
 
     // 每秒強制畫面重繪，確保「準備中」與「結算中」能毫秒不差地切換
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  void _initMarketBgm() {
+    _marketBgmCompleteSubscription = _marketBgmPlayer.onPlayerComplete.listen((
+      _,
+    ) {
+      _marketBgmReplayTimer?.cancel();
+      _marketBgmReplayTimer = Timer(const Duration(seconds: 30), () {
+        if (mounted) _playMarketBgm();
+      });
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _playMarketBgm();
+    });
+  }
+
+  Future<void> _playMarketBgm() async {
+    try {
+      await _marketBgmPlayer.play(AssetSource('bgm/market_bgm.mp3'));
+    } catch (_) {
+      // 音訊載入失敗不影響交易所原本功能。
+    }
   }
 
   // 🌟 獨立出 Stream 的初始化函式
@@ -42,6 +77,10 @@ class _MarketplacePageState extends State<MarketplacePage> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _stallJumpController.dispose();
+    _marketBgmReplayTimer?.cancel();
+    _marketBgmCompleteSubscription?.cancel();
+    _marketBgmPlayer.dispose();
     _tickTimer?.cancel();
     super.dispose();
   }
@@ -63,6 +102,58 @@ class _MarketplacePageState extends State<MarketplacePage> {
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOut,
     );
+  }
+
+  void _jumpToStall() {
+    final stallNumber = int.tryParse(_stallJumpController.text.trim());
+    if (stallNumber == null || stallNumber < 1 || stallNumber > 50) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              '無此攤位，請輸入 1～50。',
+              style: TextStyle(color: AppColors.titleText),
+            ),
+            backgroundColor: AppColors.cardBackground,
+          ),
+        );
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    final targetPage = ((stallNumber - 1) ~/ 10) + 1;
+    final localIndex = (stallNumber - 1) % 10;
+
+    if (targetPage != _currentPage) {
+      setState(() {
+        _currentPage = targetPage;
+        _initStream();
+      });
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 120), () {
+        if (!mounted || !_scrollController.hasClients) return;
+
+        final leadingPortalWidth = targetPage > 1 ? 142.0 : 0.0;
+        final stallStart = leadingPortalWidth + (localIndex * 164.0);
+        final centeredOffset =
+            stallStart -
+            ((_scrollController.position.viewportDimension - 164) / 2);
+        final targetOffset = centeredOffset.clamp(
+          0.0,
+          _scrollController.position.maxScrollExtent,
+        );
+
+        _scrollController.animateTo(
+          targetOffset,
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutCubic,
+        );
+      });
+    });
   }
 
   void _changePage(int delta) {
@@ -121,6 +212,10 @@ class _MarketplacePageState extends State<MarketplacePage> {
                   children: [
                     _buildTopHeader(compactHeight: compactHeight),
                     SizedBox(height: compactHeight ? 8 : 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: _buildStallJumpBar(compactHeight: compactHeight),
+                    ),
                     SizedBox(height: compactHeight ? 10 : 14),
                     Expanded(
                       child: Padding(
@@ -159,18 +254,29 @@ class _MarketplacePageState extends State<MarketplacePage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    '萬國交易所',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppColors.titleText,
-                      fontSize: compactHeight ? 22 : 26,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 4,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const _Lantern(size: 15),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '萬國交易所',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColors.titleText,
+                            fontSize: compactHeight ? 22 : 26,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 4,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    const _Lantern(size: 15),
+                  ],
                 ),
                 const SizedBox(height: 5),
                 Text(
@@ -189,6 +295,71 @@ class _MarketplacePageState extends State<MarketplacePage> {
           ),
           const SizedBox(width: 52),
         ],
+      ),
+    );
+  }
+
+  Widget _buildStallJumpBar({required bool compactHeight}) {
+    return CustomPaint(
+      child: Container(
+        height: compactHeight ? 48 : 52,
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground.withOpacity(0.78),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: AppColors.primaryBlue.withOpacity(0.34)),
+          boxShadow: [
+            BoxShadow(color: _antiqueGold.withOpacity(0.08), blurRadius: 12),
+          ],
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.storefront_rounded, color: _antiqueGold, size: 19),
+            const SizedBox(width: 9),
+            Expanded(
+              child: TextField(
+                controller: _stallJumpController,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.go,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onSubmitted: (_) => _jumpToStall(),
+                style: const TextStyle(
+                  color: AppColors.titleText,
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                ),
+                decoration: InputDecoration(
+                  isDense: true,
+                  border: InputBorder.none,
+                  hintText: '輸入攤位編號 1～50',
+                  hintStyle: TextStyle(
+                    color: AppColors.bodyText.withOpacity(0.58),
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            SizedBox(
+              height: double.infinity,
+              child: FilledButton(
+                onPressed: _jumpToStall,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primaryBlue,
+                  foregroundColor: AppColors.backgroundDark,
+                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                child: const Text(
+                  '快速前往',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -321,6 +492,8 @@ class _MarketplacePageState extends State<MarketplacePage> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+                const _Lantern(size: 18),
+                const SizedBox(height: 8),
                 Container(
                   width: 72,
                   height: 86,
@@ -329,9 +502,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
                     borderRadius: const BorderRadius.vertical(
                       top: Radius.circular(36),
                     ),
-                    border: Border.all(
-                      color: AppColors.primaryBlue.withOpacity(0.42),
-                    ),
+                    border: Border.all(color: _antiqueGold.withOpacity(0.4)),
                   ),
                   child: Icon(
                     isLeft
@@ -382,7 +553,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
         statusText = '布置中';
         helperText = '攤位正在整理貨架';
         statusIcon = Icons.construction_rounded;
-        statusColor = AppColors.primaryBlue;
+        statusColor = _antiqueGold;
         break;
       case 'selling':
         final rawItems = data['items'];
@@ -396,7 +567,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
         statusText = '收攤結算';
         helperText = '交易帳目整理中';
         statusIcon = Icons.hourglass_bottom_rounded;
-        statusColor = AppColors.bodyText;
+        statusColor = AppColors.accentPink;
         break;
       default:
         statusText = '開放設攤';
@@ -736,6 +907,93 @@ class _MarketplacePageState extends State<MarketplacePage> {
   }
 }
 
+/// 小紅燈籠：以暖珊瑚（design.md 的溫馨色）搭配古銅金束座，
+/// 體積小、只作點綴，不引入品牌色以外的主要用色。
+class _Lantern extends StatelessWidget {
+  final double size;
+
+  const _Lantern({required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size * 1.6,
+      child: CustomPaint(painter: _LanternPainter()),
+    );
+  }
+}
+
+class _LanternPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+
+    final capPaint = Paint()..color = _antiqueGold.withOpacity(0.9);
+    final bodyRect = Rect.fromLTWH(0, h * 0.12, w, h * 0.62);
+    final bodyPaint = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          AppColors.accentPink.withOpacity(0.95),
+          AppColors.accentPink.withOpacity(0.6),
+        ],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ).createShader(bodyRect);
+    final ribPaint = Paint()
+      ..color = AppColors.backgroundDark.withOpacity(0.45)
+      ..strokeWidth = 0.7;
+
+    // 頂蓋
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.32, 0, w * 0.36, h * 0.08),
+        const Radius.circular(1),
+      ),
+      capPaint,
+    );
+
+    // 燈籠身
+    canvas.drawOval(bodyRect, bodyPaint);
+    canvas.drawOval(
+      bodyRect,
+      Paint()
+        ..color = _antiqueGold.withOpacity(0.5)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+    for (final dx in [0.25, 0.5, 0.75]) {
+      canvas.drawLine(
+        Offset(w * dx, h * 0.14),
+        Offset(w * dx, h * 0.72),
+        ribPaint,
+      );
+    }
+
+    // 底座
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.32, h * 0.74, w * 0.36, h * 0.08),
+        const Radius.circular(1),
+      ),
+      capPaint,
+    );
+
+    // 流蘇
+    canvas.drawLine(
+      Offset(w * 0.5, h * 0.84),
+      Offset(w * 0.5, h),
+      Paint()
+        ..color = _antiqueGold.withOpacity(0.8)
+        ..strokeWidth = 1.2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 /// 市集步道：在攤位下方繪製帶透視感的石板小路，增加商場與街市空間感。
 class _MarketAislePainter extends CustomPainter {
   const _MarketAislePainter();
@@ -791,7 +1049,8 @@ class _MarketAislePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// 攤販棚頂，以深色布棚與科技藍細框呈現中式行商街的店面節奏。
+/// 攤販棚頂，以深色布棚與科技藍細框呈現中式行商街的店面節奏，
+/// 下緣加上鋸齒滾邊，是傳統市集布棚常見的裝飾輪廓。
 class _StallCanopy extends StatelessWidget {
   final Color color;
 
@@ -799,31 +1058,74 @@ class _StallCanopy extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      height: 34,
-      decoration: BoxDecoration(
-        color: AppColors.backgroundDark.withOpacity(0.9),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-        border: Border.all(color: color.withOpacity(0.46)),
-      ),
-      child: Row(
-        children: List.generate(6, (index) {
-          return Expanded(
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 1, vertical: 4),
-              decoration: BoxDecoration(
-                color: index.isEven
-                    ? color.withOpacity(0.3)
-                    : AppColors.cardBackground.withOpacity(0.86),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          );
-        }),
-      ),
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          height: 34,
+          decoration: BoxDecoration(
+            color: AppColors.backgroundDark.withOpacity(0.9),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+            border: Border.all(color: color.withOpacity(0.46)),
+          ),
+          child: Row(
+            children: List.generate(6, (index) {
+              return Expanded(
+                child: Container(
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 1,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: index.isEven
+                        ? color.withOpacity(0.3)
+                        : AppColors.cardBackground.withOpacity(0.86),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+        SizedBox(
+          width: double.infinity,
+          height: 6,
+          child: CustomPaint(painter: _CanopyFringePainter(color: color)),
+        ),
+      ],
     );
   }
+}
+
+/// 布棚下緣的鋸齒滾邊，顏色跟隨攤位狀態燈。
+class _CanopyFringePainter extends CustomPainter {
+  final Color color;
+
+  const _CanopyFringePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withOpacity(0.55)
+      ..style = PaintingStyle.fill;
+
+    const double toothWidth = 9;
+    double x = 0;
+    while (x < size.width) {
+      final double end = (x + toothWidth).clamp(0.0, size.width);
+      final path = Path()
+        ..moveTo(x, 0)
+        ..lineTo(end, 0)
+        ..lineTo((x + end) / 2, size.height)
+        ..close();
+      canvas.drawPath(path, paint);
+      x += toothWidth;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CanopyFringePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 /// 以既有色票的透明度製作木紋、格柵與科技網格，不引入額外色碼。
@@ -887,6 +1189,37 @@ class _TechWoodBackgroundPainter extends CustomPainter {
     for (double x = 35; x < size.width; x += 92) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), signalPaint);
     }
+
+    _drawFretBorder(canvas, size);
+  }
+
+  /// 沿畫面上緣、下緣描一道低調的回紋（傳統市集捲軸邊框），
+  /// 只用極低透明度的古銅金，作為紋理不搶戲。
+  void _drawFretBorder(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = _antiqueGold.withOpacity(0.16)
+      ..strokeWidth = 1.1
+      ..style = PaintingStyle.stroke;
+
+    void meander(double y, bool flip) {
+      const double unit = 10;
+      double x = 0;
+      final path = Path()..moveTo(0, y);
+      bool up = flip;
+      while (x < size.width) {
+        final double dy = up ? -unit * 0.6 : unit * 0.6;
+        path.lineTo(x + unit, y);
+        path.lineTo(x + unit, y + dy);
+        path.lineTo(x + unit * 2, y + dy);
+        path.lineTo(x + unit * 2, y);
+        x += unit * 2;
+        up = !up;
+      }
+      canvas.drawPath(path, paint);
+    }
+
+    meander(10, false);
+    meander(size.height - 10, true);
   }
 
   @override
