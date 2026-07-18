@@ -5,6 +5,7 @@ import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../materials/avatar_info.dart';
 import '../../materials/app_colors.dart';
+import '../../widgets/stamp_book_widget.dart';
 
 class InventoryPage extends StatefulWidget {
   const InventoryPage({super.key});
@@ -159,11 +160,35 @@ class _InventoryPageState extends State<InventoryPage> {
         title: const Text(
           '背包',
           style: TextStyle(
-            color: AppColors.titleText, // 💡 採用珍珠白標題
+            color: AppColors.titleText,
             fontSize: 20,
             fontWeight: FontWeight.bold,
           ),
         ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const StampBookWidget(),
+                ),
+              );
+            },
+            icon: const Icon(
+              Icons.auto_stories_rounded,
+              color: Color(0xFFD7B56D),
+              size: 20,
+            ),
+            label: const Text(
+              '紀念章冊',
+              style: TextStyle(
+                color: Color(0xFFD7B56D),
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: _isLoading
           ? const Center(

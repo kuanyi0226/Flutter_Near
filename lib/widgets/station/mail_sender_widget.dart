@@ -1,17 +1,28 @@
 // lib/widgets/mail_sender_widget.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import '../../services/mail_service.dart';
 import '../../materials/app_data.dart';
+import '../../services/station_service.dart';
 
 class MailSenderWidget extends StatefulWidget {
-  const MailSenderWidget({super.key});
+  /// 目前所在站點 ID，用來讀取 stations/{stationId}/laws/stamp。
+  final String stationId;
+
+  const MailSenderWidget({super.key, required this.stationId});
 
   @override
   State<MailSenderWidget> createState() => _MailSenderWidgetState();
 }
 
 class _MailSenderWidgetState extends State<MailSenderWidget> {
+  static const int _maximumCollectedStamps = 100;
+
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final Map<String, Future<String>> _stampUrlCache = {};
+
   int _currentStep = 0; // 0: 選紙, 1: 尋呼, 2: 撰寫
   bool _isLoading = false;
 
@@ -120,6 +131,20 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
     }
   }
 
+  Future<void> _showCurrentStationStamp() async {
+    final dialogContext = context;
+
+    showDialog<void>(
+      context: dialogContext,
+      builder: (_) => _CurrentStationStampDialog(
+        stationId: widget.stationId,
+        database: _db,
+        urlCache: _stampUrlCache,
+        maximumCollectedStamps: _maximumCollectedStamps,
+      ),
+    );
+  }
+
   // ==========================================
   // 🌟 升級版 UI 渲染區塊 (廢土重機具風格)
   // ==========================================
@@ -205,23 +230,49 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
                     ),
                   ],
                 ),
-                if (_currentStep > 0 && !_isLoading)
-                  InkWell(
-                    onTap: () => setState(() => _currentStep--),
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.red.shade900,
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: Colors.redAccent),
-                      ),
-                      child: const Icon(
-                        Icons.arrow_back,
-                        color: Colors.white,
-                        size: 20,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _isLoading ? null : _showCurrentStationStamp,
+                      icon: const Icon(Icons.approval_rounded, size: 17),
+                      label: const Text('紀念章'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.amber,
+                        side: BorderSide(
+                          color: Colors.amber.withValues(alpha: 0.65),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 7,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                  ),
+                    if (_currentStep > 0 && !_isLoading) ...[
+                      const SizedBox(width: 7),
+                      InkWell(
+                        onTap: () => setState(() => _currentStep--),
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade900,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: Colors.redAccent),
+                          ),
+                          child: const Icon(
+                            Icons.arrow_back,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ],
             ),
           ),
@@ -760,6 +811,460 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
                 elevation: 8,
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StampDialogData {
+  final Map<String, dynamic>? stampData;
+  final int stampCount;
+
+  const _StampDialogData({required this.stampData, required this.stampCount});
+}
+
+class _CurrentStationStampDialog extends StatefulWidget {
+  final String stationId;
+  final FirebaseFirestore database;
+  final Map<String, Future<String>> urlCache;
+  final int maximumCollectedStamps;
+
+  const _CurrentStationStampDialog({
+    required this.stationId,
+    required this.database,
+    required this.urlCache,
+    required this.maximumCollectedStamps,
+  });
+
+  @override
+  State<_CurrentStationStampDialog> createState() =>
+      _CurrentStationStampDialogState();
+}
+
+class _CurrentStationStampDialogState
+    extends State<_CurrentStationStampDialog> {
+  late final Future<_StampDialogData> _dialogDataFuture;
+
+  bool _isCollecting = false;
+  int _cachedStampCount = 0;
+  final Set<String> _cachedStampKeys = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _dialogDataFuture = _loadDialogDataOnce();
+  }
+
+  /// 開啟紀念章視窗時一次讀完：
+  /// 1. 目前站點印章
+  /// 2. 使用者紀念章冊摘要
+  ///
+  /// 後續重複點擊同一枚印章，會先由本地快取擋下，不再產生 Firebase read。
+  Future<_StampDialogData> _loadDialogDataOnce() async {
+    final uid = AppData.stationUser?.uid;
+
+    final stampRef = widget.database
+        .collection('stations')
+        .doc(widget.stationId)
+        .collection('laws')
+        .doc('stamp');
+
+    final historyRef = uid == null
+        ? null
+        : widget.database
+              .collection('users')
+              .doc(uid)
+              .collection('history')
+              .doc('stamp_history');
+
+    final results = await Future.wait<DocumentSnapshot<Map<String, dynamic>>?>([
+      stampRef.get(),
+      historyRef?.get() ??
+          Future<DocumentSnapshot<Map<String, dynamic>>?>.value(null),
+    ]);
+
+    final stampSnapshot = results[0];
+    final historySnapshot = results[1];
+
+    Map<String, dynamic>? stampData;
+    if (stampSnapshot != null &&
+        stampSnapshot.exists &&
+        stampSnapshot.data() != null) {
+      stampData = Map<String, dynamic>.from(stampSnapshot.data()!);
+
+      await StationService.ensureLoaded();
+      final station = StationService.getStationById(widget.stationId);
+      final localName = station?.nameZh.trim() ?? '';
+
+      stampData['stationNameZh'] =
+          (stampData['stationNameZh'] as String?)?.trim().isNotEmpty == true
+          ? stampData['stationNameZh']
+          : localName.isNotEmpty
+          ? localName
+          : widget.stationId;
+    }
+
+    final historyRaw =
+        historySnapshot?.data()?['stamps'] as List? ?? const <dynamic>[];
+
+    final history = historyRaw
+        .whereType<Map>()
+        .map((value) => Map<String, dynamic>.from(value))
+        .take(widget.maximumCollectedStamps)
+        .toList();
+
+    _cachedStampCount = history.length;
+    _cachedStampKeys
+      ..clear()
+      ..addAll(
+        history.map(_stampIdentityFromHistory).where((key) => key.isNotEmpty),
+      );
+
+    return _StampDialogData(
+      stampData: stampData,
+      stampCount: _cachedStampCount,
+    );
+  }
+
+  Future<String> _downloadUrl(String path) {
+    return widget.urlCache.putIfAbsent(
+      path,
+      () => FirebaseStorage.instance.ref(path).getDownloadURL(),
+    );
+  }
+
+  String _stampIdentityFromCurrent(Map<String, dynamic> stampData) {
+    final proposalId = stampData['sourceProposalId'] as String?;
+    if (proposalId != null && proposalId.isNotEmpty) {
+      return 'proposal:$proposalId';
+    }
+
+    final imagePath = stampData['imagePath'] as String? ?? '';
+    return imagePath.isEmpty ? '' : 'image:$imagePath';
+  }
+
+  String _stampIdentityFromHistory(Map<String, dynamic> stampData) {
+    final stampKey = stampData['stampKey'] as String?;
+    if (stampKey != null && stampKey.isNotEmpty) return stampKey;
+
+    final proposalId = stampData['sourceProposalId'] as String?;
+    if (proposalId != null && proposalId.isNotEmpty) {
+      return 'proposal:$proposalId';
+    }
+
+    final imagePath = stampData['imagePath'] as String? ?? '';
+    return imagePath.isEmpty ? '' : 'image:$imagePath';
+  }
+
+  String _todayStampDate() {
+    final now = DateTime.now();
+    return '${now.year}'
+        '${now.month.toString().padLeft(2, '0')}'
+        '${now.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _collectStamp(Map<String, dynamic> stampData) async {
+    final user = AppData.stationUser;
+    if (user == null || _isCollecting) return;
+
+    final imagePath = stampData['imagePath'] as String? ?? '';
+    final stationName =
+        stampData['stationNameZh'] as String? ?? widget.stationId;
+    final sourceProposalId = stampData['sourceProposalId'] as String? ?? '';
+    final stampKey = _stampIdentityFromCurrent(stampData);
+
+    if (imagePath.isEmpty || stampKey.isEmpty) {
+      _showMessage('目前站點的紀念章圖片尚未完成。', isError: true);
+      return;
+    }
+
+    // 先使用開啟視窗時取得的本地摘要阻擋，避免章冊已滿或重複狂按時
+    // 每次都進入 Firestore Transaction。
+    if (_cachedStampCount >= widget.maximumCollectedStamps) {
+      _showMessage('紀念印章冊已滿', isError: true);
+      return;
+    }
+
+    // 同一站點可以收藏不同版本；只阻擋「完全相同的印章版本」。
+    if (_cachedStampKeys.contains(stampKey)) {
+      _showMessage('這個樣式的紀念章已經收藏過了。', isError: true);
+      return;
+    }
+
+    setState(() => _isCollecting = true);
+
+    final historyRef = widget.database
+        .collection('users')
+        .doc(user.uid)
+        .collection('history')
+        .doc('stamp_history');
+
+    try {
+      // Transaction 仍保留，確保多裝置同時蓋章時也不會突破 100 枚。
+      // 每次真正新增一個「新樣式」時，只產生 1 read + 1 write。
+      await widget.database.runTransaction((transaction) async {
+        final snapshot = await transaction.get(historyRef);
+        final raw = snapshot.data()?['stamps'] as List? ?? const [];
+
+        final stamps = raw
+            .whereType<Map>()
+            .map((value) => Map<String, dynamic>.from(value))
+            .toList();
+
+        if (stamps.length >= widget.maximumCollectedStamps) {
+          throw Exception('紀念印章冊已滿');
+        }
+
+        final alreadyCollected = stamps.any(
+          (item) => _stampIdentityFromHistory(item) == stampKey,
+        );
+
+        if (alreadyCollected) {
+          throw Exception('這個樣式的紀念章已經收藏過了。');
+        }
+
+        final date = _todayStampDate();
+        final stampId =
+            '${widget.stationId}_${DateTime.now().microsecondsSinceEpoch}';
+
+        stamps.add({
+          'id': stampId,
+          'stampKey': stampKey,
+          'sourceProposalId': sourceProposalId,
+          'stationId': widget.stationId,
+          'stationNameZh': stationName,
+          'imagePath': imagePath,
+          'themeColor': stampData['themeColor'],
+          'stampedDate': date,
+          'collectedAt': Timestamp.now(),
+        });
+
+        transaction.set(historyRef, {
+          'stamps': stamps,
+          'stampCount': stamps.length,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      });
+
+      if (!mounted) return;
+
+      // 成功後同步本地摘要。使用者再次狂按同一顆按鈕時，
+      // 不會再次讀寫 Firebase。
+      setState(() {
+        _cachedStampCount += 1;
+        _cachedStampKeys.add(stampKey);
+      });
+
+      _showMessage('已將「$stationName」的紀念章蓋入章冊。');
+    } catch (error) {
+      final message = error.toString().replaceAll('Exception: ', '');
+
+      if (message.contains('紀念印章冊已滿') && mounted) {
+        setState(() {
+          _cachedStampCount = widget.maximumCollectedStamps;
+        });
+      }
+
+      _showMessage(message, isError: true);
+    } finally {
+      if (mounted) setState(() => _isCollecting = false);
+    }
+  }
+
+  void _showMessage(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: isError
+              ? Colors.red.shade800
+              : Colors.brown.shade700,
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: const Color(0xFF17110E),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFD4AF37), width: 2),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 390),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: FutureBuilder<_StampDialogData>(
+            future: _dialogDataFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const SizedBox(
+                  height: 280,
+                  child: Center(
+                    child: CircularProgressIndicator(color: Colors.amber),
+                  ),
+                );
+              }
+
+              if (snapshot.hasError) {
+                return _buildMessageState(
+                  icon: Icons.warning_amber_rounded,
+                  message: '讀取站點紀念章失敗：${snapshot.error}',
+                );
+              }
+
+              final dialogData = snapshot.data;
+              final stamp = dialogData?.stampData;
+              if (stamp == null) {
+                return _buildMessageState(
+                  icon: Icons.approval_outlined,
+                  message: '目前站點尚未制定紀念章。',
+                );
+              }
+
+              final imagePath = stamp['imagePath'] as String? ?? '';
+
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.approval_rounded, color: Colors.amber),
+                      SizedBox(width: 8),
+                      Text(
+                        '目前站點紀念章',
+                        style: TextStyle(
+                          color: Colors.amber,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    width: 240,
+                    height: 240,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF7E8),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.red.shade300, width: 2),
+                    ),
+                    child: imagePath.isEmpty
+                        ? const Icon(
+                            Icons.broken_image_rounded,
+                            color: Colors.redAccent,
+                            size: 80,
+                          )
+                        : FutureBuilder<String>(
+                            future: _downloadUrl(imagePath),
+                            builder: (context, urlSnapshot) {
+                              final url = urlSnapshot.data;
+                              if (url == null) {
+                                return Center(
+                                  child: urlSnapshot.hasError
+                                      ? const Icon(
+                                          Icons.broken_image_rounded,
+                                          color: Colors.redAccent,
+                                          size: 72,
+                                        )
+                                      : const CircularProgressIndicator(
+                                          color: Colors.redAccent,
+                                        ),
+                                );
+                              }
+
+                              // 通訊局預覽只顯示印章圖案，不顯示站名與日期。
+                              return Image.network(
+                                url,
+                                fit: BoxFit.contain,
+                                filterQuality: FilterQuality.medium,
+                                errorBuilder: (_, __, ___) => const Icon(
+                                  Icons.broken_image_rounded,
+                                  color: Colors.redAccent,
+                                  size: 72,
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '紀念章冊：$_cachedStampCount / ${widget.maximumCollectedStamps}',
+                    style: TextStyle(
+                      color: _cachedStampCount >= widget.maximumCollectedStamps
+                          ? Colors.redAccent
+                          : Colors.white60,
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      onPressed:
+                          _isCollecting ||
+                              _cachedStampCount >= widget.maximumCollectedStamps
+                          ? null
+                          : () => _collectStamp(stamp),
+                      icon: _isCollecting
+                          ? const SizedBox(
+                              width: 17,
+                              height: 17,
+                              child: CircularProgressIndicator(
+                                color: Colors.black,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : Icon(
+                              _cachedStampCount >= widget.maximumCollectedStamps
+                                  ? Icons.inventory_2_rounded
+                                  : Icons.gesture_rounded,
+                            ),
+                      label: Text(
+                        _cachedStampCount >= widget.maximumCollectedStamps
+                            ? '紀念印章冊已滿'
+                            : _isCollecting
+                            ? '蓋章中...'
+                            : '蓋入紀念章冊',
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.amber,
+                        foregroundColor: Colors.black,
+                        textStyle: const TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMessageState({required IconData icon, required String message}) {
+    return SizedBox(
+      height: 250,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, color: Colors.amber, size: 54),
+          const SizedBox(height: 16),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70, height: 1.5),
           ),
         ],
       ),
