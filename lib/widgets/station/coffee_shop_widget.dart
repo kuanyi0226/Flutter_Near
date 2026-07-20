@@ -1,7 +1,6 @@
 // lib/widgets/coffee_shop_widget.dart
 
 import 'dart:convert';
-import 'dart:ui';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -9,6 +8,8 @@ import '../../materials/app_data.dart';
 import '../../services/achievement_service.dart';
 import '../../services/station/coffee_shop_service.dart';
 import '../../services/mail_service.dart';
+import '../coffee/cafe_dining_area.dart';
+import '../coffee/cafe_navigation_bar.dart';
 
 // ==========================================
 // 🚀 高效能液體流動繪圖控制器
@@ -57,6 +58,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
   late Animation<double> _liquidOpacityAnimation;
   bool _isDrinkingProcess = false;
   bool _isLeavingProcess = false;
+  CafeSection _section = CafeSection.counter;
 
   @override
   void initState() {
@@ -370,12 +372,53 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
     _drawController.setPoints(parsedArt);
   }
 
+  Future<void> _selectSection(CafeSection section) async {
+    if (section == _section) return;
+    if (_section == CafeSection.counter && _isDrawing) {
+      final shouldPause = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: const Color(0xFF2C211B),
+          title: const Text(
+            '暫停拉花？',
+            style: TextStyle(color: Color(0xFFE4C48C)),
+          ),
+          content: const Text(
+            '目前筆跡會保留；返回吧台後可以繼續。',
+            style: TextStyle(color: Colors.white70),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('繼續拉花'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('前往用餐區'),
+            ),
+          ],
+        ),
+      );
+      if (shouldPause != true || !mounted) return;
+    }
+    setState(() => _section = section);
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_isDrawing || _isViewing) {
-      return _buildLatteArtView();
-    }
-    return _buildShopInterior();
+    final counter = _isDrawing || _isViewing
+        ? _buildLatteArtView()
+        : _buildShopInterior();
+    return Column(
+      children: [
+        CafeNavigationBar(selected: _section, onSelected: _selectSection),
+        Expanded(
+          child: _section == CafeSection.counter
+              ? counter
+              : CafeDiningArea(stationId: widget.stationId),
+        ),
+      ],
+    );
   }
 
   // ==========================================
@@ -603,7 +646,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
       color: const Color(0xFF2E1A11),
       child: Column(
         children: [
-          const SizedBox(height: 40),
+          const SizedBox(height: 16),
           Text(
             _isViewing ? '來自 $_viewingSenderName 的特調' : '你的專屬寫實拉花',
             style: const TextStyle(
@@ -622,8 +665,8 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
 
           Center(
             child: Container(
-              width: 300,
-              height: 300,
+              width: math.min(MediaQuery.sizeOf(context).width - 40, 260),
+              height: math.min(MediaQuery.sizeOf(context).width - 40, 260),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: const RadialGradient(
@@ -700,9 +743,11 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
           const Spacer(),
 
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 if (_isDrawing)
                   OutlinedButton.icon(
@@ -909,17 +954,9 @@ class LatteArtPainter extends CustomPainter {
         final double angle = math.atan2(dy, dx);
         final double distance = math.sqrt(dx * dx + dy * dy);
 
-        Path foamUnitPath = Path();
-
         double unitWidth = 12.0;
         double unitLength = distance * 1.2;
         unitLength = unitLength.clamp(unitWidth * 1.0, unitWidth * 2.5);
-
-        final double cosAngle = math.cos(angle);
-        final double sinAngle = math.sin(angle);
-
-        final double perpX = -sinAngle;
-        final double perpY = cosAngle;
 
         canvas.save();
         canvas.translate(currentPoint.dx, currentPoint.dy);

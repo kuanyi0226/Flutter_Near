@@ -1,4 +1,5 @@
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { HttpsError, onCall } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 
 // 初始化 Admin SDK
@@ -6,6 +7,634 @@ if (!admin.apps.length) {
   admin.initializeApp();
 }
 const db = admin.firestore();
+
+const cafeMenu = {
+  ember_caramel_pudding: {
+    nameZh: "餘燼焦糖布丁",
+    price: 2,
+    seatMinutes: 15,
+  },
+  stardust_canele: {
+    nameZh: "星塵可麗露",
+    price: 3,
+    seatMinutes: 15,
+  },
+  glimmer_basque: {
+    nameZh: "微光巴斯克",
+    price: 4,
+    seatMinutes: 20,
+  },
+  wasteland_apple_pie: {
+    nameZh: "荒原蘋果派",
+    price: 4,
+    seatMinutes: 20,
+  },
+} as const;
+
+const cafeSeatIds = [
+  "table_1_a",
+  "table_1_b",
+  "table_2_a",
+  "table_2_b",
+  "table_3_a",
+  "table_3_b",
+  "table_4_a",
+  "table_4_b",
+] as const;
+
+const cafeInteractionActions = new Set(["wave", "nod", "smile", "toast"]);
+
+type CafeSeatId = typeof cafeSeatIds[number];
+type CafeSeatData = {
+  uid?: string;
+  expiresAt?: admin.firestore.Timestamp | null;
+  actionAt?: admin.firestore.Timestamp | null;
+  [key: string]: unknown;
+};
+
+type CafeTopicTableData = {
+  roundId?: string;
+  sessionSeed?: number;
+  sequence?: number;
+  participantUids?: string[];
+  completedUids?: string[];
+  appearsAt?: admin.firestore.Timestamp | null;
+  expiresAt?: admin.firestore.Timestamp | null;
+  advanceAfter?: admin.firestore.Timestamp | null;
+  revealReady?: boolean;
+  [key: string]: unknown;
+};
+
+type CafeTopicResponseData = {
+  userName?: string;
+  answer?: string | null;
+  skipped?: boolean;
+  completedAt?: admin.firestore.Timestamp | null;
+};
+
+const cafeTopicAnswerWindowMs = 2 * 60 * 1000;
+
+function requireCafeAuthUid(auth: { uid: string } | undefined): string {
+  if (!auth?.uid) throw new HttpsError("unauthenticated", "請先登入。");
+  return auth.uid;
+}
+
+function requireShortId(value: unknown, fieldName: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length < 1 ||
+    value.length > 128 ||
+    value.includes("/")
+  ) {
+    throw new HttpsError("invalid-argument", `${fieldName} 不合法。`);
+  }
+  return value;
+}
+
+function isActiveCafeSeat(
+  seat: CafeSeatData | undefined,
+  now: admin.firestore.Timestamp,
+): boolean {
+  return Boolean(
+    seat?.uid &&
+    seat.expiresAt instanceof admin.firestore.Timestamp &&
+    seat.expiresAt.toMillis() > now.toMillis(),
+  );
+}
+
+function findActiveCafeSeat(
+  seats: Record<string, CafeSeatData>,
+  uid: string,
+  now: admin.firestore.Timestamp,
+): [string, CafeSeatData] | undefined {
+  return Object.entries(seats).find(
+    ([seatId, seat]) =>
+      cafeSeatIds.includes(seatId as CafeSeatId) &&
+      seat.uid === uid &&
+      isActiveCafeSeat(seat, now),
+  );
+}
+
+function cafePartnerSeatId(seatId: string): string {
+  return seatId.endsWith("_a")
+    ? `${seatId.slice(0, -1)}b`
+    : `${seatId.slice(0, -1)}a`;
+}
+
+function cafeTableIdForSeat(seatId: string): string {
+  return seatId.split("_").slice(0, 2).join("_");
+}
+
+function cafeTopicTables(
+  roomData: Record<string, unknown>,
+): Record<string, CafeTopicTableData> {
+  return roomData.topicTables && typeof roomData.topicTables === "object"
+    ? {...roomData.topicTables as Record<string, CafeTopicTableData>}
+    : {};
+}
+
+function randomInt(min: number, max: number): number {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function newCafeTopicState(options: {
+  roundId: string;
+  sessionSeed: number;
+  sequence: number;
+  participantUids: string[];
+  now: admin.firestore.Timestamp;
+  appearanceDelayMs: number;
+}): CafeTopicTableData {
+  const appearsAt = admin.firestore.Timestamp.fromMillis(
+    options.now.toMillis() + options.appearanceDelayMs,
+  );
+  return {
+    roundId: options.roundId,
+    sessionSeed: options.sessionSeed,
+    sequence: options.sequence,
+    participantUids: [...options.participantUids].sort(),
+    completedUids: [],
+    appearsAt,
+    expiresAt: admin.firestore.Timestamp.fromMillis(
+      appearsAt.toMillis() + cafeTopicAnswerWindowMs,
+    ),
+    advanceAfter: null,
+    revealReady: false,
+  };
+}
+
+function topicParticipantUids(topic: CafeTopicTableData): string[] {
+  return Array.isArray(topic.participantUids)
+    ? topic.participantUids
+      .filter((value): value is string => typeof value === "string")
+      .slice(0, 2)
+      .sort()
+    : [];
+}
+
+function sameParticipants(left: string[], right: string[]): boolean {
+  const normalizedLeft = [...left].sort();
+  const normalizedRight = [...right].sort();
+  return normalizedLeft.length === 2 &&
+    normalizedRight.length === 2 &&
+    normalizedLeft[0] === normalizedRight[0] &&
+    normalizedLeft[1] === normalizedRight[1];
+}
+
+// 咖啡廳用餐區的所有 client 寫入都經由 callable functions。
+// 固定菜單價格、扣幣與單人單席在同一個 transaction 內完成。
+export const occupyCafeSeat = onCall(async (request) => {
+  const uid = requireCafeAuthUid(request.auth);
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const seatId = requireShortId(request.data?.seatId, "seatId");
+  const menuItemId = requireShortId(request.data?.menuItemId, "menuItemId");
+
+  if (!cafeSeatIds.includes(seatId as CafeSeatId)) {
+    throw new HttpsError("invalid-argument", "不是有效座位。");
+  }
+  const menuItem = cafeMenu[menuItemId as keyof typeof cafeMenu];
+  if (!menuItem) {
+    throw new HttpsError("invalid-argument", "不是有效餐點。");
+  }
+
+  const userRef = db.collection("users").doc(uid);
+  const roomRef = db
+    .collection("stations")
+    .doc(stationId)
+    .collection("cafe")
+    .doc("dining_room");
+  const topicRoundId = roomRef.collection("topic_rounds").doc().id;
+  const topicSessionSeed = randomInt(0, 0x7fffffff);
+  const topicAppearanceDelayMs = randomInt(10, 25) * 1000;
+
+  return db.runTransaction(async (transaction) => {
+    const [userSnapshot, roomSnapshot] = await transaction.getAll(
+      userRef,
+      roomRef,
+    );
+    if (!userSnapshot.exists) {
+      throw new HttpsError("not-found", "找不到使用者資料。");
+    }
+
+    const now = admin.firestore.Timestamp.now();
+    const userData = userSnapshot.data() ?? {};
+    const currentCoin =
+      typeof userData.coin === "number" ? Math.trunc(userData.coin) : 0;
+    if (currentCoin < menuItem.price) {
+      throw new HttpsError("resource-exhausted", "站緣幣不足。");
+    }
+
+    const roomData = roomSnapshot.data() ?? {};
+    const rawSeats =
+      roomData.seats && typeof roomData.seats === "object"
+        ? roomData.seats as Record<string, CafeSeatData>
+        : {};
+    const seats = {...rawSeats};
+    const topicTables = cafeTopicTables(roomData);
+    const existingSeat = findActiveCafeSeat(seats, uid, now);
+    if (existingSeat) {
+      throw new HttpsError(
+        "already-exists",
+        existingSeat[0] === seatId
+          ? "你已經坐在這個位置。"
+          : "同一站點只能占用一個座位。",
+      );
+    }
+    if (isActiveCafeSeat(seats[seatId], now)) {
+      throw new HttpsError("aborted", "座位剛被其他過客選走。");
+    }
+
+    const expiresAt = admin.firestore.Timestamp.fromMillis(
+      now.toMillis() + menuItem.seatMinutes * 60 * 1000,
+    );
+    seats[seatId] = {
+      uid,
+      userName:
+        typeof userData.userName === "string" && userData.userName.length > 0
+          ? userData.userName.slice(0, 40)
+          : "過客",
+      avatarId:
+        typeof userData.avatarId === "string" ? userData.avatarId : null,
+      avatarUrl:
+        typeof userData.imgUrl === "string" ? userData.imgUrl : null,
+      menuItemId,
+      menuItemName: menuItem.nameZh,
+      occupiedAt: now,
+      expiresAt,
+      lastAction: null,
+      actionAt: null,
+    };
+
+    const tableId = cafeTableIdForSeat(seatId);
+    const previousTopic = topicTables[tableId];
+    if (typeof previousTopic?.roundId === "string") {
+      transaction.delete(
+        roomRef.collection("topic_rounds").doc(previousTopic.roundId),
+      );
+    }
+    const partner = seats[cafePartnerSeatId(seatId)];
+    if (isActiveCafeSeat(partner, now) && typeof partner.uid === "string") {
+      topicTables[tableId] = newCafeTopicState({
+        roundId: topicRoundId,
+        sessionSeed: topicSessionSeed,
+        sequence: 0,
+        participantUids: [uid, partner.uid],
+        now,
+        appearanceDelayMs: topicAppearanceDelayMs,
+      });
+    } else {
+      delete topicTables[tableId];
+    }
+
+    const remainingCoins = currentCoin - menuItem.price;
+    transaction.update(userRef, {coin: remainingCoins});
+    if (roomSnapshot.exists) {
+      transaction.update(roomRef, {seats, topicTables, updatedAt: now});
+    } else {
+      transaction.set(roomRef, {seats, topicTables, updatedAt: now});
+    }
+    return {remainingCoins, expiresAt: expiresAt.toMillis()};
+  });
+});
+
+export const leaveCafeSeat = onCall(async (request) => {
+  const uid = requireCafeAuthUid(request.auth);
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const roomRef = db
+    .collection("stations")
+    .doc(stationId)
+    .collection("cafe")
+    .doc("dining_room");
+
+  const released = await db.runTransaction(async (transaction) => {
+    const roomSnapshot = await transaction.get(roomRef);
+    if (!roomSnapshot.exists) return false;
+    const now = admin.firestore.Timestamp.now();
+    const roomData = roomSnapshot.data() ?? {};
+    const rawSeats =
+      roomData.seats && typeof roomData.seats === "object"
+        ? roomData.seats as Record<string, CafeSeatData>
+        : {};
+    const seats = {...rawSeats};
+    const topicTables = cafeTopicTables(roomData);
+    const existingSeat = findActiveCafeSeat(seats, uid, now);
+    if (!existingSeat) return false;
+    const tableId = cafeTableIdForSeat(existingSeat[0]);
+    const currentTopic = topicTables[tableId];
+    if (typeof currentTopic?.roundId === "string") {
+      transaction.delete(
+        roomRef.collection("topic_rounds").doc(currentTopic.roundId),
+      );
+    }
+    delete topicTables[tableId];
+    delete seats[existingSeat[0]];
+    // update 會直接替換 seats/topicTables 欄位；set merge 會保留被刪除的 map key。
+    transaction.update(roomRef, {seats, topicTables, updatedAt: now});
+    return true;
+  });
+  return {released};
+});
+
+export const interactAtCafeTable = onCall(async (request) => {
+  const uid = requireCafeAuthUid(request.auth);
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const action = request.data?.action;
+  if (typeof action !== "string" || !cafeInteractionActions.has(action)) {
+    throw new HttpsError("invalid-argument", "不是有效互動。");
+  }
+  const roomRef = db
+    .collection("stations")
+    .doc(stationId)
+    .collection("cafe")
+    .doc("dining_room");
+
+  await db.runTransaction(async (transaction) => {
+    const roomSnapshot = await transaction.get(roomRef);
+    const now = admin.firestore.Timestamp.now();
+    const roomData = roomSnapshot.data() ?? {};
+    const rawSeats =
+      roomData.seats && typeof roomData.seats === "object"
+        ? roomData.seats as Record<string, CafeSeatData>
+        : {};
+    const seats = {...rawSeats};
+    const existingSeat = findActiveCafeSeat(seats, uid, now);
+    if (!existingSeat) {
+      throw new HttpsError("failed-precondition", "你目前沒有座位。");
+    }
+    const [seatId, ownSeat] = existingSeat;
+    const partner = seats[cafePartnerSeatId(seatId)];
+    if (!isActiveCafeSeat(partner, now)) {
+      throw new HttpsError("failed-precondition", "同桌尚無其他過客。");
+    }
+    if (
+      ownSeat.actionAt instanceof admin.firestore.Timestamp &&
+      now.toMillis() - ownSeat.actionAt.toMillis() < 5000
+    ) {
+      throw new HttpsError("failed-precondition", "請稍候 5 秒再互動。");
+    }
+
+    const menuItemId =
+      typeof ownSeat.menuItemId === "string" ? ownSeat.menuItemId : "";
+    const seatMinutes =
+      cafeMenu[menuItemId as keyof typeof cafeMenu]?.seatMinutes ?? 15;
+    seats[seatId] = {
+      ...ownSeat,
+      lastAction: action,
+      actionAt: now,
+      expiresAt: admin.firestore.Timestamp.fromMillis(
+        now.toMillis() + seatMinutes * 60 * 1000,
+      ),
+    };
+    transaction.set(roomRef, {seats, updatedAt: now}, {merge: true});
+  });
+  return {sent: true};
+});
+
+export const submitCafeTopicResponse = onCall(async (request) => {
+  const uid = requireCafeAuthUid(request.auth);
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const roundId = requireShortId(request.data?.roundId, "roundId");
+  const skipped = request.data?.skipped === true;
+  const rawAnswer = request.data?.answer;
+  const answer = typeof rawAnswer === "string" ? rawAnswer.trim() : "";
+  if ((!skipped && answer.length < 1) || answer.length > 80) {
+    throw new HttpsError("invalid-argument", "回答需為 1 至 80 個字。");
+  }
+  if (skipped && answer.length > 0) {
+    throw new HttpsError("invalid-argument", "跳過時不應附帶回答。");
+  }
+
+  const roomRef = db
+    .collection("stations")
+    .doc(stationId)
+    .collection("cafe")
+    .doc("dining_room");
+  const responseRef = roomRef.collection("topic_rounds").doc(roundId);
+  const revealDelayMs = randomInt(45, 70) * 1000;
+
+  return db.runTransaction(async (transaction) => {
+    const [roomSnapshot, responseSnapshot] = await transaction.getAll(
+      roomRef,
+      responseRef,
+    );
+    const now = admin.firestore.Timestamp.now();
+    const roomData = roomSnapshot.data() ?? {};
+    const rawSeats =
+      roomData.seats && typeof roomData.seats === "object"
+        ? roomData.seats as Record<string, CafeSeatData>
+        : {};
+    const seats = {...rawSeats};
+    const existingSeat = findActiveCafeSeat(seats, uid, now);
+    if (!existingSeat) {
+      throw new HttpsError("failed-precondition", "你目前沒有座位。");
+    }
+    const [seatId, ownSeat] = existingSeat;
+    const partner = seats[cafePartnerSeatId(seatId)];
+    if (!isActiveCafeSeat(partner, now) || typeof partner.uid !== "string") {
+      throw new HttpsError("failed-precondition", "同桌尚無其他過客。");
+    }
+
+    const tableId = cafeTableIdForSeat(seatId);
+    const topicTables = cafeTopicTables(roomData);
+    const topic = topicTables[tableId];
+    const participants = topicParticipantUids(topic ?? {});
+    const activeParticipants = [uid, partner.uid].sort();
+    if (
+      topic?.roundId !== roundId ||
+      !sameParticipants(participants, activeParticipants)
+    ) {
+      throw new HttpsError("failed-precondition", "這張話題卡已經離開桌面。");
+    }
+    if (
+      !(topic.appearsAt instanceof admin.firestore.Timestamp) ||
+      topic.appearsAt.toMillis() > now.toMillis()
+    ) {
+      throw new HttpsError("failed-precondition", "話題卡還沒有浮現。");
+    }
+    if (
+      !(topic.expiresAt instanceof admin.firestore.Timestamp) ||
+      topic.expiresAt.toMillis() <= now.toMillis()
+    ) {
+      throw new HttpsError("failed-precondition", "這張話題卡已經收起來了。");
+    }
+
+    const responseData = responseSnapshot.data() ?? {};
+    const rawResponses =
+      responseData.responses && typeof responseData.responses === "object"
+        ? responseData.responses as Record<string, CafeTopicResponseData>
+        : {};
+    if (rawResponses[uid]) {
+      return {completed: true, revealReady: topic.revealReady === true};
+    }
+
+    const responses = {
+      ...rawResponses,
+      [uid]: {
+        userName:
+          typeof ownSeat.userName === "string" && ownSeat.userName.length > 0
+            ? ownSeat.userName.slice(0, 40)
+            : "過客",
+        answer: skipped ? null : answer,
+        skipped,
+        completedAt: now,
+      },
+    };
+    const completedUids = participants.filter(
+      (participantUid) => responses[participantUid] != null,
+    );
+    const revealReady = completedUids.length === 2;
+    topicTables[tableId] = {
+      ...topic,
+      completedUids,
+      revealReady,
+      advanceAfter: revealReady
+        ? admin.firestore.Timestamp.fromMillis(now.toMillis() + revealDelayMs)
+        : null,
+    };
+    transaction.set(
+      responseRef,
+      {responses, updatedAt: now},
+      {merge: true},
+    );
+    transaction.update(roomRef, {topicTables, updatedAt: now});
+    return {completed: true, revealReady};
+  });
+});
+
+export const getCafeTopicReveal = onCall(async (request) => {
+  const uid = requireCafeAuthUid(request.auth);
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const roundId = requireShortId(request.data?.roundId, "roundId");
+  const roomRef = db
+    .collection("stations")
+    .doc(stationId)
+    .collection("cafe")
+    .doc("dining_room");
+  const responseRef = roomRef.collection("topic_rounds").doc(roundId);
+  const [roomSnapshot, responseSnapshot] = await db.getAll(
+    roomRef,
+    responseRef,
+  );
+  const now = admin.firestore.Timestamp.now();
+  const roomData = roomSnapshot.data() ?? {};
+  const rawSeats =
+    roomData.seats && typeof roomData.seats === "object"
+      ? roomData.seats as Record<string, CafeSeatData>
+      : {};
+  const seats = {...rawSeats};
+  const existingSeat = findActiveCafeSeat(seats, uid, now);
+  if (!existingSeat) {
+    throw new HttpsError("failed-precondition", "你目前沒有座位。");
+  }
+  const [seatId] = existingSeat;
+  const partner = seats[cafePartnerSeatId(seatId)];
+  if (!isActiveCafeSeat(partner, now) || typeof partner.uid !== "string") {
+    throw new HttpsError("failed-precondition", "同桌尚無其他過客。");
+  }
+  const tableId = cafeTableIdForSeat(seatId);
+  const topic = cafeTopicTables(roomData)[tableId];
+  const participants = topicParticipantUids(topic ?? {});
+  if (
+    topic?.roundId !== roundId ||
+    topic.revealReady !== true ||
+    !sameParticipants(participants, [uid, partner.uid])
+  ) {
+    throw new HttpsError("failed-precondition", "答案尚未揭露。");
+  }
+
+  const responseData = responseSnapshot.data() ?? {};
+  const rawResponses =
+    responseData.responses && typeof responseData.responses === "object"
+      ? responseData.responses as Record<string, CafeTopicResponseData>
+      : {};
+  const answers = participants.map((participantUid) => {
+    const response = rawResponses[participantUid] ?? {};
+    return {
+      userName:
+        typeof response.userName === "string" && response.userName.length > 0
+          ? response.userName.slice(0, 40)
+          : "過客",
+      answer:
+        typeof response.answer === "string"
+          ? response.answer.slice(0, 80)
+          : null,
+      skipped: response.skipped === true,
+      isMine: participantUid === uid,
+    };
+  });
+  return {roundId, answers};
+});
+
+export const advanceCafeTopic = onCall(async (request) => {
+  const uid = requireCafeAuthUid(request.auth);
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const roundId = requireShortId(request.data?.roundId, "roundId");
+  const roomRef = db
+    .collection("stations")
+    .doc(stationId)
+    .collection("cafe")
+    .doc("dining_room");
+  const nextRoundId = roomRef.collection("topic_rounds").doc().id;
+  const nextSessionSeed = randomInt(0, 0x7fffffff);
+  const nextAppearanceDelayMs = randomInt(12, 28) * 1000;
+
+  return db.runTransaction(async (transaction) => {
+    const roomSnapshot = await transaction.get(roomRef);
+    const now = admin.firestore.Timestamp.now();
+    const roomData = roomSnapshot.data() ?? {};
+    const rawSeats =
+      roomData.seats && typeof roomData.seats === "object"
+        ? roomData.seats as Record<string, CafeSeatData>
+        : {};
+    const seats = {...rawSeats};
+    const existingSeat = findActiveCafeSeat(seats, uid, now);
+    if (!existingSeat) {
+      throw new HttpsError("failed-precondition", "你目前沒有座位。");
+    }
+    const [seatId] = existingSeat;
+    const tableId = cafeTableIdForSeat(seatId);
+    const topicTables = cafeTopicTables(roomData);
+    const topic = topicTables[tableId];
+    if (topic?.roundId !== roundId) return {advanced: true};
+
+    const transitionAt = topic.revealReady === true
+      ? topic.advanceAfter
+      : topic.expiresAt;
+    if (
+      !(transitionAt instanceof admin.firestore.Timestamp) ||
+      transitionAt.toMillis() > now.toMillis()
+    ) {
+      return {advanced: false};
+    }
+
+    transaction.delete(roomRef.collection("topic_rounds").doc(roundId));
+    const partner = seats[cafePartnerSeatId(seatId)];
+    if (!isActiveCafeSeat(partner, now) || typeof partner.uid !== "string") {
+      delete topicTables[tableId];
+    } else {
+      const activeParticipants = [uid, partner.uid].sort();
+      const previousParticipants = topicParticipantUids(topic);
+      const keepSession = sameParticipants(
+        activeParticipants,
+        previousParticipants,
+      );
+      topicTables[tableId] = newCafeTopicState({
+        roundId: nextRoundId,
+        sessionSeed: keepSession && typeof topic.sessionSeed === "number"
+          ? Math.trunc(topic.sessionSeed)
+          : nextSessionSeed,
+        sequence: keepSession && typeof topic.sequence === "number"
+          ? Math.trunc(topic.sequence) + 1
+          : 0,
+        participantUids: activeParticipants,
+        now,
+        appearanceDelayMs: nextAppearanceDelayMs,
+      });
+    }
+    transaction.update(roomRef, {topicTables, updatedAt: now});
+    return {advanced: true};
+  });
+});
 
 // ============================================================================
 // 功能一：檢舉達標自動封鎖 (防禦惡意玩家)

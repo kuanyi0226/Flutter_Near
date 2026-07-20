@@ -43,8 +43,18 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/
 
 # iOS SPM caches & build products
 ios/build/ 
 
 assets/img/raw/
+
+# Near cafe local-only files and reproducible Blender artifacts
+/firestore.rules
+/assets/cafe_3d/previews/
+/assets/cafe_3d/renders/
+/assets/cafe_3d/tmp/
+/tools/blender/__pycache__/
+*.blend1
+*.blend2
