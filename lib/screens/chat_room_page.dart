@@ -3,7 +3,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
@@ -14,6 +13,7 @@ import 'package:near/widgets/station/radio_widget.dart';
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
 import '../services/achievement_service.dart';
+import '../services/avatar_cache_manager.dart';
 import '../services/station/chatroom_service.dart';
 import '../services/location_service.dart';
 import '../materials/app_colors.dart';
@@ -28,24 +28,6 @@ import '../materials/avatar_info.dart';
 import '../widgets/avatar_projection_widget.dart';
 import '../widgets/station/station_law_widget.dart';
 import '../widgets/station/info_center_widget.dart';
-
-/// 聊天室訊息大頭照專用快取。
-///
-/// 頭像下載後會保留 15 天；同一個頭像在聊天室重複出現時，會直接使用
-/// 本機快取，不需要重新下載。
-class ChatAvatarCacheManager {
-  ChatAvatarCacheManager._();
-
-  static final CacheManager instance = CacheManager(
-    Config(
-      'near_chat_avatar_cache_v1',
-      stalePeriod: const Duration(days: 15),
-      maxNrOfCacheObjects: 300,
-      repo: JsonCacheInfoRepository(databaseName: 'near_chat_avatar_cache_v1'),
-      fileService: HttpFileService(),
-    ),
-  );
-}
 
 enum StationViewMode {
   chat,
@@ -475,7 +457,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     ),
                     _buildToolItem(
                       icon: Icons.coffee,
-                      label: '自助咖啡廳',
+                      label: '咖啡廳',
                       mode: StationViewMode.coffee,
                       isActive: _currentView == StationViewMode.coffee,
                     ),
@@ -978,7 +960,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                                   message.senderImgUrl!.isNotEmpty
                               ? CachedNetworkImage(
                                   imageUrl: message.senderImgUrl!,
-                                  cacheManager: ChatAvatarCacheManager.instance,
+                                  cacheManager: NearAvatarCacheManager.instance,
                                   fit: BoxFit.cover,
                                   width: 32,
                                   height: 32,

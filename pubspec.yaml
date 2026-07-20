@@ -98,6 +98,7 @@ flutter:
     - assets/video/gacha_awaken.mp4
     - assets/bgm/
     - assets/cafe_3d/sprites/
+    - assets/img/station_expedition/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

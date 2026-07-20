@@ -112,8 +112,22 @@ class HomePage extends StatelessWidget {
                     onPressed: () {
                       Navigator.push(
                         context,
-                        MaterialPageRoute(
-                          builder: (context) => const StationSelectionPage(),
+                        PageRouteBuilder<void>(
+                          transitionDuration: const Duration(milliseconds: 220),
+                          reverseTransitionDuration: Duration.zero,
+                          pageBuilder:
+                              (context, animation, secondaryAnimation) =>
+                                  const StationSelectionPage(),
+                          transitionsBuilder:
+                              (context, animation, secondaryAnimation, child) {
+                                return FadeTransition(
+                                  opacity: CurvedAnimation(
+                                    parent: animation,
+                                    curve: Curves.easeOut,
+                                  ),
+                                  child: child,
+                                );
+                              },
                         ),
                       );
                     },
