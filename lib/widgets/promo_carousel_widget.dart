@@ -44,6 +44,20 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
   bool _isPageAnimating = false;
   bool? _lastTickerModeEnabled;
   bool _isCarouselVisible = true;
+  int _visibilityGeneration = 0;
+
+  late final Stream<QuerySnapshot> _announcementsStream;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _announcementsStream = FirebaseFirestore.instance
+        .collection('announcements')
+        .orderBy('timestamp', descending: true)
+        .limit(10)
+        .snapshots();
+  }
 
   @override
   void dispose() {
@@ -92,6 +106,7 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
 
     _isPageAnimating = true;
     final nextPage = _currentPage + 1;
+    final generation = _visibilityGeneration;
 
     try {
       await _pageController.animateToPage(
@@ -100,7 +115,9 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
         curve: Curves.easeInOut,
       );
 
-      if (mounted && _isCarouselVisible) {
+      if (mounted &&
+          _isCarouselVisible &&
+          generation == _visibilityGeneration) {
         _currentPage = nextPage;
       }
     } catch (_) {
@@ -108,7 +125,9 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
     } finally {
       _isPageAnimating = false;
 
-      if (mounted && _isCarouselVisible) {
+      if (mounted &&
+          _isCarouselVisible &&
+          generation == _visibilityGeneration) {
         _scheduleNextCarouselPage();
       }
     }
@@ -117,14 +136,13 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
   void _handleTickerModeChanged(bool enabled) {
     if (!mounted) return;
 
+    _visibilityGeneration += 1;
     _isCarouselVisible = enabled;
+    _carouselTimer?.cancel();
+    _carouselTimer = null;
+    _isPageAnimating = false;
 
     if (!enabled) {
-      _carouselTimer?.cancel();
-      _carouselTimer = null;
-
-      // 若離開首頁時剛好正在翻頁，立刻停在目前最接近的一頁，
-      // 避免返回首頁後把被暫停的動畫快速補播完。
       if (_pageController.hasClients) {
         final current = (_pageController.page ?? _currentPage.toDouble())
             .round();
@@ -132,13 +150,21 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
         _pageController.jumpToPage(current);
         _currentPage = current;
       }
-
-      _isPageAnimating = false;
       return;
     }
 
-    // 回到首頁後重新等待完整 5 秒，不立即翻頁。
-    _scheduleNextCarouselPage();
+    // 回到首頁時先固定在離開前保存的頁面。
+    // 不讓被 TickerMode 暫停的舊動畫繼續補播。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isCarouselVisible) return;
+
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(_currentPage);
+      }
+
+      // 完整等待 5 秒後才允許下一次自動翻頁。
+      _scheduleNextCarouselPage();
+    });
   }
 
   void _restartCarouselTimer() {
@@ -170,11 +196,7 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
 
     return StreamBuilder<QuerySnapshot>(
       // Read the latest 10 announcements, ordered by timestamp
-      stream: FirebaseFirestore.instance
-          .collection('announcements')
-          .orderBy('timestamp', descending: true)
-          .limit(10)
-          .snapshots(),
+      stream: _announcementsStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const SizedBox(
@@ -216,6 +238,10 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                 controller: _pageController,
                 onPageChanged: (index) {
                   _currentPage = index;
+
+                  if (_isCarouselVisible && !_isPageAnimating) {
+                    _scheduleNextCarouselPage();
+                  }
                 },
                 itemBuilder: (context, index) {
                   final actualIndex = index % announcements.length;
@@ -283,12 +309,11 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                                       cacheManager:
                                           PromoImageCacheManager.instance,
                                       fit: BoxFit.cover,
-                                      fadeInDuration: const Duration(
-                                        milliseconds: 180,
-                                      ),
-                                      placeholder: (_, __) => Image.asset(
-                                        'assets/img/lighthouse.jpg',
-                                        fit: BoxFit.cover,
+                                      fadeInDuration: Duration.zero,
+                                      fadeOutDuration: Duration.zero,
+                                      useOldImageOnUrlChange: true,
+                                      placeholder: (_, __) => const ColoredBox(
+                                        color: Colors.black87,
                                       ),
                                       errorWidget: (_, __, ___) => Image.asset(
                                         'assets/img/lighthouse.jpg',
@@ -311,12 +336,11 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
                                       cacheManager:
                                           PromoImageCacheManager.instance,
                                       fit: BoxFit.contain,
-                                      fadeInDuration: const Duration(
-                                        milliseconds: 180,
-                                      ),
-                                      placeholder: (_, __) => Image.asset(
-                                        'assets/img/lighthouse.jpg',
-                                        fit: BoxFit.cover,
+                                      fadeInDuration: Duration.zero,
+                                      fadeOutDuration: Duration.zero,
+                                      useOldImageOnUrlChange: true,
+                                      placeholder: (_, __) => const ColoredBox(
+                                        color: Colors.black87,
                                       ),
                                       errorWidget: (_, __, ___) => Image.asset(
                                         'assets/img/lighthouse.jpg',
