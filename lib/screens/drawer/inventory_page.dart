@@ -72,9 +72,15 @@ class _InventoryPageState extends State<InventoryPage> {
             .map((e) => e.toString().replaceFirst('[selected]', ''))
             .toList();
 
-        final loadedGuardianIds = List<String>.from(
-          guardianListDoc.data()?['guardian_ids'] as List? ?? const <String>[],
-        );
+        final loadedGuardianIds =
+            List<String>.from(
+                  guardianListDoc.data()?['guardian_ids'] as List? ??
+                      const <String>[],
+                )
+                .map(_normalizeGuardianId)
+                .where((id) => id.isNotEmpty)
+                .toSet()
+                .toList(growable: false);
 
         invMap.forEach((key, value) {
           if (key.startsWith('[avatar_memory]')) {
@@ -170,6 +176,17 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   static const String _guardianSummonPrefix = '[item]guardian_summon_';
+  static const String _selectedGuardianPrefix = '[selected]';
+
+  String _normalizeGuardianId(String rawId) {
+    final trimmed = rawId.trim();
+
+    if (trimmed.startsWith(_selectedGuardianPrefix)) {
+      return trimmed.substring(_selectedGuardianPrefix.length).trim();
+    }
+
+    return trimmed;
+  }
 
   String? _guardianIdFromSummonItem(String itemId) {
     if (!itemId.startsWith(_guardianSummonPrefix)) return null;
@@ -182,7 +199,10 @@ class _InventoryPageState extends State<InventoryPage> {
     required String summonItemId,
     required String guardianId,
   }) async {
-    if (_isSummoningGuardian || _ownedGuardianIds.contains(guardianId)) {
+    final normalizedGuardianId = _normalizeGuardianId(guardianId);
+
+    if (_isSummoningGuardian ||
+        _ownedGuardianIds.contains(normalizedGuardianId)) {
       return;
     }
 
@@ -217,7 +237,11 @@ class _InventoryPageState extends State<InventoryPage> {
           guardianSnapshot.data()?['guardian_ids'] as List? ?? const <String>[],
         );
 
-        if (guardianIds.contains(guardianId)) {
+        final alreadyOwned = guardianIds
+            .map(_normalizeGuardianId)
+            .any((id) => id == normalizedGuardianId);
+
+        if (alreadyOwned) {
           throw Exception('已經擁有此守護神');
         }
 
@@ -227,7 +251,7 @@ class _InventoryPageState extends State<InventoryPage> {
           inventory[summonItemId] = currentAmount - 1;
         }
 
-        guardianIds.add(guardianId);
+        guardianIds.add(normalizedGuardianId);
 
         transaction.set(userRef, {
           'inventory': inventory,
@@ -242,7 +266,7 @@ class _InventoryPageState extends State<InventoryPage> {
       if (!mounted) return;
 
       setState(() {
-        _ownedGuardianIds.add(guardianId);
+        _ownedGuardianIds.add(normalizedGuardianId);
 
         final index = _usableItems.indexWhere(
           (entry) => entry.key == summonItemId,
@@ -630,8 +654,12 @@ class _InventoryPageState extends State<InventoryPage> {
       final itemData = _usableItems[_selectedItemIndex!];
       final def = InventoryDictionary.get(itemData.key);
       final guardianId = _guardianIdFromSummonItem(itemData.key);
+      final normalizedGuardianId = guardianId == null
+          ? null
+          : _normalizeGuardianId(guardianId);
       final canSummonGuardian =
-          guardianId != null && !_ownedGuardianIds.contains(guardianId);
+          normalizedGuardianId != null &&
+          !_ownedGuardianIds.contains(normalizedGuardianId);
 
       Widget? actionButton;
       if (canSummonGuardian) {
@@ -655,7 +683,7 @@ class _InventoryPageState extends State<InventoryPage> {
                     ? null
                     : () => _summonGuardian(
                         summonItemId: itemData.key,
-                        guardianId: guardianId,
+                        guardianId: normalizedGuardianId,
                       ),
                 icon: _isSummoningGuardian
                     ? const SizedBox(
