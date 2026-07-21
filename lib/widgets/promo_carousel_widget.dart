@@ -42,6 +42,8 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
   int _currentPage = 25200;
   int _carouselItemCount = 0;
   bool _isPageAnimating = false;
+  bool? _lastTickerModeEnabled;
+  bool _isCarouselVisible = true;
 
   @override
   void dispose() {
@@ -51,53 +53,96 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
   }
 
   // Auto Timer
+  //
+  // 使用「單次 Timer」而不是 Timer.periodic。
+  // 每次翻頁完全結束後，才重新等待下一個 5 秒，
+  // 因此頁面被其他 Route 覆蓋時不會累積待執行的翻頁。
   void _setupCarouselTimer(int itemCount) {
-    // 資料數量沒有改變，而且計時器仍在運作時，不要在每次 build 後重建 Timer。
-    if (_carouselItemCount == itemCount && _carouselTimer?.isActive == true) {
+    _carouselItemCount = itemCount;
+    _scheduleNextCarouselPage();
+  }
+
+  void _scheduleNextCarouselPage({
+    Duration delay = const Duration(seconds: 5),
+  }) {
+    _carouselTimer?.cancel();
+    _carouselTimer = null;
+
+    if (!mounted || !_isCarouselVisible || _carouselItemCount <= 1) {
       return;
     }
 
-    _carouselTimer?.cancel();
-    _carouselItemCount = itemCount;
+    _carouselTimer = Timer(delay, _advanceCarouselOnce);
+  }
 
-    if (itemCount <= 1) return;
+  Future<void> _advanceCarouselOnce() async {
+    _carouselTimer = null;
 
-    _carouselTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
-      if (!mounted || !_pageController.hasClients) return;
+    if (!mounted ||
+        !_isCarouselVisible ||
+        !_pageController.hasClients ||
+        _isPageAnimating) {
+      return;
+    }
 
-      // 當其他頁面、Dialog 或 BottomSheet 蓋住目前頁面時暫停輪播。
-      // 這樣返回時不會把背景期間累積的頁面一次快速播放出來。
-      final route = ModalRoute.of(context);
-      if (route == null || !route.isCurrent) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) {
+      return;
+    }
 
-      // 前一次翻頁動畫尚未完成時，不重複排入新的動畫。
-      if (_isPageAnimating) return;
+    _isPageAnimating = true;
+    final nextPage = _currentPage + 1;
 
-      _isPageAnimating = true;
-      final nextPage = _currentPage + 1;
+    try {
+      await _pageController.animateToPage(
+        nextPage,
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeInOut,
+      );
 
-      try {
-        await _pageController.animateToPage(
-          nextPage,
-          duration: const Duration(milliseconds: 500),
-          curve: Curves.easeInOut,
-        );
-
-        if (mounted) {
-          _currentPage = nextPage;
-        }
-      } finally {
-        _isPageAnimating = false;
+      if (mounted && _isCarouselVisible) {
+        _currentPage = nextPage;
       }
-    });
+    } catch (_) {
+      // 路由切換時動畫可能被中斷，直接忽略並等待回到首頁後重排。
+    } finally {
+      _isPageAnimating = false;
+
+      if (mounted && _isCarouselVisible) {
+        _scheduleNextCarouselPage();
+      }
+    }
+  }
+
+  void _handleTickerModeChanged(bool enabled) {
+    if (!mounted) return;
+
+    _isCarouselVisible = enabled;
+
+    if (!enabled) {
+      _carouselTimer?.cancel();
+      _carouselTimer = null;
+
+      // 若離開首頁時剛好正在翻頁，立刻停在目前最接近的一頁，
+      // 避免返回首頁後把被暫停的動畫快速補播完。
+      if (_pageController.hasClients) {
+        final current = (_pageController.page ?? _currentPage.toDouble())
+            .round();
+
+        _pageController.jumpToPage(current);
+        _currentPage = current;
+      }
+
+      _isPageAnimating = false;
+      return;
+    }
+
+    // 回到首頁後重新等待完整 5 秒，不立即翻頁。
+    _scheduleNextCarouselPage();
   }
 
   void _restartCarouselTimer() {
-    final itemCount = _carouselItemCount;
-    _carouselTimer?.cancel();
-    _carouselTimer = null;
-    _carouselItemCount = 0;
-    _setupCarouselTimer(itemCount);
+    _scheduleNextCarouselPage();
   }
 
   // Click URL
@@ -111,6 +156,18 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final tickerModeEnabled = TickerMode.of(context);
+
+    if (_lastTickerModeEnabled != tickerModeEnabled) {
+      _lastTickerModeEnabled = tickerModeEnabled;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _handleTickerModeChanged(tickerModeEnabled);
+        }
+      });
+    }
+
     return StreamBuilder<QuerySnapshot>(
       // Read the latest 10 announcements, ordered by timestamp
       stream: FirebaseFirestore.instance
@@ -140,9 +197,11 @@ class _PromoCarouselWidgetState extends State<PromoCarouselWidget> {
           );
         }).toList();
 
-        // 只在公告數量改變或尚未建立 Timer 時啟動，避免每次 build 都重設。
+        // 公告數量改變時更新輪播；沒有計時器且頁面可見時補排下一次。
         if (_carouselItemCount != announcements.length ||
-            _carouselTimer?.isActive != true) {
+            (_carouselTimer == null &&
+                !_isPageAnimating &&
+                _isCarouselVisible)) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             _setupCarouselTimer(announcements.length);

@@ -7,6 +7,7 @@ import 'dart:ui';
 import '../../services/firmament_service.dart';
 import '../../services/avatar_service.dart';
 import '../../materials/app_data.dart';
+import '../../materials/inventory_dictionary.dart';
 import '../../widgets/avatar_projection_widget.dart';
 import 'package:video_player/video_player.dart';
 
@@ -678,6 +679,8 @@ class _GachaResultOverlay extends StatefulWidget {
 class _GachaResultOverlayState extends State<_GachaResultOverlay>
     with SingleTickerProviderStateMixin {
   late AnimationController _animationController;
+  Timer? _conversionTimer;
+  bool _showDuplicateConversions = false;
 
   @override
   void initState() {
@@ -687,10 +690,23 @@ class _GachaResultOverlayState extends State<_GachaResultOverlay>
       duration: Duration(milliseconds: 300 + (widget.results.length * 150)),
     );
     _animationController.forward();
+
+    // 等所有殘片由左至右進場完成後，再開始將重複殘片轉為英靈殘響。
+    final entranceDuration =
+        _animationController.duration ?? const Duration(milliseconds: 300);
+    _conversionTimer = Timer(
+      entranceDuration + const Duration(milliseconds: 450),
+      () {
+        if (mounted) {
+          setState(() => _showDuplicateConversions = true);
+        }
+      },
+    );
   }
 
   @override
   void dispose() {
+    _conversionTimer?.cancel();
     _animationController.dispose();
     super.dispose();
   }
@@ -725,7 +741,13 @@ class _GachaResultOverlayState extends State<_GachaResultOverlay>
       position: slideAnimation,
       child: FadeTransition(
         opacity: fadeAnimation,
-        child: _buildBannerCard(avatarId, fragmentId, isEpic),
+        child: _buildBannerCard(
+          result: result,
+          avatarId: avatarId,
+          fragmentId: fragmentId,
+          isEpic: isEpic,
+          showConversion: _showDuplicateConversions,
+        ),
       ),
     );
   }
@@ -788,20 +810,47 @@ class _GachaResultOverlayState extends State<_GachaResultOverlay>
     );
   }
 
-  Widget _buildBannerCard(String avatarId, int fragmentId, bool isEpic) {
+  Widget _buildBannerCard({
+    required Map<String, dynamic> result,
+    required String avatarId,
+    required int fragmentId,
+    required bool isEpic,
+    required bool showConversion,
+  }) {
     final avatarInfo = AvatarService.getAvatarInfo(avatarId);
+    final isDuplicate = result['isDuplicate'] == true;
+    final shouldShowEcho = isDuplicate && showConversion;
 
-    return Container(
+    const echoItemId = '[material]valhalla_echo';
+    final echoItem = InventoryDictionary.get(echoItemId);
+
+    final borderColor = shouldShowEcho
+        ? const Color(0xFFB49CFF)
+        : isEpic
+        ? Colors.amber
+        : Colors.cyan.withOpacity(0.2);
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 650),
+      curve: Curves.easeInOutCubic,
       width: 130,
       height: 320,
       decoration: BoxDecoration(
         color: const Color(0xFF0A0F1C),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: isEpic ? Colors.amber : Colors.cyan.withOpacity(0.2),
-          width: isEpic ? 2 : 1,
+          color: borderColor,
+          width: shouldShowEcho || isEpic ? 2 : 1,
         ),
-        boxShadow: isEpic
+        boxShadow: shouldShowEcho
+            ? [
+                BoxShadow(
+                  color: const Color(0xFF9E83FF).withOpacity(0.48),
+                  blurRadius: 24,
+                  spreadRadius: -3,
+                ),
+              ]
+            : isEpic
             ? [
                 BoxShadow(
                   color: Colors.amber.withOpacity(0.4),
@@ -809,49 +858,101 @@ class _GachaResultOverlayState extends State<_GachaResultOverlay>
                   spreadRadius: -5,
                 ),
               ]
-            : [],
+            : const [],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(7),
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.bottomCenter,
-                  end: Alignment.topCenter,
-                  colors: isEpic
-                      ? [Colors.amber.withOpacity(0.2), Colors.transparent]
-                      : [Colors.cyan.withOpacity(0.05), Colors.transparent],
-                  stops: const [0.0, 0.4],
-                ),
-              ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 700),
+              switchInCurve: Curves.easeOutBack,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) {
+                final scale = Tween<double>(
+                  begin: 0.72,
+                  end: 1,
+                ).animate(animation);
+
+                return FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(scale: scale, child: child),
+                );
+              },
+              child: shouldShowEcho
+                  ? Container(
+                      key: ValueKey('echo_${avatarId}_$fragmentId'),
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          colors: [
+                            const Color(0xFF8D72FF).withOpacity(0.30),
+                            const Color(0xFF0A0F1C),
+                          ],
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 22, 12, 72),
+                        child: Image.asset(
+                          echoItem.imagePath,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.graphic_eq_rounded,
+                            color: Color(0xFFB49CFF),
+                            size: 72,
+                          ),
+                        ),
+                      ),
+                    )
+                  : Stack(
+                      key: ValueKey('fragment_${avatarId}_$fragmentId'),
+                      fit: StackFit.expand,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.bottomCenter,
+                              end: Alignment.topCenter,
+                              colors: isEpic
+                                  ? [
+                                      Colors.amber.withOpacity(0.2),
+                                      Colors.transparent,
+                                    ]
+                                  : [
+                                      Colors.cyan.withOpacity(0.05),
+                                      Colors.transparent,
+                                    ],
+                              stops: const [0.0, 0.4],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 10,
+                          left: -15,
+                          right: -15,
+                          bottom: 60,
+                          child: Image.asset(
+                            avatarInfo.imagePath,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Icon(
+                              Icons.person,
+                              size: 80,
+                              color: isEpic
+                                  ? Colors.amber.withOpacity(0.5)
+                                  : Colors.white24,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
-            Positioned(
-              top: 10,
-              left: -15,
-              right: -15,
-              bottom: 60,
-              child: Image.asset(
-                avatarInfo.imagePath,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => Icon(
-                  Icons.person,
-                  size: 80,
-                  color: isEpic
-                      ? Colors.amber.withOpacity(0.5)
-                      : Colors.white24,
-                ),
-              ),
-            ),
-            Positioned(
+            const Positioned(
               bottom: 0,
               left: 0,
               right: 0,
-              height: 80,
-              child: Container(
-                decoration: const BoxDecoration(
+              height: 88,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
@@ -864,48 +965,87 @@ class _GachaResultOverlayState extends State<_GachaResultOverlay>
               bottom: 16,
               left: 8,
               right: 8,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    avatarInfo.nameZh,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: isEpic ? Colors.amber : Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.0,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isEpic
-                          ? Colors.amber.withOpacity(0.15)
-                          : Colors.cyan.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(
-                        color: isEpic
-                            ? Colors.amber.withOpacity(0.3)
-                            : Colors.cyan.withOpacity(0.2),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 500),
+                child: shouldShowEcho
+                    ? Column(
+                        key: ValueKey('echo_text_${avatarId}_$fragmentId'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 110,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                echoItem.nameZh,
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  color: Color(0xFFD3C8FF),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            '重複殘片已轉換',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFFB49CFF),
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        key: ValueKey('fragment_text_${avatarId}_$fragmentId'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            avatarInfo.nameZh,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: isEpic ? Colors.amber : Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isEpic
+                                  ? Colors.amber.withOpacity(0.15)
+                                  : Colors.cyan.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: isEpic
+                                    ? Colors.amber.withOpacity(0.3)
+                                    : Colors.cyan.withOpacity(0.2),
+                              ),
+                            ),
+                            child: Text(
+                              '殘片 #$fragmentId',
+                              style: TextStyle(
+                                color: isEpic
+                                    ? Colors.amberAccent
+                                    : Colors.cyanAccent,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    child: Text(
-                      '殘片 #$fragmentId',
-                      style: TextStyle(
-                        color: isEpic ? Colors.amberAccent : Colors.cyanAccent,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ),
           ],

@@ -54,7 +54,21 @@ class WorkshopService {
       hoursPerUnit: 8, // 耗時較長
       coinCost: 15, // 租用費較高
       requiresPhaseDiagram: false, // 🌟 不需要三相圖，直接合成
-      getOutputItemId: (t, p) => '[item]resonance_proposal', // 🌟 固定產出
+      getOutputItemId: (t, p) => '[item]resonance_proposal',
+    ),
+    // 祈願符
+    WorkshopRecipe(
+      id: 'craft_prayer_talisman',
+      name: '祈願符',
+      requiredItems: {
+        '[material]genesis_core': 1,
+        '[material]valhalla_echo': 1,
+      },
+      energyCostPerUnit: 5,
+      hoursPerUnit: 1,
+      coinCost: 5,
+      requiresPhaseDiagram: false,
+      getOutputItemId: (t, p) => '[item]prayer_talisman',
     ),
   ];
 

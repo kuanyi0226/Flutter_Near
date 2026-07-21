@@ -1315,22 +1315,14 @@ class _GuardianResultCard extends StatelessWidget {
 
     if (result is GuardianObtainedResult) {
       final data = result as GuardianObtainedResult;
-      final guardian = GuardianDictionary.get(data.guardianId);
 
-      if (data.isDuplicate) {
-        // 重複守護神實際獲得的是迎神契，名稱與圖片都透過道具 ID
-        // 從 InventoryDictionary 取得，避免 UI 與道具字典內容不同步。
-        final summonItemId = '[item]guardian_summon_${data.guardianId}';
-        final summonItem = InventoryDictionary.get(summonItemId);
+      // 所有守護神抽卡結果都顯示迎神契。
+      final summonItemId = '[item]guardian_summon_${data.guardianId}';
+      final summonItem = InventoryDictionary.get(summonItemId);
 
-        imagePath = summonItem.imagePath;
-        title = summonItem.nameZh;
-        subtitle = '重複守護神 · 已轉化';
-      } else {
-        imagePath = guardian.imagePath;
-        title = guardian.nameZh;
-        subtitle = '守護神降臨';
-      }
+      imagePath = summonItem.imagePath;
+      title = summonItem.nameZh;
+      subtitle = 'x1';
     } else {
       final data = result as GuardianItemResult;
       final item = InventoryDictionary.get(data.itemId);

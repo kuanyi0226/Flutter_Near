@@ -64,6 +64,14 @@ class InventoryDictionary {
       description:
           '共鳴爐在臨界崩潰後的產物。原本散發微光的星塵此時已完全碳化，融熔成一塊表面坑窪、暗淡無光的焦黑礦渣，並散發著刺鼻的硫磺味與微弱的餘熱。無法進行進一步的煉金加工，是廢土上最常見的工業廢料。',
     ),
+    '[material]valhalla_echo': InventoryItemDef(
+      id: '[material]valhalla_echo',
+      nameZh: '英靈殘響',
+      nameEn: 'Valhalla Echo',
+      imagePath: 'assets/img/collections/materials/valhalla_echo.png',
+      description:
+          '重複的英靈記憶殘片在英靈殿中彼此重疊後，凝結成的微弱迴響。它不再保有完整的記憶內容，只留下情感、執念與曾經存在過的證明。將其握在手中時，偶爾能聽見來自遙遠歲月的模糊低語。',
+    ),
     '[item]resonance_proposal': InventoryItemDef(
       id: '[item]resonance_proposal',
       nameZh: '共鳴議案',

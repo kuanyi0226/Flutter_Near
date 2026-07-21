@@ -270,6 +270,7 @@ class _FloatingGuardianState extends State<_FloatingGuardian>
   bool _facesRight = true;
   bool _isAppActive = true;
   bool _hasInitialPosition = false;
+  bool? _lastTickerModeEnabled;
 
   @override
   void initState() {
@@ -300,13 +301,50 @@ class _FloatingGuardianState extends State<_FloatingGuardian>
 
     if (!_isAppActive) {
       _nextMoveTimer?.cancel();
+
+      if (_isMoving) {
+        final animation = _positionAnimation;
+        if (animation != null) {
+          _currentPosition = animation.value;
+          _targetPosition = _currentPosition;
+        }
+      }
+
       _controller.stop();
+      _isMoving = false;
       return;
     }
 
-    if (!_isMoving) {
-      _scheduleNextMove(delay: const Duration(milliseconds: 500));
+    _controller.stop();
+    _isMoving = false;
+    _scheduleNextMove(delay: const Duration(milliseconds: 500));
+  }
+
+  void _handleTickerModeChanged(bool enabled) {
+    if (!mounted) return;
+
+    if (!enabled) {
+      _nextMoveTimer?.cancel();
+
+      // 路由被其他頁面蓋住時，TickerMode 會暫停 AnimationController。
+      // 若保留 _isMoving=true，回到首頁後 _startRandomMove 會一直被擋住。
+      if (_isMoving) {
+        final animation = _positionAnimation;
+        if (animation != null) {
+          _currentPosition = animation.value;
+          _targetPosition = _currentPosition;
+        }
+
+        _controller.stop();
+        _isMoving = false;
+      }
+      return;
     }
+
+    // 回到首頁時重新排程。即使先前動畫被系統暫停，也能再次開始移動。
+    _controller.stop();
+    _isMoving = false;
+    _scheduleNextMove(delay: const Duration(milliseconds: 350));
   }
 
   bool get _canAnimate {
@@ -396,6 +434,17 @@ class _FloatingGuardianState extends State<_FloatingGuardian>
 
   @override
   Widget build(BuildContext context) {
+    final tickerModeEnabled = TickerMode.of(context);
+
+    if (_lastTickerModeEnabled != tickerModeEnabled) {
+      _lastTickerModeEnabled = tickerModeEnabled;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _handleTickerModeChanged(tickerModeEnabled);
+        }
+      });
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final nextSize = Size(constraints.maxWidth, constraints.maxHeight);

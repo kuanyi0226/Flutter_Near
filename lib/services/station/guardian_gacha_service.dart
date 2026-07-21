@@ -53,21 +53,21 @@ class GuardianObtainedResult extends GuardianPullResult {
     required this.guardianId,
     required this.isPity,
     required this.isFeatured,
-    required this.isDuplicate,
   });
 
   final String guardianId;
   final bool isPity;
   final bool isFeatured;
-  final bool isDuplicate;
+
+  String get summonItemId => '[item]guardian_summon_$guardianId';
 
   @override
   Map<String, dynamic> toMap() => {
-    'type': 'guardian',
+    'type': 'guardian_summon',
     'guardian_id': guardianId,
+    'item_id': summonItemId,
     'is_pity': isPity,
     'is_featured': isFeatured,
-    'is_duplicate': isDuplicate,
   };
 }
 
@@ -216,14 +216,12 @@ class GuardianGachaService {
     if (uid == null) throw Exception('尚未登入');
 
     final userRef = _db.collection('users').doc(uid);
-    final guardianListRef = userRef.collection('guardian').doc('guardian_list');
 
     // 與英靈殿相同：history 以卡池 ID 區分。
     final historyRef = userRef.collection('guardian').doc(banner.id);
 
     return _db.runTransaction((transaction) async {
       final userSnap = await transaction.get(userRef);
-      final guardianListSnap = await transaction.get(guardianListRef);
       final historySnap = await transaction.get(historyRef);
 
       if (!userSnap.exists) throw Exception('找不到使用者資料');
@@ -232,11 +230,6 @@ class GuardianGachaService {
       final inventory = Map<String, dynamic>.from(
         userData['inventory'] as Map? ?? const <String, dynamic>{},
       );
-
-      final ownedGuardianIds = List<String>.from(
-        guardianListSnap.data()?['guardian_ids'] as List? ?? const <String>[],
-      );
-      final ownedSet = ownedGuardianIds.toSet();
 
       final currentPity =
           (historySnap.data()?['pity_counter'] as num?)?.toInt() ?? 0;
@@ -249,7 +242,6 @@ class GuardianGachaService {
       );
 
       var pityCounter = currentPity;
-      var guardianListChanged = false;
       final results = <GuardianPullResult>[];
 
       for (int i = 0; i < pulls; i++) {
@@ -266,26 +258,16 @@ class GuardianGachaService {
 
         final guardianId = _selectGuardian(banner);
         final isFeatured = banner.featuredIds.contains(guardianId);
-        final isDuplicate = ownedSet.contains(guardianId);
+        final summonItemId = '[item]guardian_summon_$guardianId';
 
-        if (isDuplicate) {
-          _incrementInventory(
-            inventory,
-            '[item]guardian_summon_$guardianId',
-            1,
-          );
-        } else {
-          ownedSet.add(guardianId);
-          ownedGuardianIds.add(guardianId);
-          guardianListChanged = true;
-        }
+        // 抽中守護神時只發放迎神契，不直接加入 guardian_list。
+        _incrementInventory(inventory, summonItemId, 1);
 
         results.add(
           GuardianObtainedResult(
             guardianId: guardianId,
             isPity: isPity,
             isFeatured: isFeatured,
-            isDuplicate: isDuplicate,
           ),
         );
 
@@ -301,14 +283,6 @@ class GuardianGachaService {
       }
 
       transaction.set(userRef, userUpdate, SetOptions(merge: true));
-
-      // 只有首次獲得新守護神時才寫 guardian_list，避免多餘 write。
-      if (guardianListChanged || !guardianListSnap.exists) {
-        transaction.set(guardianListRef, {
-          'guardian_ids': ownedGuardianIds,
-          'updated_at': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      }
 
       // 不保存無限成長的 pull_logs，只保存最近一批（最多 10 筆）。
       transaction.set(historyRef, {

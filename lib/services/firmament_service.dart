@@ -158,7 +158,15 @@ class ValhallaService {
       }
 
       List<Map<String, dynamic>> results = [];
-      Map<String, List<int>> inventoryUpdates = {};
+
+      // 直接在 transaction 內維護完整背包：
+      // - 新殘片加入對應 [avatar_memory] 陣列
+      // - 重複殘片轉換成 [material]valhalla_echo
+      final updatedInventory = Map<String, dynamic>.from(rawInventory);
+      const valhallaEchoItemId = '[material]valhalla_echo';
+      int echoAmount =
+          (updatedInventory[valhallaEchoItemId] as num?)?.toInt() ?? 0;
+
       final random = Random();
 
       for (int i = 0; i < pulls; i++) {
@@ -216,33 +224,42 @@ class ValhallaService {
           fragmentIndex = random.nextInt(50) + 1;
         }
 
+        final invKey = '[avatar_memory]$pulledAvatarId';
+        final ownedSet = ownedFragments.putIfAbsent(
+          pulledAvatarId,
+          () => <int>{},
+        );
+        final isDuplicate = ownedSet.contains(fragmentIndex);
+
         results.add({
           'avatarId': pulledAvatarId,
           'fragmentId': fragmentIndex,
           'isEpic': isEpic,
           'isPity': isPity,
+          'isDuplicate': isDuplicate,
+          'convertedItemId': isDuplicate ? valhallaEchoItemId : null,
           'timestamp': DateTime.now().toIso8601String(),
         });
 
-        final invKey = '[avatar_memory]$pulledAvatarId';
-        inventoryUpdates.putIfAbsent(invKey, () => []).add(fragmentIndex);
+        if (isDuplicate) {
+          // 重複殘片不再寫回英靈記憶陣列，改為一份英靈殘響。
+          echoAmount += 1;
+          updatedInventory[valhallaEchoItemId] = echoAmount;
+        } else {
+          ownedSet.add(fragmentIndex);
 
-        // Instantly sync the owned set for subsequent pulls in the same batch
-        ownedFragments
-            .putIfAbsent(pulledAvatarId, () => <int>{})
-            .add(fragmentIndex);
+          final currentFragments = List<dynamic>.from(
+            updatedInventory[invKey] as List? ?? const <dynamic>[],
+          );
+          currentFragments.add(fragmentIndex);
+          updatedInventory[invKey] = currentFragments;
+        }
       }
 
-      // Prepare inventory updates
-      Map<String, dynamic> inventoryMap = {};
-      inventoryUpdates.forEach((key, fragments) {
-        inventoryMap[key] = FieldValue.arrayUnion(fragments);
-      });
-
-      // Update user inventory and gold
+      // 一次寫回完整背包，避免同時混用 arrayUnion 與數值累加。
       transaction.set(userRef, {
         'old_world_gold': FieldValue.increment(-totalCost),
-        'inventory': inventoryMap,
+        'inventory': updatedInventory,
       }, SetOptions(merge: true));
 
       // Save pull logs directly to the isolated banner document
