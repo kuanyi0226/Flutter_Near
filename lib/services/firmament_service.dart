@@ -257,6 +257,36 @@ class ValhallaService {
   }
 }
 
+/// 交易所禁售規則。
+///
+/// 新增禁售品時優先加入 [blockedItemIds]；若整個系列都禁售，則加入
+/// [blockedItemPrefixes]。UI 會隱藏禁售品，Service 仍會再次驗證，避免
+/// 修改版 App 或舊版客戶端繞過限制。
+class MarketTradePolicy {
+  const MarketTradePolicy._();
+
+  static const Set<String> blockedItemIds = <String>{
+    // 後續可在此加入單一道具 ID。
+  };
+
+  static const List<String> blockedItemPrefixes = <String>[
+    // 所有守護神信物禁止販售。
+    '[item]guardian_token_',
+  ];
+
+  static bool canSell(String itemId) {
+    if (blockedItemIds.contains(itemId)) return false;
+    return !blockedItemPrefixes.any(itemId.startsWith);
+  }
+
+  static String blockedReason(String itemId) {
+    if (itemId.startsWith('[item]guardian_token_')) {
+      return '守護神信物不可在交易所販售';
+    }
+    return '此道具不可在交易所販售';
+  }
+}
+
 class MarketListingItem {
   final String itemId;
   final int amount;
@@ -398,6 +428,10 @@ class MarketService {
     }
 
     for (final item in listingItems) {
+      if (!MarketTradePolicy.canSell(item.itemId)) {
+        throw Exception(MarketTradePolicy.blockedReason(item.itemId));
+      }
+
       if (item.amount <= 0) {
         throw Exception("商品數量必須大於 0");
       }

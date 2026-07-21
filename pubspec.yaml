@@ -95,7 +95,10 @@ flutter:
     - assets/img/collections/items/
     - assets/img/avatars/
     - assets/img/firmament_station/
+    - assets/img/guardian/summon/
+    - assets/img/guardian/token/
     - assets/video/gacha_awaken.mp4
+    - assets/video/guardian/
     - assets/bgm/
     - assets/cafe_3d/sprites/
     - assets/img/station_expedition/

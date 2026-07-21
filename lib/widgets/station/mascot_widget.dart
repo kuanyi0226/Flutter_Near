@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../screens/guardian_prayer_page.dart';
 import '../../services/achievement_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/station/mascot_service.dart';
@@ -618,6 +619,12 @@ class _MascotWidgetState extends State<MascotWidget>
                         ],
                       ),
                     ),
+
+                    Positioned(
+                      top: 16,
+                      right: 16,
+                      child: SafeArea(child: GuardianPrayerButton()),
+                    ),
                   ],
                 ),
               );
@@ -830,10 +837,57 @@ class _MascotWidgetState extends State<MascotWidget>
                   ),
                 ],
               ),
+
+              Positioned(
+                top: 16,
+                right: 16,
+                child: SafeArea(child: GuardianPrayerButton()),
+              ),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class GuardianPrayerButton extends StatelessWidget {
+  const GuardianPrayerButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black.withValues(alpha: 0.58),
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const GuardianPrayerPage()),
+          );
+        },
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.temple_buddhist_rounded,
+                size: 17,
+                color: Color(0xFFD7B56D),
+              ),
+              SizedBox(width: 6),
+              Text(
+                '燈塔祈願',
+                style: TextStyle(
+                  color: Color(0xFFF1DFC0),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

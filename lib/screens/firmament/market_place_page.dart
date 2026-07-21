@@ -1810,7 +1810,7 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
       final parsedInventory = <String, int>{};
 
       rawInventory.forEach((key, value) {
-        if (value is num && value > 0) {
+        if (value is num && value > 0 && MarketTradePolicy.canSell(key)) {
           parsedInventory[key] = value.toInt();
         }
       });
@@ -1839,6 +1839,24 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
 
   void _selectItem(String itemId, int inventoryCount) {
     if (inventoryCount <= 0 || _isSubmitting || _isReleasing) return;
+
+    if (!MarketTradePolicy.canSell(itemId)) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              MarketTradePolicy.blockedReason(itemId),
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            backgroundColor: AppColors.cardBackground,
+          ),
+        );
+      return;
+    }
 
     setState(() {
       _focusedItem = itemId;
@@ -2732,6 +2750,95 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     });
   }
 
+  Future<void> _editPurchaseQuantity(int maxStock) async {
+    if (_selectedItemId == null || _isSubmitting || maxStock < 1) return;
+
+    String inputValue = '$_purchaseQuantity';
+
+    final enteredValue = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          title: const Text(
+            '輸入購買數量',
+            style: TextStyle(
+              color: AppColors.titleText,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: TextFormField(
+            initialValue: inputValue,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: const TextStyle(
+              color: AppColors.titleText,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+            decoration: InputDecoration(
+              hintText: '1 - $maxStock',
+              hintStyle: TextStyle(color: AppColors.bodyText.withOpacity(0.5)),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(
+                  color: AppColors.primaryBlue.withOpacity(0.4),
+                ),
+              ),
+              focusedBorder: const OutlineInputBorder(
+                borderSide: BorderSide(
+                  color: AppColors.primaryBlue,
+                  width: 1.5,
+                ),
+              ),
+            ),
+            onChanged: (value) => inputValue = value,
+            onFieldSubmitted: (value) {
+              final parsed = int.tryParse(value);
+              if (parsed != null) {
+                Navigator.of(dialogContext).pop(parsed);
+              }
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text(
+                '取消',
+                style: TextStyle(color: AppColors.bodyText),
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                final parsed = int.tryParse(inputValue);
+                if (parsed != null) {
+                  Navigator.of(dialogContext).pop(parsed);
+                }
+              },
+              child: const Text(
+                '確認',
+                style: TextStyle(color: AppColors.primaryBlue),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!mounted || enteredValue == null) return;
+
+    setState(() {
+      _purchaseQuantity = enteredValue.clamp(1, maxStock);
+    });
+  }
+
+  String _purchaseErrorMessage(Object error) {
+    final raw = error.toString().replaceFirst('Exception: ', '').trim();
+    return raw.isEmpty ? '購買失敗，請稍後再試。' : raw;
+  }
+
   Future<void> _submitPurchase(int unitPrice) async {
     if (_selectedItemId == null || _isSubmitting) return;
 
@@ -2761,12 +2868,21 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
-          backgroundColor: AppColors.cardBackground,
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              _purchaseErrorMessage(e),
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            backgroundColor: AppColors.cardBackground,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
     }
   }
 
@@ -3129,6 +3245,7 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
               icon: Icons.shopping_bag_rounded,
               onMinus: isMyStall ? null : () => _changeQuantity(-1, stock),
               onPlus: isMyStall ? null : () => _changeQuantity(1, stock),
+              onValueTap: isMyStall ? null : () => _editPurchaseQuantity(stock),
             ),
             const SizedBox(height: 10),
             Row(

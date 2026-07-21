@@ -24,6 +24,10 @@ class _InventoryPageState extends State<InventoryPage> {
   // 用來記錄玩家已經合成過哪些英靈
   List<String> _unlockedAvatars = [];
 
+  // 玩家目前已擁有的守護神 ID。
+  final Set<String> _ownedGuardianIds = <String>{};
+  bool _isSummoningGuardian = false;
+
   int _currentTab = 0;
   int? _selectedMaterialIndex;
   int? _selectedItemIndex;
@@ -40,10 +44,19 @@ class _InventoryPageState extends State<InventoryPage> {
     if (uid == null) return;
 
     try {
-      final doc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .get();
+      final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
+      final guardianListRef = userRef
+          .collection('guardian')
+          .doc('guardian_list');
+
+      final snapshots = await Future.wait([
+        userRef.get(),
+        guardianListRef.get(),
+      ]);
+
+      final doc = snapshots[0] as DocumentSnapshot<Map<String, dynamic>>;
+      final guardianListDoc =
+          snapshots[1] as DocumentSnapshot<Map<String, dynamic>>;
 
       if (doc.exists) {
         final data = doc.data()!;
@@ -58,6 +71,10 @@ class _InventoryPageState extends State<InventoryPage> {
         List<String> loadedAvatars = avatarsList
             .map((e) => e.toString().replaceFirst('[selected]', ''))
             .toList();
+
+        final loadedGuardianIds = List<String>.from(
+          guardianListDoc.data()?['guardian_ids'] as List? ?? const <String>[],
+        );
 
         invMap.forEach((key, value) {
           if (key.startsWith('[avatar_memory]')) {
@@ -92,6 +109,9 @@ class _InventoryPageState extends State<InventoryPage> {
             _usableItems = loadedItems;
             _memoryItems = loadedMems;
             _unlockedAvatars = loadedAvatars; // 儲存已解鎖狀態
+            _ownedGuardianIds
+              ..clear()
+              ..addAll(loadedGuardianIds);
 
             if (_materialItems.isNotEmpty) _selectedMaterialIndex = 0;
             if (_usableItems.isNotEmpty) _selectedItemIndex = 0;
@@ -146,6 +166,128 @@ class _InventoryPageState extends State<InventoryPage> {
       setState(() {
         _unlockedAvatars.add(avatarId);
       });
+    }
+  }
+
+  static const String _guardianSummonPrefix = '[item]guardian_summon_';
+
+  String? _guardianIdFromSummonItem(String itemId) {
+    if (!itemId.startsWith(_guardianSummonPrefix)) return null;
+
+    final guardianId = itemId.substring(_guardianSummonPrefix.length).trim();
+    return guardianId.isEmpty ? null : guardianId;
+  }
+
+  Future<void> _summonGuardian({
+    required String summonItemId,
+    required String guardianId,
+  }) async {
+    if (_isSummoningGuardian || _ownedGuardianIds.contains(guardianId)) {
+      return;
+    }
+
+    final uid = AppData.stationUser?.uid;
+    if (uid == null) return;
+
+    setState(() => _isSummoningGuardian = true);
+
+    final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
+    final guardianListRef = userRef.collection('guardian').doc('guardian_list');
+
+    try {
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final userSnapshot = await transaction.get(userRef);
+        final guardianSnapshot = await transaction.get(guardianListRef);
+
+        if (!userSnapshot.exists) {
+          throw Exception('找不到使用者資料');
+        }
+
+        final inventory = Map<String, dynamic>.from(
+          userSnapshot.data()?['inventory'] as Map? ??
+              const <String, dynamic>{},
+        );
+        final currentAmount = (inventory[summonItemId] as num?)?.toInt() ?? 0;
+
+        if (currentAmount <= 0) {
+          throw Exception('迎神契數量不足');
+        }
+
+        final guardianIds = List<String>.from(
+          guardianSnapshot.data()?['guardian_ids'] as List? ?? const <String>[],
+        );
+
+        if (guardianIds.contains(guardianId)) {
+          throw Exception('已經擁有此守護神');
+        }
+
+        if (currentAmount == 1) {
+          inventory.remove(summonItemId);
+        } else {
+          inventory[summonItemId] = currentAmount - 1;
+        }
+
+        guardianIds.add(guardianId);
+
+        transaction.set(userRef, {
+          'inventory': inventory,
+        }, SetOptions(merge: true));
+
+        transaction.set(guardianListRef, {
+          'guardian_ids': guardianIds,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      });
+
+      if (!mounted) return;
+
+      setState(() {
+        _ownedGuardianIds.add(guardianId);
+
+        final index = _usableItems.indexWhere(
+          (entry) => entry.key == summonItemId,
+        );
+        if (index >= 0) {
+          final current = _usableItems[index].value;
+          if (current <= 1) {
+            _usableItems.removeAt(index);
+            if (_usableItems.isEmpty) {
+              _selectedItemIndex = null;
+            } else if ((_selectedItemIndex ?? 0) >= _usableItems.length) {
+              _selectedItemIndex = _usableItems.length - 1;
+            }
+          } else {
+            _usableItems[index] = MapEntry(summonItemId, current - 1);
+          }
+        }
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            '迎神成功！守護神已加入你的守護神列表。',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.primaryBlue,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSummoningGuardian = false);
+      }
     }
   }
 
@@ -487,12 +629,81 @@ class _InventoryPageState extends State<InventoryPage> {
       }
       final itemData = _usableItems[_selectedItemIndex!];
       final def = InventoryDictionary.get(itemData.key);
+      final guardianId = _guardianIdFromSummonItem(itemData.key);
+      final canSummonGuardian =
+          guardianId != null && !_ownedGuardianIds.contains(guardianId);
+
+      Widget? actionButton;
+      if (canSummonGuardian) {
+        actionButton = Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [
+                  BoxShadow(
+                    color: AppColors.glowShadow,
+                    blurRadius: 10,
+                    offset: Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: ElevatedButton.icon(
+                onPressed: _isSummoningGuardian
+                    ? null
+                    : () => _summonGuardian(
+                        summonItemId: itemData.key,
+                        guardianId: guardianId,
+                      ),
+                icon: _isSummoningGuardian
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.backgroundDark,
+                        ),
+                      )
+                    : const Icon(Icons.temple_buddhist_rounded, size: 16),
+                label: Text(
+                  _isSummoningGuardian ? '迎神中' : '迎神',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryBlue,
+                  foregroundColor: AppColors.backgroundDark,
+                  disabledBackgroundColor: AppColors.primaryBlue.withOpacity(
+                    0.45,
+                  ),
+                  disabledForegroundColor: AppColors.backgroundDark.withOpacity(
+                    0.7,
+                  ),
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
       return _detailLayout(
         def.nameEn,
         def.nameZh,
         def.description,
         def.imagePath,
-        null,
+        actionButton,
       );
     }
 

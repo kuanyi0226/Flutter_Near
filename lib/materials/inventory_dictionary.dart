@@ -71,6 +71,64 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/items/resonance_proposal.png',
       description: '將居民共同的願望凝聚成可被整個站點感知的議案。唯有獲得足夠共鳴，它才能化為現實。',
     ),
+    '[item]prayer_talisman': InventoryItemDef(
+      id: '[item]prayer_talisman',
+      nameZh: '祈願符',
+      nameEn: 'Prayer Talisman',
+      imagePath: 'assets/img/collections/items/prayer_talisman.png',
+      description: '在燈塔小祭壇進行一次一般祈願所需的符紙。',
+    ),
+    '[item]charm': InventoryItemDef(
+      id: '[item]charm',
+      nameZh: '平安符',
+      nameEn: 'Peace Charm',
+      imagePath: 'assets/img/collections/items/charm.png',
+      description: '未能召來神靈時留下的溫和祝福',
+    ),
+    '[item]guardian_token_konohanasakuya_hime': InventoryItemDef(
+      id: '[item]guardian_token_konohanasakuya_hime',
+      nameZh: '神櫻御守',
+      nameEn: 'Token of Konohanasakuya-hime',
+      imagePath: 'assets/img/guardian/token/konohanasakuya_hime_token.png',
+      description: '一枚帶有櫻花氣息的神靈信物，記錄你與木花咲耶姬的相遇。',
+    ),
+    '[item]guardian_summon_konohanasakuya_hime': InventoryItemDef(
+      id: '[item]guardian_summon_konohanasakuya_hime',
+      nameZh: '木花咲耶姬迎神契',
+      nameEn: 'Konohanasakuya-hime Summon Sigil',
+      imagePath: 'assets/img/guardian/summon/konohanasakuya_hime_summon.png',
+      description: '用來召喚守護神「木花咲耶姬」',
+    ),
+    '[item]guardian_token_caishen': InventoryItemDef(
+      id: '[item]guardian_token_caishen',
+      nameZh: '金錢母',
+      nameEn: 'Caishen Fortune Token',
+      imagePath: 'assets/img/guardian/token/caishen_token.png',
+      description: '一枚蘊含財神祝福的金錢母，象徵財源流轉、生生不息，記錄你與財神的相遇。',
+    ),
+
+    '[item]guardian_summon_caishen': InventoryItemDef(
+      id: '[item]guardian_summon_caishen',
+      nameZh: '財神迎神契',
+      nameEn: 'Caishen Summon Sigil',
+      imagePath: 'assets/img/guardian/summon/caishen_summon.png',
+      description: '用來迎請守護神「財神」。',
+    ),
+    '[item]guardian_token_apollo': InventoryItemDef(
+      id: '[item]guardian_token_apollo',
+      nameZh: '太陽徽章',
+      nameEn: 'Sun Emblem of Apollo',
+      imagePath: 'assets/img/guardian/token/apollo_token.png',
+      description: '一枚承載晨曦光輝的太陽徽章，象徵光明、希望與榮耀，記錄你與阿波羅的相遇。',
+    ),
+
+    '[item]guardian_summon_apollo': InventoryItemDef(
+      id: '[item]guardian_summon_apollo',
+      nameZh: '阿波羅迎神契',
+      nameEn: 'Apollo Summon Sigil',
+      imagePath: 'assets/img/guardian/summon/apollo_summon.png',
+      description: '用來迎請守護神「阿波羅」。',
+    ),
   };
 
   // 取得道具定義，若查無此道具則回傳預設未知物品

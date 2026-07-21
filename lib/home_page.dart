@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:near/screens/firmament_station_page.dart';
 import 'package:near/widgets/promo_carousel_widget.dart';
-import '../materials/app_colors.dart'; // 顏色統一從這裡來，詳見 design.md
+import '../materials/app_colors.dart';
+import '../materials/app_data.dart';
+import '../materials/guardian_info.dart'; // 顏色統一從這裡來，詳見 design.md
 import './screens/station_selection_page.dart'; // 確保路徑正確
 import './screens/home_drawer_page.dart';
 import 'screens/workshop_page.dart'; // 引入你的 Drawer 頁面
@@ -169,6 +174,12 @@ class HomePage extends StatelessWidget {
               ),
             ),
           ),
+
+          // 只顯示 guardian_list 中帶有 [selected] 前綴的守護神。
+          // 使用單一文件 listener；未裝備時不建立漂浮動畫。
+          const Positioned.fill(
+            child: IgnorePointer(child: _EquippedGuardianOverlay()),
+          ),
         ],
       ),
     );
@@ -177,6 +188,261 @@ class HomePage extends StatelessWidget {
 
 /// 背景：細網格線 + 四角暗角
 /// 網格線刻意用 bodyText 的科技灰藍調，不額外定義新色碼。
+
+class _EquippedGuardianOverlay extends StatelessWidget {
+  const _EquippedGuardianOverlay();
+
+  static const String _selectedPrefix = '[selected]';
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null) return const SizedBox.shrink();
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('guardian')
+          .doc('guardian_list')
+          .snapshots(),
+      builder: (context, snapshot) {
+        final guardianIds = List<String>.from(
+          snapshot.data?.data()?['guardian_ids'] as List? ?? const <String>[],
+        );
+
+        String? selectedGuardianId;
+        for (final rawId in guardianIds) {
+          if (!rawId.startsWith(_selectedPrefix)) continue;
+
+          final id = rawId.substring(_selectedPrefix.length).trim();
+          if (id.isNotEmpty) {
+            selectedGuardianId = id;
+            break;
+          }
+        }
+
+        if (selectedGuardianId == null) {
+          return const SizedBox.shrink();
+        }
+
+        final guardian = GuardianDictionary.guardians[selectedGuardianId];
+        if (guardian == null) {
+          return const SizedBox.shrink();
+        }
+
+        return _FloatingGuardian(
+          key: ValueKey(selectedGuardianId),
+          assetPath: guardian.imagePath,
+        );
+      },
+    );
+  }
+}
+
+class _FloatingGuardian extends StatefulWidget {
+  final String assetPath;
+  final double size;
+
+  const _FloatingGuardian({
+    super.key,
+    required this.assetPath,
+    this.size = 120,
+  });
+
+  @override
+  State<_FloatingGuardian> createState() => _FloatingGuardianState();
+}
+
+class _FloatingGuardianState extends State<_FloatingGuardian>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final math.Random _random = math.Random();
+
+  late final AnimationController _controller;
+  Animation<Offset>? _positionAnimation;
+  Timer? _nextMoveTimer;
+
+  Size _availableSize = Size.zero;
+  Offset _currentPosition = const Offset(24, 180);
+  Offset _targetPosition = const Offset(24, 180);
+
+  bool _isMoving = false;
+  bool _facesRight = true;
+  bool _isAppActive = true;
+  bool _hasInitialPosition = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+
+    _controller = AnimationController(vsync: this)
+      ..addListener(() {
+        final animation = _positionAnimation;
+        if (!mounted || animation == null) return;
+
+        setState(() {
+          _currentPosition = animation.value;
+        });
+      })
+      ..addStatusListener((status) {
+        if (status != AnimationStatus.completed || !mounted) return;
+
+        _currentPosition = _targetPosition;
+        _isMoving = false;
+        _scheduleNextMove();
+      });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppActive = state == AppLifecycleState.resumed;
+
+    if (!_isAppActive) {
+      _nextMoveTimer?.cancel();
+      _controller.stop();
+      return;
+    }
+
+    if (!_isMoving) {
+      _scheduleNextMove(delay: const Duration(milliseconds: 500));
+    }
+  }
+
+  bool get _canAnimate {
+    if (!_isAppActive || !mounted) return false;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
+  void _initializePositionIfNeeded() {
+    if (_hasInitialPosition || _availableSize == Size.zero) return;
+
+    final maxX = math.max(0.0, _availableSize.width - widget.size);
+    final maxY = math.max(0.0, _availableSize.height - widget.size);
+
+    _currentPosition = Offset(maxX * 0.72, maxY * 0.35);
+    _targetPosition = _currentPosition;
+    _hasInitialPosition = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _scheduleNextMove(delay: const Duration(seconds: 1));
+      }
+    });
+  }
+
+  void _scheduleNextMove({Duration? delay}) {
+    _nextMoveTimer?.cancel();
+
+    _nextMoveTimer = Timer(
+      delay ?? Duration(milliseconds: 900 + _random.nextInt(2300)),
+      () {
+        if (!mounted) return;
+
+        if (!_canAnimate) {
+          _scheduleNextMove(delay: const Duration(milliseconds: 700));
+          return;
+        }
+
+        _startRandomMove();
+      },
+    );
+  }
+
+  void _startRandomMove() {
+    if (_availableSize == Size.zero || !_hasInitialPosition || _isMoving) {
+      return;
+    }
+
+    final maxX = math.max(0.0, _availableSize.width - widget.size);
+    final maxY = math.max(0.0, _availableSize.height - widget.size);
+    final minY = math.min(80.0, maxY);
+
+    final next = Offset(
+      _random.nextDouble() * maxX,
+      minY + _random.nextDouble() * math.max(0.0, maxY - minY),
+    );
+
+    final distance = (next - _currentPosition).distance;
+    if (distance < 48) {
+      _scheduleNextMove(delay: const Duration(milliseconds: 350));
+      return;
+    }
+
+    _facesRight = next.dx >= _currentPosition.dx;
+    _targetPosition = next;
+    _isMoving = true;
+
+    final durationMs = (distance * 11).clamp(1800, 4800).round();
+
+    _positionAnimation =
+        Tween<Offset>(begin: _currentPosition, end: _targetPosition).animate(
+          CurvedAnimation(parent: _controller, curve: Curves.easeInOutSine),
+        );
+
+    _controller
+      ..duration = Duration(milliseconds: durationMs)
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _nextMoveTimer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final nextSize = Size(constraints.maxWidth, constraints.maxHeight);
+
+        if (_availableSize != nextSize) {
+          _availableSize = nextSize;
+          _initializePositionIfNeeded();
+        }
+
+        return Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            Positioned(
+              left: _currentPosition.dx,
+              top: _currentPosition.dy,
+              width: widget.size,
+              height: widget.size,
+              child: RepaintBoundary(
+                child: AnimatedScale(
+                  duration: const Duration(milliseconds: 260),
+                  scale: _isMoving ? 1.0 : 0.96,
+                  curve: Curves.easeInOut,
+                  child: Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.diagonal3Values(
+                      _facesRight ? 1.0 : -1.0,
+                      1.0,
+                      1.0,
+                    ),
+                    child: Image.asset(
+                      widget.assetPath,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.medium,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _BackgroundGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {

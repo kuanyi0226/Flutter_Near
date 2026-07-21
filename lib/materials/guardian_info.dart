@@ -1,0 +1,93 @@
+// lib/materials/guardian_info.dart
+
+class GuardianInfo {
+  final String id;
+  final String nameZh;
+  final String nameEn;
+  final String description;
+  final String imagePath;
+  final List<String> voiceLines;
+
+  const GuardianInfo({
+    required this.id,
+    required this.nameZh,
+    required this.nameEn,
+    required this.description,
+    required this.imagePath,
+    required this.voiceLines,
+  });
+}
+
+class GuardianDictionary {
+  static const Map<String, GuardianInfo> guardians = {
+    'konohanasakuya_hime': GuardianInfo(
+      id: 'konohanasakuya_hime',
+      nameZh: '木花咲耶姬',
+      nameEn: 'Konohanasakuya-hime',
+      description: '象徵花開、生命短暫與重新開始的守護神。她不催促人們抓住每一刻，而是陪伴人們接受盛放與凋零都屬於生命的一部分。',
+      imagePath: 'assets/video/guardian/konohanasakuya_hime.webp',
+      voiceLines: [
+        '今日也辛苦了。來我身邊坐一會吧，櫻花不會催促你。',
+        '花期雖短，盛開過的心意卻不會消失。我會替你記得。',
+        '別害怕改變。山上的雪終會融去，新的花也會再次綻放。',
+        '你不需要一直堅強。偶爾像花瓣一樣，隨風休息也很好。',
+        '傳說我在一夜之間讓櫻花盛開……但你的步伐，可以慢慢來。',
+        '今天若沒有發生好事，那就由我陪你，把這一天溫柔地走完。',
+        '把煩惱交給風吧。我會讓它穿過櫻枝，不再那麼沉重。',
+        '你送出去的善意，就像春日的花粉，會在看不見的地方悄悄生根。',
+        '我會守在這裡。無論你回來得多晚，櫻枝都會為你留一個位置。',
+        '願你不只在盛開時喜歡自己，也能擁抱尚未綻放的模樣。',
+      ],
+    ),
+    'caishen': GuardianInfo(
+      id: 'caishen',
+      nameZh: '財神',
+      nameEn: 'Caishen',
+      description:
+          '象徵財富、機會、慷慨與踏實積累的守護神。他不承諾一夕致富，而是鼓勵人們珍惜手中的資源、勇敢把握機會，並相信善意與努力終會帶來豐盛的回報。',
+      imagePath: 'assets/video/guardian/caishen.webp',
+      voiceLines: [
+        '哈哈哈！今日辛苦啦。先把眉頭鬆開，好運才找得到入口。',
+        '真正的財富，不只是口袋裡有多少，而是你仍願意把溫暖分給多少人。',
+        '別嫌手中的收穫太小。金山銀山，也都是從第一枚銅錢開始堆起的。',
+        '機會來時要勇敢伸手，但伸手之前，也別忘了先站穩自己的腳步。',
+        '恭喜發財！',
+        '錢財有進有出，就像河水流動。懂得珍惜，也懂得分享，才能長久豐盛。',
+        '今天沒有賺到什麼也無妨。你累積的經驗，往後都會替你生利息。',
+        '莫急，莫慌。越是重要的收穫，越需要時間慢慢釀成。',
+        '你願意認真生活的模樣，本身就是一筆旁人奪不走的財富。',
+        '哈哈哈！抬起頭來吧。願你有錢可用、有路可走，也有人與你共享喜悅。',
+      ],
+    ),
+    'apollo': GuardianInfo(
+      id: 'apollo',
+      nameZh: '阿波羅',
+      nameEn: 'Apollo',
+      description: '象徵光明與希望的太陽神。他以晨曦驅散黑夜，以琴聲安撫人心，提醒人們即使昨日留下遺憾，今日的太陽依然會再次升起。',
+      imagePath: 'assets/video/guardian/apollo.webp',
+      voiceLines: [
+        '抬起頭吧。太陽從不因昨日的陰影，而拒絕照亮今天。',
+        '每一段旋律都有停頓，但故事還沒有結束。',
+        '別急著責怪自己。晨光照耀萬物，也會平等地落在你身上。',
+        '傳說我的琴聲能使萬物平靜……希望今天，也能讓你的心安靜一些。',
+        '光明不是沒有黑夜，而是在黑夜之後，依然願意再次升起。',
+        '若前方的道路看不清，就讓我替你點亮下一步的方向。',
+        '每一次努力，都像太陽升起時的一道光。或許微弱，卻終將照亮遠方。',
+        '榮耀並非勝過他人，而是在跌倒之後，依然選擇向著光前進。',
+        '當你迷失時，就聽聽自己的心吧。真正的答案，往往藏在最平靜的旋律裡。',
+        '願晨曦常伴你左右，願你始終擁有追逐光明的勇氣。',
+      ],
+    ),
+  };
+
+  static GuardianInfo get(String id) {
+    final guardian = guardians[id];
+    if (guardian == null) {
+      throw ArgumentError.value(id, 'id', '找不到守護神定義');
+    }
+    return guardian;
+  }
+
+  static List<GuardianInfo> get all =>
+      List<GuardianInfo>.unmodifiable(guardians.values);
+}

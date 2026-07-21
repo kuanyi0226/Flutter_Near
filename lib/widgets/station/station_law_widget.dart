@@ -633,7 +633,7 @@ class _StationLawWidgetState extends State<StationLawWidget> {
           const SizedBox(height: 16),
           if (isVotingPhase) ...[
             Text(
-              '支持：$support　反對：$oppose　總投票：$totalVotes / 至少 ${StationLawService.minimumVotesToPass} 人',
+              '投票數：$totalVotes / 通過至少需 ${StationLawService.minimumVotesToPass} 人',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
             const SizedBox(height: 10),
