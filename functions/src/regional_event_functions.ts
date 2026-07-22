@@ -1,0 +1,527 @@
+import { createHash } from "node:crypto";
+import * as admin from "firebase-admin";
+import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { regionalEventLimits } from "./generated/regional_event_limits";
+
+if (!admin.apps.length) admin.initializeApp();
+const db = admin.firestore();
+
+const brokenSistrumItemId = "[material]broken_sistrum";
+const bastetContractItemId = "[item]guardian_summon_bastet";
+const bastetShopItemId = "bastet_invocation_contract";
+
+type ParticipationMode = "daily_once" | "unlimited";
+type RegionalEventTemplateConfig = {
+  templateId: string;
+  eventType: string;
+  guardianId: string;
+  occurrencePercent: number;
+  completionScore: number;
+  coinReward: number;
+  dropItemId: string;
+  dropPercent: number;
+  participationMode: ParticipationMode;
+  availabilityMode: "recurring" | "scheduled";
+};
+
+const regionalEventTemplates: readonly RegionalEventTemplateConfig[] = [{
+  templateId: "bastet_stardust_rat_disaster",
+  eventType: "regional_disaster",
+  guardianId: "bastet",
+  occurrencePercent: regionalEventLimits.bastetOccurrencePercent,
+  completionScore: regionalEventLimits.bastetCompletionScore,
+  coinReward: regionalEventLimits.bastetCoinReward,
+  dropItemId: brokenSistrumItemId,
+  dropPercent: regionalEventLimits.bastetDropPercent,
+  participationMode: regionalEventLimits.bastetDailyCompletionLimit === 0 ?
+    "unlimited" : "daily_once",
+  availabilityMode: "recurring",
+}];
+
+const regionalEventShopItems = [{
+  shopItemId: bastetShopItemId,
+  costItemId: brokenSistrumItemId,
+  costAmount: regionalEventLimits.bastetContractCost,
+  rewardItemId: bastetContractItemId,
+  rewardAmount: 1,
+  unique: regionalEventLimits.bastetContractExchangeLimit === 1,
+}] as const;
+
+const regionalEventInventoryItemIds = [...new Set([
+  ...regionalEventTemplates.map((template) => template.dropItemId),
+  ...regionalEventShopItems.flatMap((item) => [
+    item.costItemId,
+    item.rewardItemId,
+  ]),
+])];
+
+function requireAuthUid(auth: {uid: string} | undefined): string {
+  if (!auth?.uid) throw new HttpsError("unauthenticated", "請先登入。");
+  return auth.uid;
+}
+
+function requireShortId(value: unknown, field: string): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,120}$/.test(value)) {
+    throw new HttpsError("invalid-argument", `${field} 不合法。`);
+  }
+  return value;
+}
+
+function requireEventId(value: unknown): string {
+  if (typeof value !== "string" || value.length > 300 || value.includes("/")) {
+    throw new HttpsError("invalid-argument", "eventId 不合法。");
+  }
+  return value;
+}
+
+function requireAttemptId(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{8,120}$/.test(value)) {
+    throw new HttpsError("invalid-argument", "attemptId 不合法。");
+  }
+  return value;
+}
+
+function safeObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ?
+    {...value as Record<string, unknown>} : {};
+}
+
+function safeCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ?
+    Math.max(0, Math.floor(value)) : 0;
+}
+
+function safeInventory(value: unknown): Record<string, number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter((entry): entry is [string, number] =>
+        typeof entry[1] === "number" && Number.isFinite(entry[1]))
+      .map(([key, count]) => [key, Math.max(0, Math.floor(count))]),
+  );
+}
+
+function templateForId(templateId: string): RegionalEventTemplateConfig | undefined {
+  return regionalEventTemplates.find((template) => template.templateId === templateId);
+}
+
+function taipeiDateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function stablePercent(seed: string): number {
+  return createHash("sha256").update(seed).digest().readUInt32BE(0) % 100;
+}
+
+function eventDayBounds(dateKey: string): {
+  startsAt: admin.firestore.Timestamp;
+  endsAt: admin.firestore.Timestamp;
+} {
+  const startsAtMs = Date.parse(`${dateKey}T00:00:00+08:00`);
+  return {
+    startsAt: admin.firestore.Timestamp.fromMillis(startsAtMs),
+    endsAt: admin.firestore.Timestamp.fromMillis(startsAtMs + 86400000),
+  };
+}
+
+function instanceId(dateKey: string, stationId: string, templateId: string): string {
+  return `${dateKey}_${stationId}_${templateId}`;
+}
+
+function stationEventData(
+  stationId: string,
+  template: RegionalEventTemplateConfig,
+  dateKey: string,
+  now: admin.firestore.Timestamp,
+): Record<string, unknown> {
+  const occurrenceRoll = stablePercent(`${dateKey}|${stationId}|${template.templateId}`);
+  const bounds = eventDayBounds(dateKey);
+  return {
+    eventId: template.templateId,
+    instanceId: instanceId(dateKey, stationId, template.templateId),
+    stationId,
+    templateId: template.templateId,
+    eventType: template.eventType,
+    guardianId: template.guardianId,
+    availabilityMode: template.availabilityMode,
+    participationMode: template.participationMode,
+    dateKey,
+    isOpen: occurrenceRoll < template.occurrencePercent,
+    occurrenceRoll,
+    startsAt: bounds.startsAt,
+    endsAt: bounds.endsAt,
+    updatedAt: now,
+  };
+}
+
+function compactState(source: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const field of [
+    "eventId",
+    "stationId",
+    "status",
+    "currentAttemptId",
+    "lastCompletedAttemptId",
+  ]) {
+    if (typeof source[field] === "string") result[field] = source[field];
+  }
+  for (const field of ["startedAt", "completedAt"]) {
+    if (source[field] instanceof admin.firestore.Timestamp) result[field] = source[field];
+  }
+  for (const field of ["lastScore", "awardedCoins"]) {
+    if (typeof source[field] === "number") result[field] = safeCount(source[field]);
+  }
+  if (typeof source.receivedDrop === "boolean") {
+    result.receivedDrop = source.receivedDrop;
+  }
+  return result;
+}
+
+/**
+ * schemaVersion 3 只保留每個模板目前的 attempt 或完成結果。讀取時兼容
+ * schemaVersion 2，下一次 begin/complete 會覆寫成精簡格式。
+ */
+function normalizedDailyStates(data: Record<string, unknown>): Record<string, unknown> {
+  const states: Record<string, unknown> = {};
+  const rawEvents = safeObject(data.events);
+  for (const [key, value] of Object.entries(rawEvents)) {
+    const state = safeObject(value);
+    const templateId = templateForId(key) ? key :
+      (typeof state.templateId === "string" ? state.templateId : "");
+    if (templateForId(templateId)) states[templateId] = compactState(state);
+  }
+  const limitedTemplates = safeObject(data.limitedTemplates);
+  for (const [templateId, value] of Object.entries(limitedTemplates)) {
+    if (!templateForId(templateId)) continue;
+    const legacy = safeObject(value);
+    if (legacy.status !== "completed") continue;
+    states[templateId] = {
+      ...safeObject(states[templateId]),
+      eventId: typeof legacy.eventId === "string" ? legacy.eventId : data.eventId,
+      status: "completed",
+      completedAt: legacy.completedAt ?? data.completedAt,
+      awardedCoins: data.awardedCoins,
+      receivedDrop: data.receivedDrop,
+    };
+  }
+  if (data.completed === true) {
+    const templateId = typeof data.templateId === "string" ?
+      data.templateId : regionalEventTemplates[0]?.templateId;
+    if (templateId && templateForId(templateId)) {
+      states[templateId] = {
+        ...safeObject(states[templateId]),
+        eventId: data.eventId,
+        stationId: data.stationId,
+        status: "completed",
+        completedAt: data.completedAt,
+        awardedCoins: data.awardedCoins,
+        receivedDrop: data.receivedDrop,
+      };
+    }
+  }
+  return states;
+}
+
+function dailyDocument(
+  dateKey: string,
+  states: Record<string, unknown>,
+  now: admin.firestore.Timestamp,
+): Record<string, unknown> {
+  return {schemaVersion: 3, dateKey, events: states, updatedAt: now};
+}
+
+function resolveIdentity(
+  data: Record<string, unknown> | undefined,
+  requestedEventId: string,
+  now: admin.firestore.Timestamp,
+): {
+  stationId: string;
+  templateId: string;
+  template: RegionalEventTemplateConfig;
+  dateKey: string;
+} {
+  let templateId = typeof data?.templateId === "string" ? data.templateId : "";
+  if (!templateId) {
+    templateId = regionalEventTemplates
+      .map((template) => template.templateId)
+      .find((candidate) => requestedEventId.endsWith(`_${candidate}`)) ?? "";
+  }
+  const template = templateForId(templateId);
+  if (!template) throw new HttpsError("invalid-argument", "templateId 不合法。");
+  const dateKey = requestedEventId.substring(0, 10);
+  const suffix = `_${templateId}`;
+  const parsedStationId = requestedEventId.substring(11, requestedEventId.length - suffix.length);
+  const stationId = typeof data?.stationId === "string" ? data.stationId : parsedStationId;
+  requireShortId(stationId, "stationId");
+  if (
+    dateKey !== taipeiDateKey(now.toDate()) ||
+    requestedEventId !== instanceId(dateKey, stationId, templateId)
+  ) {
+    throw new HttpsError("failed-precondition", "事件日期或站點已改變，請重新整理。");
+  }
+  return {stationId, templateId, template, dateKey};
+}
+
+function assertOpenEvent(
+  source: Record<string, unknown>,
+  identity: ReturnType<typeof resolveIdentity>,
+  now: admin.firestore.Timestamp,
+): void {
+  const startsAt = source.startsAt;
+  const endsAt = source.endsAt;
+  if (
+    source.dateKey !== identity.dateKey ||
+    source.templateId !== identity.templateId ||
+    source.stationId !== identity.stationId ||
+    source.instanceId !== instanceId(
+      identity.dateKey,
+      identity.stationId,
+      identity.templateId,
+    ) ||
+    source.isOpen !== true ||
+    !(startsAt instanceof admin.firestore.Timestamp) ||
+    !(endsAt instanceof admin.firestore.Timestamp) ||
+    startsAt.toMillis() > now.toMillis() ||
+    endsAt.toMillis() <= now.toMillis()
+  ) {
+    throw new HttpsError("failed-precondition", "事件今日未開啟或已結束。");
+  }
+}
+
+export const getRegionalEventOverview = onCall(async (request) => {
+  const uid = requireAuthUid(request.auth ?? undefined);
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const now = admin.firestore.Timestamp.now();
+  const dateKey = taipeiDateKey(now.toDate());
+  const userRef = db.collection("users").doc(uid);
+  const dailyRef = userRef.collection("regional_event_daily").doc(dateKey);
+  const eventRefs = regionalEventTemplates.map((template) =>
+    db.collection("stations").doc(stationId).collection("events")
+      .doc(`${dateKey}_${template.templateId}`));
+
+  return db.runTransaction(async (transaction) => {
+    const snapshots = await transaction.getAll(userRef, dailyRef, ...eventRefs);
+    const userSnapshot = snapshots[0];
+    const dailySnapshot = snapshots[1];
+    if (!userSnapshot.exists) throw new HttpsError("not-found", "找不到使用者資料。");
+    const inventory = safeInventory(userSnapshot.data()?.inventory);
+    const dailyData = dailySnapshot.data() ?? {};
+    const states = normalizedDailyStates(dailyData);
+    const responseStates: Record<string, unknown> = {};
+    const events: Record<string, unknown>[] = [];
+
+    regionalEventTemplates.forEach((template, index) => {
+      const eventSnapshot = snapshots[index + 2];
+      const generated = stationEventData(stationId, template, dateKey, now);
+      const stored = eventSnapshot.data() ?? {};
+      const source = eventSnapshot.exists ? stored : generated;
+      if (!eventSnapshot.exists) {
+        transaction.create(eventRefs[index], generated);
+      }
+      if (source.isOpen !== true) return;
+      const eventId = instanceId(dateKey, stationId, template.templateId);
+      const startsAt = source.startsAt instanceof admin.firestore.Timestamp ?
+        source.startsAt : generated.startsAt as admin.firestore.Timestamp;
+      const endsAt = source.endsAt instanceof admin.firestore.Timestamp ?
+        source.endsAt : generated.endsAt as admin.firestore.Timestamp;
+      events.push({
+        eventId,
+        stationId,
+        dateKey,
+        templateId: template.templateId,
+        availabilityMode: template.availabilityMode,
+        status: now.toMillis() < startsAt.toMillis() ? "upcoming" :
+          now.toMillis() >= endsAt.toMillis() ? "expired" : "active",
+        startsAtMs: startsAt.toMillis(),
+        endsAtMs: endsAt.toMillis(),
+        updatedAtMs: source.updatedAt instanceof admin.firestore.Timestamp ?
+          source.updatedAt.toMillis() : now.toMillis(),
+      });
+      const state = safeObject(states[template.templateId]);
+      if (Object.keys(state).length > 0) {
+        responseStates[eventId] = {
+          ...state,
+          eventId,
+          templateId: template.templateId,
+          attemptCount: state.status === "in_progress" || state.status === "completed" ? 1 : 0,
+          completionCount: state.status === "completed" ? 1 : 0,
+        };
+      }
+    });
+
+    const completedEntries = regionalEventTemplates
+      .map((template) => ({template, state: safeObject(states[template.templateId])}))
+      .filter(({template, state}) =>
+        template.participationMode === "daily_once" && state.status === "completed");
+    return {
+      dateKey,
+      event: events[0] ?? null,
+      events,
+      dailyCompleted: completedEntries.length > 0,
+      completedEventId: completedEntries
+        .map(({state}) => state.eventId)
+        .find((value): value is string => typeof value === "string") ?? null,
+      hasParticipatedToday: Object.keys(states).length > 0,
+      eventStates: responseStates,
+      inventoryCounts: Object.fromEntries(
+        regionalEventInventoryItemIds.map((itemId) => [itemId, inventory[itemId] ?? 0]),
+      ),
+      brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
+      ownsBastetContract: (inventory[bastetContractItemId] ?? 0) > 0,
+    };
+  });
+});
+
+export const beginRegionalEvent = onCall(async (request) => {
+  const uid = requireAuthUid(request.auth ?? undefined);
+  const eventId = requireEventId(request.data?.eventId);
+  const attemptId = requireAttemptId(request.data?.attemptId);
+  const now = admin.firestore.Timestamp.now();
+  const identity = resolveIdentity(request.data, eventId, now);
+  const userRef = db.collection("users").doc(uid);
+  const dailyRef = userRef.collection("regional_event_daily").doc(identity.dateKey);
+  const eventRef = db.collection("stations").doc(identity.stationId)
+    .collection("events").doc(`${identity.dateKey}_${identity.templateId}`);
+
+  return db.runTransaction(async (transaction) => {
+    const [eventSnapshot, dailySnapshot] = await transaction.getAll(eventRef, dailyRef);
+    if (!eventSnapshot.exists) throw new HttpsError("not-found", "找不到站點事件資料。");
+    assertOpenEvent(eventSnapshot.data() ?? {}, identity, now);
+    const states = normalizedDailyStates(dailySnapshot.data() ?? {});
+    const previous = safeObject(states[identity.templateId]);
+    if (
+      identity.template.participationMode === "daily_once" &&
+      previous.status === "completed"
+    ) {
+      throw new HttpsError("failed-precondition", "今天已完成這項每日事件。");
+    }
+    if (previous.currentAttemptId === attemptId) {
+      return {attemptId, alreadyStarted: true};
+    }
+    states[identity.templateId] = {
+      eventId,
+      stationId: identity.stationId,
+      status: "in_progress",
+      currentAttemptId: attemptId,
+      startedAt: now,
+    };
+    transaction.set(dailyRef, dailyDocument(identity.dateKey, states, now));
+    return {attemptId, alreadyStarted: false};
+  });
+});
+
+export const completeRegionalEvent = onCall(async (request) => {
+  const uid = requireAuthUid(request.auth ?? undefined);
+  const eventId = requireEventId(request.data?.eventId);
+  const attemptId = requireAttemptId(request.data?.attemptId);
+  const performanceScore = request.data?.performanceScore;
+  if (!Number.isInteger(performanceScore) || performanceScore < 0 || performanceScore > 100) {
+    throw new HttpsError("invalid-argument", "performanceScore 不合法。");
+  }
+  const now = admin.firestore.Timestamp.now();
+  const identity = resolveIdentity(request.data, eventId, now);
+  const userRef = db.collection("users").doc(uid);
+  const dailyRef = userRef.collection("regional_event_daily").doc(identity.dateKey);
+  const eventRef = db.collection("stations").doc(identity.stationId)
+    .collection("events").doc(`${identity.dateKey}_${identity.templateId}`);
+
+  return db.runTransaction(async (transaction) => {
+    const [eventSnapshot, userSnapshot, dailySnapshot] = await transaction.getAll(
+      eventRef,
+      userRef,
+      dailyRef,
+    );
+    if (!eventSnapshot.exists) throw new HttpsError("not-found", "找不到站點事件資料。");
+    if (!userSnapshot.exists) throw new HttpsError("not-found", "找不到使用者資料。");
+    assertOpenEvent(eventSnapshot.data() ?? {}, identity, now);
+    const inventory = safeInventory(userSnapshot.data()?.inventory);
+    const currentCoins = safeCount(userSnapshot.data()?.coin);
+    const states = normalizedDailyStates(dailySnapshot.data() ?? {});
+    const state = safeObject(states[identity.templateId]);
+
+    if (
+      state.status === "completed" &&
+      (state.lastCompletedAttemptId === attemptId ||
+        identity.template.participationMode === "daily_once")
+    ) {
+      return {
+        remainingCoins: currentCoins,
+        awardedCoins: safeCount(state.awardedCoins) || identity.template.coinReward,
+        receivedDrop: state.receivedDrop === true,
+        brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
+        alreadyCompleted: true,
+      };
+    }
+    if (state.currentAttemptId !== attemptId) {
+      throw new HttpsError("failed-precondition", "這次事件嘗試已失效，請重新進入。");
+    }
+    if (performanceScore < identity.template.completionScore) {
+      throw new HttpsError("failed-precondition", "微光仍不穩定，可以再試一次。");
+    }
+
+    const receivedDrop = stablePercent(
+      `drop|${uid}|${eventId}|${attemptId}|${identity.template.dropItemId}`,
+    ) < identity.template.dropPercent;
+    const newCoins = currentCoins + identity.template.coinReward;
+    if (receivedDrop) {
+      inventory[identity.template.dropItemId] =
+        (inventory[identity.template.dropItemId] ?? 0) + 1;
+    }
+    states[identity.templateId] = {
+      eventId,
+      stationId: identity.stationId,
+      status: "completed",
+      lastCompletedAttemptId: attemptId,
+      completedAt: now,
+      lastScore: performanceScore,
+      awardedCoins: identity.template.coinReward,
+      receivedDrop,
+    };
+    transaction.set(userRef, {coin: newCoins, inventory}, {merge: true});
+    transaction.set(dailyRef, dailyDocument(identity.dateKey, states, now));
+    return {
+      remainingCoins: newCoins,
+      awardedCoins: identity.template.coinReward,
+      receivedDrop,
+      brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
+      alreadyCompleted: false,
+    };
+  });
+});
+
+export const exchangeRegionalEventShopItem = onCall(async (request) => {
+  const uid = requireAuthUid(request.auth ?? undefined);
+  const shopItemId = requireShortId(request.data?.shopItemId, "shopItemId");
+  const shopItem = regionalEventShopItems.find((item) => item.shopItemId === shopItemId);
+  if (!shopItem) throw new HttpsError("invalid-argument", "不是有效的事件兌換品。");
+  const userRef = db.collection("users").doc(uid);
+  return db.runTransaction(async (transaction) => {
+    const userSnapshot = await transaction.get(userRef);
+    if (!userSnapshot.exists) throw new HttpsError("not-found", "找不到使用者資料。");
+    const inventory = safeInventory(userSnapshot.data()?.inventory);
+    if (shopItem.unique && (inventory[shopItem.rewardItemId] ?? 0) > 0) {
+      throw new HttpsError("already-exists", "已持有這項限定物品。");
+    }
+    if ((inventory[shopItem.costItemId] ?? 0) < shopItem.costAmount) {
+      throw new HttpsError("resource-exhausted", "事件兌換素材不足。");
+    }
+    inventory[shopItem.costItemId] -= shopItem.costAmount;
+    inventory[shopItem.rewardItemId] =
+      (inventory[shopItem.rewardItemId] ?? 0) + shopItem.rewardAmount;
+    transaction.set(userRef, {inventory}, {merge: true});
+    return {
+      brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
+      ownsBastetContract: (inventory[bastetContractItemId] ?? 0) > 0,
+      inventoryCounts: Object.fromEntries(
+        regionalEventInventoryItemIds.map((itemId) => [itemId, inventory[itemId] ?? 0]),
+      ),
+    };
+  });
+});

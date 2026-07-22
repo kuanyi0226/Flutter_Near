@@ -72,6 +72,13 @@ class InventoryDictionary {
       description:
           '重複的英靈記憶殘片在英靈殿中彼此重疊後，凝結成的微弱迴響。它不再保有完整的記憶內容，只留下情感、執念與曾經存在過的證明。將其握在手中時，偶爾能聽見來自遙遠歲月的模糊低語。',
     ),
+    '[material]broken_sistrum': InventoryItemDef(
+      id: '[material]broken_sistrum',
+      nameZh: '破碎的叉鈴',
+      nameEn: 'Broken Sistrum',
+      imagePath: 'assets/img/collections/materials/broken_sistrum.png',
+      description: '在對抗星塵鼠災後留下的古老叉鈴碎片。殘缺金屬仍保存著芭絲特安撫躁動星塵的微弱節奏。可於區域事件商店合成芭絲特迎神契',
+    ),
     '[item]resonance_proposal': InventoryItemDef(
       id: '[item]resonance_proposal',
       nameZh: '共鳴議案',
@@ -136,6 +143,21 @@ class InventoryDictionary {
       nameEn: 'Apollo Summon Sigil',
       imagePath: 'assets/img/guardian/summon/apollo_summon.png',
       description: '用來迎請守護神「阿波羅」。',
+    ),
+    '[item]guardian_token_bastet': InventoryItemDef(
+      id: '[item]guardian_token_bastet',
+      nameZh: '芭絲特靈鈴',
+      nameEn: 'Sacred Bell of Bastet',
+      imagePath: 'assets/img/guardian/token/bastet_token.png',
+      description: '一枚承載芭絲特祝福的靈鈴，象徵平安、歸來與靜夜守護，記錄你與芭絲特的相遇。',
+    ),
+
+    '[item]guardian_summon_bastet': InventoryItemDef(
+      id: '[item]guardian_summon_bastet',
+      nameZh: '芭絲特迎神契',
+      nameEn: 'Bastet Summon Sigil',
+      imagePath: 'assets/img/guardian/summon/bastet_summon.png',
+      description: '用來迎請守護神「芭絲特」。',
     ),
   };
 

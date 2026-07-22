@@ -1,0 +1,928 @@
+import 'package:flutter/material.dart';
+
+import '../classes/station.dart';
+import '../materials/app_colors.dart';
+import '../materials/guardian_info.dart';
+import 'regional_event_game_page.dart';
+import 'regional_event_models.dart';
+import 'regional_event_service.dart';
+
+class RegionalEventPage extends StatefulWidget {
+  final Station station;
+
+  const RegionalEventPage({super.key, required this.station});
+
+  @override
+  State<RegionalEventPage> createState() => _RegionalEventPageState();
+}
+
+class _RegionalEventPageState extends State<RegionalEventPage> {
+  late final RegionalEventService _service;
+  late Future<RegionalEventOverview> _overviewFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _service = RegionalEventService(stationId: widget.station.id);
+    _overviewFuture = _service.loadOverview();
+  }
+
+  void _refresh() {
+    setState(() {
+      _overviewFuture = _service.loadOverview(force: true);
+    });
+  }
+
+  Future<bool> _startEvent(
+    RegionalEventOverview overview,
+    RegionalEventInstance event,
+  ) async {
+    final definition =
+        RegionalEventCatalog.definitionFor(event.templateId) ??
+        RegionalEventCatalog.bastet;
+    if (event.status != RegionalEventStatus.active ||
+        (definition.participationMode ==
+                RegionalEventParticipationMode.dailyOnce &&
+            overview.isEventCompleted(event))) {
+      return false;
+    }
+    try {
+      await _service.beginEvent(event);
+      if (!mounted) return false;
+      final result = await Navigator.of(context)
+          .push<RegionalEventCompletionResult>(
+            MaterialPageRoute(
+              builder: (_) => RegionalEventGamePage(
+                event: event,
+                service: _service,
+                stationName: widget.station.nameZh,
+              ),
+            ),
+          );
+      if (result == null) {
+        _service.releaseLocalAttempt(event.eventId);
+      }
+      if (!mounted) return result != null;
+      if (result != null) {
+        _refresh();
+      }
+      return result != null;
+    } on RegionalEventException catch (error) {
+      if (!mounted) return false;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+      return false;
+    }
+  }
+
+  Future<void> _openEventDetails(
+    RegionalEventOverview overview,
+    RegionalEventInstance event,
+  ) async {
+    final definition =
+        RegionalEventCatalog.definitionFor(event.templateId) ??
+        RegionalEventCatalog.bastet;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _RegionalEventDetailPage(
+          overview: overview,
+          event: event,
+          definition: definition,
+          onStart: () => _startEvent(overview, event),
+          onStory: () => _showStory(definition),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showStory(RegionalEventDefinition definition) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: const Color(0xFF1C1A19),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 620),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  definition.storyTitle,
+                  style: const TextStyle(
+                    color: Color(0xFFE3C581),
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                for (final section in definition.story) ...[
+                  Text(
+                    section.title,
+                    style: const TextStyle(
+                      color: Color(0xFFD8BC7C),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    section.body,
+                    style: const TextStyle(
+                      color: AppColors.bodyText,
+                      height: 1.65,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                const Divider(color: Colors.white12),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('收起紀錄'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showShop(
+    RegionalEventOverview overview,
+    RegionalEventShopItemDefinition item,
+  ) async {
+    var current = overview;
+    var isBusy = false;
+    final updated = await showModalBottomSheet<RegionalEventOverview>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF1A1817),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final costCount = current.inventoryCount(item.costItemId);
+          final ownsUniqueReward =
+              item.unique && current.inventoryCount(item.rewardItemId) > 0;
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.rewardName,
+                    style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF24211F),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0x335DCBC5)),
+                    ),
+                    child: Row(
+                      children: [
+                        _InventoryAssetImage(
+                          asset: item.rewardAsset,
+                          width: 82,
+                          height: 82,
+                          borderRadius: 12,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.rewardName,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                '需要 ${item.costAmount} 枚${item.costName}',
+                                style: const TextStyle(
+                                  color: Color(0xFFE0C17C),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                item.description,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF8E8981),
+                                  fontSize: 11,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed:
+                          ownsUniqueReward ||
+                              costCount < item.costAmount ||
+                              isBusy
+                          ? null
+                          : () async {
+                              setSheetState(() => isBusy = true);
+                              try {
+                                current = await _service.exchangeShopItem(item);
+                                if (sheetContext.mounted) {
+                                  Navigator.pop(sheetContext, current);
+                                }
+                              } on RegionalEventException catch (error) {
+                                if (!sheetContext.mounted) return;
+                                ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                  SnackBar(content: Text(error.message)),
+                                );
+                                setSheetState(() => isBusy = false);
+                              }
+                            },
+                      child: Text(
+                        ownsUniqueReward
+                            ? '已持有迎神契'
+                            : costCount < item.costAmount
+                            ? '素材不足'
+                            : '交換迎神契',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || updated == null) return;
+    setState(() => _overviewFuture = Future.value(updated));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('${item.rewardName}已放入背包。')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.backgroundDark,
+      appBar: AppBar(
+        backgroundColor: AppColors.backgroundDark,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('區域事件'),
+            Text(
+              widget.station.nameZh,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppColors.bodyText, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+      body: FutureBuilder<RegionalEventOverview>(
+        future: _overviewFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return _ErrorState(
+              message: snapshot.error.toString(),
+              onRetry: _refresh,
+            );
+          }
+          final overview = snapshot.data!;
+          final events = overview.availableEvents;
+          return RefreshIndicator(
+            onRefresh: () async {
+              _refresh();
+              await _overviewFuture;
+            },
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              children: [
+                _SectionHeader(
+                  title: '目前事件',
+                  subtitle: '${events.length} 個可回應訊號',
+                  icon: Icons.radar_rounded,
+                ),
+                const SizedBox(height: 10),
+                if (events.isEmpty)
+                  const _NoEventCard()
+                else
+                  for (final event in events) ...[
+                    _EventListTile(
+                      event: event,
+                      overview: overview,
+                      definition:
+                          RegionalEventCatalog.definitionFor(
+                            event.templateId,
+                          ) ??
+                          RegionalEventCatalog.bastet,
+                      onTap: () => _openEventDetails(overview, event),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                const SizedBox(height: 14),
+                const _SectionHeader(
+                  title: '事件商店',
+                  subtitle: '兌換限定物品',
+                  icon: Icons.auto_awesome_mosaic_outlined,
+                ),
+                const SizedBox(height: 10),
+                for (final item in RegionalEventCatalog.shopItems) ...[
+                  _ShopItemCard(
+                    item: item,
+                    onOpen: () => _showShop(overview, item),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _RegionalEventDetailPage extends StatefulWidget {
+  final RegionalEventOverview overview;
+  final RegionalEventInstance event;
+  final RegionalEventDefinition definition;
+  final Future<bool> Function() onStart;
+  final VoidCallback onStory;
+
+  const _RegionalEventDetailPage({
+    required this.overview,
+    required this.event,
+    required this.definition,
+    required this.onStart,
+    required this.onStory,
+  });
+
+  @override
+  State<_RegionalEventDetailPage> createState() =>
+      _RegionalEventDetailPageState();
+}
+
+class _RegionalEventDetailPageState extends State<_RegionalEventDetailPage> {
+  bool _isStarting = false;
+
+  Future<void> _start() async {
+    if (_isStarting) return;
+    setState(() => _isStarting = true);
+    final completed = await widget.onStart();
+    if (!mounted) return;
+    setState(() => _isStarting = false);
+    if (completed) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.backgroundDark,
+      appBar: AppBar(
+        backgroundColor: AppColors.backgroundDark,
+        title: Text(
+          widget.definition.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+          children: [
+            _EventCatalogCard(
+              event: widget.event,
+              overview: widget.overview,
+              definition: widget.definition,
+              isStarting: _isStarting,
+              onStart: _start,
+              onStory: widget.onStory,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EventListTile extends StatelessWidget {
+  final RegionalEventInstance event;
+  final RegionalEventOverview overview;
+  final RegionalEventDefinition definition;
+  final VoidCallback onTap;
+
+  const _EventListTile({
+    required this.event,
+    required this.overview,
+    required this.definition,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final completed =
+        definition.participationMode ==
+            RegionalEventParticipationMode.dailyOnce &&
+        overview.isEventCompleted(event);
+    final stateLabel = completed
+        ? '今日已完成'
+        : event.status == RegionalEventStatus.active
+        ? '剩餘 ${_remainingLabel(event.endsAt)}'
+        : '目前無法進入';
+    return _SurfaceCard(
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              _InventoryAssetImage(
+                asset: definition.backgroundAsset,
+                width: 72,
+                height: 72,
+                fit: BoxFit.cover,
+                borderRadius: 14,
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      definition.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      definition.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.bodyText,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      stateLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: completed
+                            ? const Color(0xFF9AA39F)
+                            : const Color(0xFF73C9C4),
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 17,
+                color: AppColors.bodyText,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _remainingLabel(DateTime endAt) {
+    final remaining = endAt.difference(DateTime.now());
+    if (remaining.isNegative) return '已結束';
+    return '${remaining.inHours}時 ${remaining.inMinutes.remainder(60)}分';
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+
+  const _SectionHeader({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: const Color(0xFF202827),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: const Color(0xFF6ACAC4), size: 20),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: const TextStyle(color: AppColors.bodyText, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EventTag extends StatelessWidget {
+  final String text;
+
+  const _EventTag({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xCC171A19),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0x335ACBC5)),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(color: Color(0xFFB8D9D5), fontSize: 10),
+      ),
+    );
+  }
+}
+
+class _EventCatalogCard extends StatelessWidget {
+  final RegionalEventInstance event;
+  final RegionalEventOverview overview;
+  final RegionalEventDefinition definition;
+  final bool isStarting;
+  final VoidCallback onStart;
+  final VoidCallback onStory;
+
+  const _EventCatalogCard({
+    required this.event,
+    required this.overview,
+    required this.definition,
+    required this.isStarting,
+    required this.onStart,
+    required this.onStory,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final completed =
+        definition.participationMode ==
+            RegionalEventParticipationMode.dailyOnce &&
+        overview.isEventCompleted(event);
+    final guardian = GuardianDictionary.get(definition.guardianId);
+    final state = overview.eventStates[event.eventId];
+    return _SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(15),
+            child: SizedBox(
+              height: 154,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _InventoryAssetImage(
+                    asset: definition.backgroundAsset,
+                    width: double.infinity,
+                    height: double.infinity,
+                    fit: BoxFit.cover,
+                  ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x22000000), Color(0xE9131413)],
+                      ),
+                    ),
+                  ),
+                  Positioned(left: 12, top: 11, child: _EventTag(text: '區域事件')),
+                  Positioned(
+                    left: 14,
+                    right: 14,
+                    bottom: 12,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          definition.title,
+                          style: const TextStyle(
+                            fontSize: 23,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          '${guardian.nameZh} · ${definition.subtitle}',
+                          style: const TextStyle(
+                            color: Color(0xFFE0C17C),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            definition.description,
+            style: const TextStyle(color: AppColors.bodyText, height: 1.45),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _EventTag(
+                text:
+                    definition.participationMode ==
+                        RegionalEventParticipationMode.dailyOnce
+                    ? '每日限完成一次'
+                    : '可重複參與',
+              ),
+              _EventTag(text: '剩餘 ${_remainingLabel(event.endsAt)}'),
+              if (state != null && state.attemptCount > 0)
+                _EventTag(text: '今日已嘗試 ${state.attemptCount} 次'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _EventRewardLine(definition: definition),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: onStory,
+                icon: const Icon(Icons.menu_book_outlined),
+                label: const Text('事件紀錄'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: completed || isStarting ? null : onStart,
+                  icon: isStarting
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(completed ? Icons.check : Icons.pets),
+                  label: Text(completed ? '今日已完成' : '進入事件'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _remainingLabel(DateTime endAt) {
+    final remaining = endAt.difference(DateTime.now());
+    if (remaining.isNegative) return '已結束';
+    return '${remaining.inHours}時 ${remaining.inMinutes.remainder(60)}分';
+  }
+}
+
+class _EventRewardLine extends StatelessWidget {
+  final RegionalEventDefinition definition;
+
+  const _EventRewardLine({required this.definition});
+
+  @override
+  Widget build(BuildContext context) {
+    final reward = RegionalEventCatalog.rewardFor(definition.templateId);
+    final drop = reward.primaryDrop;
+    return Row(
+      children: [
+        _InventoryAssetImage(
+          asset: drop.asset,
+          width: 45,
+          height: 45,
+          fit: BoxFit.cover,
+          borderRadius: 13,
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '獎勵：${reward.coinAmount} 枚站緣幣 · '
+                '有機率獲得${drop.name}',
+                style: const TextStyle(color: AppColors.bodyText, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ShopItemCard extends StatelessWidget {
+  final RegionalEventShopItemDefinition item;
+  final VoidCallback onOpen;
+
+  const _ShopItemCard({required this.item, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    return _SurfaceCard(
+      child: Row(
+        children: [
+          _InventoryAssetImage(
+            asset: item.rewardAsset,
+            width: 58,
+            height: 58,
+            borderRadius: 12,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.rewardName,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '需要 ${item.costAmount} 枚${item.costName}',
+                  style: const TextStyle(color: AppColors.bodyText),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: onOpen,
+            tooltip: '開啟交換',
+            icon: const Icon(Icons.arrow_forward_ios_rounded, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoEventCard extends StatelessWidget {
+  const _NoEventCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return const _SurfaceCard(
+      child: Text(
+        '這座站點今日的光精靈十分安穩。',
+        style: TextStyle(color: AppColors.bodyText, height: 1.5),
+      ),
+    );
+  }
+}
+
+class _ErrorState extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const _ErrorState({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.signal_wifi_connected_no_internet_4, size: 40),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: onRetry, child: const Text('重新接收')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SurfaceCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  const _SurfaceCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E1C1B),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _InventoryAssetImage extends StatelessWidget {
+  final String asset;
+  final double width;
+  final double height;
+  final BoxFit fit;
+  final double borderRadius;
+
+  const _InventoryAssetImage({
+    required this.asset,
+    required this.width,
+    required this.height,
+    this.fit = BoxFit.contain,
+    this.borderRadius = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Image.asset(
+          asset,
+          fit: fit,
+          errorBuilder: (context, error, stackTrace) => ColoredBox(
+            color: const Color(0xFF272422),
+            child: const Center(
+              child: Icon(
+                Icons.image_not_supported_outlined,
+                color: Color(0xFF756F68),
+                size: 24,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

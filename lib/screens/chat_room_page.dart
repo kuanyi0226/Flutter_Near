@@ -28,6 +28,7 @@ import '../materials/avatar_info.dart';
 import '../widgets/avatar_projection_widget.dart';
 import '../widgets/station/station_law_widget.dart';
 import '../widgets/station/info_center_widget.dart';
+import '../regional_events/regional_event_page.dart';
 
 enum StationViewMode {
   chat,
@@ -473,6 +474,28 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       mode: StationViewMode.gather,
                       isActive: _currentView == StationViewMode.gather,
                     ),
+                    _buildRouteToolItem(
+                      icon: Icons.crisis_alert_rounded,
+                      label: '區域事件',
+                      onTap: () {
+                        if (widget.isDimensionalConnection || _isOutOfRange) {
+                          Navigator.pop(context);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(
+                              content: Text('區域事件需要實際抵達目前站點才能回應。'),
+                            ),
+                          );
+                          return;
+                        }
+                        Navigator.pop(context);
+                        Navigator.of(this.context).push(
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                RegionalEventPage(station: widget.station),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ],
@@ -536,6 +559,37 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   ? Colors.grey
                   : AppColors.titleText, // 💡 文字改用標題珍珠白
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRouteToolItem({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.backgroundDark,
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0x665DCBC5), width: 0.8),
+            ),
+            child: Icon(icon, color: Color(0xFF79D4CF), size: 24),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: AppColors.titleText),
           ),
         ],
       ),

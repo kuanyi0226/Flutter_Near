@@ -1,6 +1,12 @@
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
+export {
+  beginRegionalEvent,
+  completeRegionalEvent,
+  exchangeRegionalEventShopItem,
+  getRegionalEventOverview,
+} from "./regional_event_functions";
 
 // 初始化 Admin SDK
 if (!admin.apps.length) {
