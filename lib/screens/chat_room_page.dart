@@ -25,6 +25,8 @@ import '../widgets/station/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
 import '../widgets/station/station_house_widget.dart';
 import '../materials/avatar_info.dart';
+import '../materials/guardian_info.dart';
+import '../materials/inventory_dictionary.dart';
 import '../widgets/avatar_projection_widget.dart';
 import '../widgets/station/station_law_widget.dart';
 import '../widgets/station/info_center_widget.dart';
@@ -63,6 +65,8 @@ class ChatRoomPage extends StatefulWidget {
 class _ChatRoomPageState extends State<ChatRoomPage> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _plusButtonKey = GlobalKey();
+  final Set<String> _claimingBlessingIds = <String>{};
 
   late ChatroomService _chatroomService;
   late Stream<List<ChatMessage>> _firebaseStream;
@@ -378,6 +382,295 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         });
       }
     }
+  }
+
+  Future<void> _showPlusMenu() async {
+    final buttonContext = _plusButtonKey.currentContext;
+    if (buttonContext == null) return;
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final rect = topLeft & box.size;
+
+    final action = await showMenu<String>(
+      context: context,
+      color: AppColors.cardBackground,
+      elevation: 10,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      // 將單一功能選單固定在整個輸入列上方，並與「+」保留間距。
+      // showMenu 會以 position 的垂直中心定位，所以使用按鈕上方的虛擬錨點。
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(
+          rect.left,
+          (rect.top - 78).clamp(8.0, overlay.size.height),
+          rect.width,
+          1,
+        ),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem<String>(
+          value: 'guardian_blessing',
+          child: Row(
+            children: [
+              Icon(Icons.redeem_rounded, color: Color(0xFFD7B56D)),
+              SizedBox(width: 10),
+              Text('發送守護神祝福', style: TextStyle(color: AppColors.titleText)),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (action == 'guardian_blessing' && mounted) {
+      await _openGuardianBlessingComposer();
+    }
+  }
+
+  Future<void> _openGuardianBlessingComposer() async {
+    final user = AppData.stationUser;
+    if (user == null) return;
+
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final inventory = Map<String, dynamic>.from(
+        snapshot.data()?['inventory'] as Map? ?? const <String, dynamic>{},
+      );
+      final options = <_BlessingGiftOption>[];
+      for (final guardian in GuardianDictionary.all) {
+        final itemId = '[item]guardian_token_${guardian.id}';
+        final count = (inventory[itemId] as num?)?.toInt() ?? 0;
+        if (count > 0) {
+          options.add(
+            _BlessingGiftOption(
+              guardian: guardian,
+              token: InventoryDictionary.get(itemId),
+              count: count,
+            ),
+          );
+        }
+      }
+      if (!mounted) return;
+      if (options.isEmpty) {
+        _showChatMessage('目前沒有可送出的守護神信物。');
+        return;
+      }
+
+      final selection = await showDialog<_BlessingSelection>(
+        context: context,
+        builder: (_) => _GuardianBlessingComposerDialog(options: options),
+      );
+      if (selection == null || !mounted) return;
+      await _sendGuardianBlessing(selection);
+    } catch (error) {
+      if (!mounted) return;
+      _showChatMessage('載入信物失敗：$error');
+    }
+  }
+
+  Future<void> _sendGuardianBlessing(_BlessingSelection selection) async {
+    if (_isSending) return;
+    final user = AppData.stationUser;
+    if (user == null) return;
+    setState(() => _isSending = true);
+    try {
+      await _chatroomService.createGuardianBlessing(
+        senderId: user.uid,
+        senderName: user.userName,
+        senderImgUrl: user.imgUrl,
+        guardianId: selection.guardian.id,
+        tokenItemId: selection.token.id,
+        blessingText: selection.blessingText,
+      );
+      if (!mounted) return;
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _claimGuardianBlessing(ChatMessage message) async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || message.messageId.isEmpty) return;
+    if (message.senderId == uid) {
+      _showChatMessage('不能收下自己送出的祝福。');
+      return;
+    }
+    if (message.isClaimedBy(uid)) return;
+    if (message.isClaimed) {
+      _showChatMessage('這份祝福已被其他過客收下。');
+      return;
+    }
+    if (_claimingBlessingIds.contains(message.messageId)) return;
+    setState(() => _claimingBlessingIds.add(message.messageId));
+    try {
+      await _chatroomService.claimGuardianBlessing(
+        messageId: message.messageId,
+        receiverId: uid,
+      );
+      if (!mounted) return;
+      await _showClaimedBlessingDialog(message);
+    } catch (error) {
+      if (!mounted) return;
+      _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) {
+        setState(() => _claimingBlessingIds.remove(message.messageId));
+      }
+    }
+  }
+
+  Future<void> _showClaimedBlessingDialog(ChatMessage message) async {
+    if (!mounted) return;
+
+    final guardianId = message.guardianId ?? '';
+    GuardianInfo? guardian;
+    try {
+      guardian = guardianId.isEmpty ? null : GuardianDictionary.get(guardianId);
+    } catch (_) {
+      guardian = null;
+    }
+
+    final token = InventoryDictionary.get(
+      message.tokenItemId ?? '[item]guardian_token_$guardianId',
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: AppColors.cardBackground,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: Color(0x66D7B56D)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 82,
+                height: 82,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.backgroundDark,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0x66D7B56D)),
+                ),
+                child: token.imagePath.isEmpty
+                    ? const Icon(
+                        Icons.redeem_rounded,
+                        color: Color(0xFFD7B56D),
+                        size: 42,
+                      )
+                    : Image.asset(
+                        token.imagePath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Icon(
+                          Icons.redeem_rounded,
+                          color: Color(0xFFD7B56D),
+                          size: 42,
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '收到${guardian?.nameZh ?? '守護神'}的祝福',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFFD7B56D),
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                message.blessingText ?? '',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppColors.titleText,
+                  fontSize: 15,
+                  height: 1.6,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('收下這份心意'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showChatMessage(String message) {
+    final normalizedMessage = message.trim();
+    if (!mounted || normalizedMessage.isEmpty) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      final messenger = ScaffoldMessenger.of(context);
+
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 88),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            backgroundColor: AppColors.cardBackground,
+            elevation: 8,
+            duration: const Duration(seconds: 2),
+            dismissDirection: DismissDirection.down,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: AppColors.primaryBlue.withOpacity(0.28)),
+            ),
+            content: Row(
+              children: [
+                const Icon(
+                  Icons.info_outline_rounded,
+                  color: AppColors.primaryBlue,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    normalizedMessage,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.titleText,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+    });
   }
 
   void _showToolList() {
@@ -927,9 +1220,19 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   Widget _buildMessageBubble(ChatMessage message) {
-    bool isMe = message.senderId == AppData.stationUser?.uid;
-    String timeString =
+    final isMe = message.senderId == AppData.stationUser?.uid;
+    final timeString =
         '${message.sentTime.hour.toString().padLeft(2, '0')}:${message.sentTime.minute.toString().padLeft(2, '0')}';
+
+    // 守護神祝福仍是聊天室訊息，只替換泡泡內容；
+    // 對齊、名字、頭像與時間都沿用一般訊息規則。
+    if (message.isGuardianBlessing) {
+      return _buildGuardianBlessingMessage(
+        message,
+        isMe: isMe,
+        timeString: timeString,
+      );
+    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -1161,6 +1464,338 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  Widget _buildGuardianBlessingMessage(
+    ChatMessage message, {
+    required bool isMe,
+    required String timeString,
+  }) {
+    final uid = AppData.stationUser?.uid;
+    final claimed = message.isClaimedBy(uid);
+    final claimedByOther = message.isClaimed && !claimed;
+    final claiming = _claimingBlessingIds.contains(message.messageId);
+    final guardianId = message.guardianId ?? '';
+
+    GuardianInfo? guardian;
+    try {
+      guardian = guardianId.isEmpty ? null : GuardianDictionary.get(guardianId);
+    } catch (_) {
+      guardian = null;
+    }
+
+    final token = InventoryDictionary.get(
+      message.tokenItemId ?? '[item]guardian_token_$guardianId',
+    );
+    final revealText = isMe || claimed;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: isMe
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
+        children: [
+          // 與一般訊息一致：只有別人的訊息顯示暱稱。
+          if (!isMe)
+            Padding(
+              padding: const EdgeInsets.only(left: 12, bottom: 4),
+              child: Text(
+                message.senderName,
+                style: const TextStyle(fontSize: 12, color: AppColors.bodyText),
+              ),
+            ),
+          Row(
+            mainAxisAlignment: isMe
+                ? MainAxisAlignment.end
+                : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              // 與一般訊息一致：別人的祝福顯示頭像。
+              if (!isMe) ...[
+                GestureDetector(
+                  onTap: () {
+                    if (message.senderAvatar != null &&
+                        message.senderAvatar!.isNotEmpty) {
+                      _summonAvatar(message.senderAvatar!);
+                    }
+                  },
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryBlue.withOpacity(.2),
+                          shape: BoxShape.circle,
+                        ),
+                        child: ClipOval(
+                          child:
+                              message.senderImgUrl != null &&
+                                  message.senderImgUrl!.isNotEmpty
+                              ? CachedNetworkImage(
+                                  imageUrl: message.senderImgUrl!,
+                                  cacheManager: NearAvatarCacheManager.instance,
+                                  fit: BoxFit.cover,
+                                  width: 32,
+                                  height: 32,
+                                  fadeInDuration: const Duration(
+                                    milliseconds: 150,
+                                  ),
+                                  placeholder: (_, __) => const Center(
+                                    child: SizedBox(
+                                      width: 12,
+                                      height: 12,
+                                      child: CircularProgressIndicator(
+                                        color: AppColors.primaryBlue,
+                                        strokeWidth: 1.5,
+                                      ),
+                                    ),
+                                  ),
+                                  errorWidget: (_, __, ___) => const Icon(
+                                    Icons.person,
+                                    size: 20,
+                                    color: AppColors.primaryBlue,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.person,
+                                  size: 20,
+                                  color: AppColors.primaryBlue,
+                                ),
+                        ),
+                      ),
+                      if (message.senderAvatar != null &&
+                          message.senderAvatar!.isNotEmpty)
+                        Positioned(
+                          bottom: -2,
+                          left: -2,
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF161816),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: AvatarDictionary.get(
+                                  message.senderAvatar!,
+                                ).color.withOpacity(.8),
+                                width: .5,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 10,
+                              color: AvatarDictionary.get(
+                                message.senderAvatar!,
+                              ).color,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              GestureDetector(
+                onLongPress: () {
+                  HapticFeedback.heavyImpact();
+                  _showMessageMenu(message, isMe);
+                },
+                child: Container(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.of(context).size.width * .72,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.only(
+                      topLeft: const Radius.circular(18),
+                      topRight: const Radius.circular(18),
+                      bottomLeft: Radius.circular(isMe ? 18 : 4),
+                      bottomRight: Radius.circular(isMe ? 4 : 18),
+                    ),
+                    border: Border.all(color: const Color(0x99D7B56D)),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF8E5A2C), Color(0xFF59452F)],
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x33000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 54,
+                              height: 54,
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: const Color(0x55201816),
+                                borderRadius: BorderRadius.circular(13),
+                                border: Border.all(color: Colors.white24),
+                              ),
+                              child: token.imagePath.isEmpty
+                                  ? const Icon(
+                                      Icons.redeem_rounded,
+                                      color: Color(0xFFFFDA82),
+                                    )
+                                  : Image.asset(
+                                      token.imagePath,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, __, ___) => const Icon(
+                                        Icons.redeem_rounded,
+                                        color: Color(0xFFFFDA82),
+                                      ),
+                                    ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '守護神${guardian?.nameZh ?? ''}的祝福',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Text(
+                                    revealText
+                                        ? (message.blessingText ?? '')
+                                        : '收下祝福後，才能聽見守護神留下的話。',
+                                    style: TextStyle(
+                                      color: revealText
+                                          ? const Color(0xFFFFF0C5)
+                                          : Colors.white70,
+                                      height: 1.45,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xDDE7DED0),
+                          borderRadius: BorderRadius.only(
+                            bottomLeft: Radius.circular(isMe ? 18 : 4),
+                            bottomRight: Radius.circular(isMe ? 4 : 18),
+                          ),
+                        ),
+                        child: isMe
+                            ? Text(
+                                message.isClaimed
+                                    ? '這份祝福已被其他過客收下'
+                                    : '等待其他過客收下這份祝福',
+                                style: const TextStyle(
+                                  color: Color(0xFF6E6255),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              )
+                            : claimed
+                            ? const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 18,
+                                    color: Color(0xFF46796F),
+                                  ),
+                                  SizedBox(width: 7),
+                                  Text(
+                                    '此祝福已被領取',
+                                    style: TextStyle(
+                                      color: Color(0xFF46796F),
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : claimedByOther
+                            ? const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.lock_rounded,
+                                    size: 18,
+                                    color: Color(0xFF776B5F),
+                                  ),
+                                  SizedBox(width: 7),
+                                  Text(
+                                    '已被其他過客收下',
+                                    style: TextStyle(
+                                      color: Color(0xFF776B5F),
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : SizedBox(
+                                height: 34,
+                                child: FilledButton.icon(
+                                  onPressed: claiming
+                                      ? null
+                                      : () => _claimGuardianBlessing(message),
+                                  icon: claiming
+                                      ? const SizedBox.square(
+                                          dimension: 15,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.volunteer_activism_rounded,
+                                          size: 18,
+                                        ),
+                                  label: const Text('收下祝福'),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF4F746E),
+                                    foregroundColor: Colors.white,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          // 與一般訊息一致：自己的時間靠右，別人的時間避開頭像。
+          Padding(
+            padding: EdgeInsets.only(
+              top: 4,
+              left: isMe ? 0 : 40,
+              right: isMe ? 8 : 0,
+            ),
+            child: Text(
+              timeString,
+              style: const TextStyle(fontSize: 10, color: AppColors.bodyText),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildInputArea() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1173,6 +1808,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       child: SafeArea(
         child: Row(
           children: [
+            IconButton(
+              key: _plusButtonKey,
+              onPressed: _isSending ? null : _showPlusMenu,
+              tooltip: '更多功能',
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.backgroundDark,
+                foregroundColor: AppColors.primaryBlue,
+                side: const BorderSide(color: Colors.white10),
+              ),
+              icon: const Icon(Icons.add_rounded),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
@@ -1224,6 +1871,291 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BlessingGiftOption {
+  final GuardianInfo guardian;
+  final InventoryItemDef token;
+  final int count;
+
+  const _BlessingGiftOption({
+    required this.guardian,
+    required this.token,
+    required this.count,
+  });
+}
+
+class _BlessingSelection {
+  final GuardianInfo guardian;
+  final InventoryItemDef token;
+  final String blessingText;
+
+  const _BlessingSelection({
+    required this.guardian,
+    required this.token,
+    required this.blessingText,
+  });
+}
+
+class _GuardianBlessingComposerDialog extends StatefulWidget {
+  final List<_BlessingGiftOption> options;
+
+  const _GuardianBlessingComposerDialog({required this.options});
+
+  @override
+  State<_GuardianBlessingComposerDialog> createState() =>
+      _GuardianBlessingComposerDialogState();
+}
+
+class _GuardianBlessingComposerDialogState
+    extends State<_GuardianBlessingComposerDialog> {
+  late _BlessingGiftOption _selected;
+  late String _selectedLine;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.options.first;
+    _selectedLine = _selected.guardian.voiceLines.first;
+  }
+
+  void _selectGift(_BlessingGiftOption option) {
+    setState(() {
+      _selected = option;
+      _selectedLine = option.guardian.voiceLines.first;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final dialogHeight = (screenHeight * .78).clamp(500.0, 650.0);
+
+    return Dialog(
+      backgroundColor: AppColors.cardBackground,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 520,
+        height: dialogHeight,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '發送守護神祝福',
+                style: TextStyle(
+                  color: AppColors.titleText,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '選擇一件守護神信物與要傳達的祝福。',
+                style: TextStyle(color: AppColors.bodyText, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                '可送出的禮物',
+                style: TextStyle(
+                  color: Color(0xFFD7B56D),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 102,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: widget.options.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (_, index) {
+                    final option = widget.options[index];
+                    final active = identical(option, _selected);
+                    return InkWell(
+                      onTap: () => _selectGift(option),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        width: 106,
+                        padding: const EdgeInsets.fromLTRB(7, 7, 7, 6),
+                        decoration: BoxDecoration(
+                          color: AppColors.backgroundDark,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: active
+                                ? const Color(0xFFD7B56D)
+                                : Colors.white10,
+                            width: active ? 2 : 1,
+                          ),
+                        ),
+                        child: Stack(
+                          children: [
+                            Column(
+                              children: [
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Image.asset(
+                                      option.token.imagePath,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, __, ___) =>
+                                          const Icon(Icons.redeem_rounded),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                SizedBox(
+                                  width: 88,
+                                  height: 16,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      option.token.nameZh,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: AppColors.titleText,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Positioned(
+                              top: 0,
+                              right: 0,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xE6D7B56D),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '×${option.count}',
+                                  style: const TextStyle(
+                                    color: Color(0xFF171512),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                '選擇來自守護神的聲音',
+                style: TextStyle(
+                  color: Color(0xFFD7B56D),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: AppColors.backgroundDark,
+                      border: Border.all(color: Colors.white10),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Scrollbar(
+                      thumbVisibility: true,
+                      child: ListView.separated(
+                        clipBehavior: Clip.hardEdge,
+                        padding: const EdgeInsets.all(8),
+                        itemCount: _selected.guardian.voiceLines.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, index) {
+                          final line = _selected.guardian.voiceLines[index];
+                          final active = line == _selectedLine;
+                          return Material(
+                            color: Colors.transparent,
+                            clipBehavior: Clip.antiAlias,
+                            borderRadius: BorderRadius.circular(12),
+                            child: RadioListTile<String>(
+                              value: line,
+                              groupValue: _selectedLine,
+                              onChanged: (value) =>
+                                  setState(() => _selectedLine = value ?? line),
+                              activeColor: const Color(0xFFD7B56D),
+                              tileColor: const Color(0xFF15141A),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 3,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: BorderSide(
+                                  color: active
+                                      ? const Color(0x66D7B56D)
+                                      : Colors.white10,
+                                ),
+                              ),
+                              title: Text(
+                                line,
+                                style: const TextStyle(
+                                  color: AppColors.titleText,
+                                  fontSize: 13,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('取消'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.pop(
+                        context,
+                        _BlessingSelection(
+                          guardian: _selected.guardian,
+                          token: _selected.token,
+                          blessingText: _selectedLine,
+                        ),
+                      ),
+                      icon: const Icon(Icons.send_rounded, size: 18),
+                      label: const Text('送出祝福'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

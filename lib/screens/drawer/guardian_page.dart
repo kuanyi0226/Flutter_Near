@@ -323,6 +323,14 @@ class _GuardianPageState extends State<GuardianPage> {
     );
   }
 
+  Future<void> _openBlessingHistory() {
+    return Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const GuardianBlessingHistoryPage(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -340,20 +348,49 @@ class _GuardianPageState extends State<GuardianPage> {
           ),
         ),
         actions: [
-          TextButton.icon(
-            onPressed: _openCatalog,
+          PopupMenuButton<String>(
+            tooltip: '守護神工具列',
+            color: AppColors.cardBackground,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             icon: const Icon(
-              Icons.grid_view_rounded,
+              Icons.more_horiz_rounded,
               color: Color(0xFFD7B56D),
-              size: 20,
             ),
-            label: const Text(
-              '圖鑑',
-              style: TextStyle(
-                color: Color(0xFFD7B56D),
-                fontWeight: FontWeight.bold,
+            onSelected: (value) {
+              switch (value) {
+                case 'catalog':
+                  _openCatalog();
+                case 'blessings':
+                  _openBlessingHistory();
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem<String>(
+                value: 'catalog',
+                child: Row(
+                  children: [
+                    Icon(Icons.grid_view_rounded, color: Color(0xFFD7B56D)),
+                    SizedBox(width: 10),
+                    Text('圖鑑', style: TextStyle(color: AppColors.titleText)),
+                  ],
+                ),
               ),
-            ),
+              PopupMenuItem<String>(
+                value: 'blessings',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.volunteer_activism_rounded,
+                      color: Color(0xFFD7B56D),
+                    ),
+                    SizedBox(width: 10),
+                    Text('收到的祝福', style: TextStyle(color: AppColors.titleText)),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(width: 8),
         ],
@@ -817,6 +854,284 @@ class GuardianCatalogPage extends StatelessWidget {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class GuardianBlessingHistoryPage extends StatefulWidget {
+  const GuardianBlessingHistoryPage({super.key});
+
+  @override
+  State<GuardianBlessingHistoryPage> createState() =>
+      _GuardianBlessingHistoryPageState();
+}
+
+class _GuardianBlessingHistoryPageState
+    extends State<GuardianBlessingHistoryPage> {
+  late Future<List<_GuardianBlessingHistoryEntry>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _loadHistory();
+  }
+
+  Future<List<_GuardianBlessingHistoryEntry>> _loadHistory() async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null) return const [];
+
+    // Only one Firestore document read whenever this page is opened/refreshed.
+    final snapshot = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('history')
+        .doc('blessing_history')
+        .get();
+    final raw = snapshot.data()?['blessings'];
+    if (raw is! List) return const [];
+
+    final entries = <_GuardianBlessingHistoryEntry>[];
+    for (final value in raw) {
+      if (value is Map) {
+        entries.add(
+          _GuardianBlessingHistoryEntry.fromMap(
+            Map<String, dynamic>.from(value),
+          ),
+        );
+      }
+    }
+    entries.sort((a, b) => b.claimedAt.compareTo(a.claimedAt));
+    return entries;
+  }
+
+  Future<void> _refresh() async {
+    final next = _loadHistory();
+    setState(() => _future = next);
+    await next;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.backgroundDark,
+      appBar: AppBar(
+        backgroundColor: AppColors.backgroundDark,
+        iconTheme: const IconThemeData(color: AppColors.titleText),
+        title: const Text(
+          '收到的祝福',
+          style: TextStyle(
+            color: AppColors.titleText,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+      body: FutureBuilder<List<_GuardianBlessingHistoryEntry>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(color: AppColors.primaryBlue),
+            );
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.cloud_off_rounded,
+                      color: AppColors.bodyText,
+                      size: 42,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '載入祝福失敗：${snapshot.error}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: AppColors.bodyText),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: _refresh,
+                      child: const Text('重新讀取'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          final entries = snapshot.data ?? const [];
+          if (entries.isEmpty) {
+            return RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [
+                  SizedBox(height: 180),
+                  Icon(
+                    Icons.volunteer_activism_outlined,
+                    color: AppColors.bodyText,
+                    size: 46,
+                  ),
+                  SizedBox(height: 12),
+                  Center(
+                    child: Text(
+                      '尚未收到守護神祝福',
+                      style: TextStyle(color: AppColors.bodyText),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+              itemCount: entries.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (_, index) =>
+                  _BlessingHistoryCard(entry: entries[index]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _GuardianBlessingHistoryEntry {
+  final String messageId;
+  final String guardianId;
+  final String tokenItemId;
+  final String blessingText;
+  final String senderName;
+  final String stationId;
+  final DateTime claimedAt;
+
+  const _GuardianBlessingHistoryEntry({
+    required this.messageId,
+    required this.guardianId,
+    required this.tokenItemId,
+    required this.blessingText,
+    required this.senderName,
+    required this.stationId,
+    required this.claimedAt,
+  });
+
+  String get guardianName {
+    try {
+      return GuardianDictionary.get(guardianId).nameZh;
+    } catch (_) {
+      return '守護神';
+    }
+  }
+
+  factory _GuardianBlessingHistoryEntry.fromMap(Map<String, dynamic> map) {
+    final timestamp = map['claimedAt'];
+    return _GuardianBlessingHistoryEntry(
+      messageId: map['messageId'] as String? ?? '',
+      guardianId: map['guardianId'] as String? ?? '',
+      tokenItemId: map['tokenItemId'] as String? ?? '',
+      blessingText: map['blessingText'] as String? ?? '',
+      senderName: map['senderName'] as String? ?? '過客',
+      stationId: map['stationId'] as String? ?? '',
+      claimedAt: timestamp is Timestamp
+          ? timestamp.toDate()
+          : DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+}
+
+class _BlessingHistoryCard extends StatelessWidget {
+  final _GuardianBlessingHistoryEntry entry;
+
+  const _BlessingHistoryCard({required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final token = InventoryDictionary.get(entry.tokenItemId);
+    final date = entry.claimedAt;
+    final dateLabel =
+        '${date.year}/${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')} '
+        '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0x44D7B56D)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 62,
+            height: 62,
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: AppColors.backgroundDark,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white10),
+            ),
+            child: token.imagePath.isEmpty
+                ? const Icon(Icons.redeem_rounded, color: Color(0xFFD7B56D))
+                : Image.asset(
+                    token.imagePath,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Icon(
+                      Icons.redeem_rounded,
+                      color: Color(0xFFD7B56D),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${entry.guardianName}的祝福',
+                  style: const TextStyle(
+                    color: Color(0xFFD7B56D),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '來自 ${entry.senderName}',
+                  style: const TextStyle(
+                    color: AppColors.bodyText,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 9),
+                Text(
+                  entry.blessingText,
+                  style: const TextStyle(
+                    color: AppColors.titleText,
+                    fontSize: 14,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  dateLabel,
+                  style: const TextStyle(
+                    color: AppColors.bodyText,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
