@@ -10,6 +10,13 @@ void main() {
     expect(RegionalEventLimits.bastetCalmSwarmSeconds, 30);
   });
 
+  test('索爾三關倒數與事件機率集中於前端設定', () {
+    expect(RegionalEventLimits.thorRepairGridSeconds, 60);
+    expect(RegionalEventLimits.thorChargeSpiritSeconds, 55);
+    expect(RegionalEventLimits.thorDefeatGiantSeconds, 90);
+    expect(RegionalEventLimits.thorOccurrencePercent, 30);
+  });
+
   group('RegionalEventCatalog', () {
     test('芭絲特事件保留可資料化擴充所需欄位', () {
       final event = RegionalEventCatalog.bastet;
@@ -27,7 +34,9 @@ void main() {
 
     test('獎勵與商店使用既有背包 key', () {
       final drop = RegionalEventCatalog.reward.primaryDrop;
-      final shop = RegionalEventCatalog.shopItem;
+      final shop = RegionalEventCatalog.shopItemFor(
+        'bastet_invocation_contract',
+      )!;
 
       expect(RegionalEventCatalog.reward.coinAmount, 10);
       expect(drop.itemId, '[material]broken_sistrum');
@@ -39,6 +48,28 @@ void main() {
       expect(shop.rewardName, '芭絲特迎神契');
       expect(RegionalEventCatalog.shopItems, contains(shop));
       expect(shop.unique, isFalse);
+      final thorShop = RegionalEventCatalog.shopItemFor(
+        'thor_invocation_contract',
+      )!;
+      expect(thorShop.costItemId, '[material]mjolnir_residual_thunder');
+      expect(thorShop.rewardItemId, '[item]guardian_summon_thor');
+      expect(thorShop.unique, isFalse);
+    });
+
+    test('索爾事件共用目錄並以資料描述三個階段', () {
+      final event = RegionalEventCatalog.thor;
+      final reward = RegionalEventCatalog.rewardFor(event.templateId);
+
+      expect(event.gameType, 'thor_storm_restoration');
+      expect(event.participationMode, RegionalEventParticipationMode.dailyOnce);
+      expect(event.stages.map((stage) => stage.id), [
+        'repair_grid',
+        'charge_spirit',
+        'defeat_giant',
+      ]);
+      expect(event.stages.last.briefingLine, contains('妙爾尼爾'));
+      expect(reward.primaryDrop.itemId, '[material]mjolnir_residual_thunder');
+      expect(RegionalEventCatalog.definitions[event.templateId], same(event));
     });
   });
 
@@ -75,5 +106,11 @@ void main() {
     expect(overview.event?.status, RegionalEventStatus.active);
     expect(overview.event?.startsAt.millisecondsSinceEpoch, 0);
     expect(overview.ownsBastetContract, isFalse);
+    expect(overview.isParticipationLocked(RegionalEventCatalog.bastet), isTrue);
+    expect(
+      overview.isParticipationLocked(RegionalEventCatalog.thor),
+      isTrue,
+      reason: '完成任一區域事件後，其他每日事件也必須鎖住',
+    );
   });
 }

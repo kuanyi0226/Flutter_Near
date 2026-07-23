@@ -3,14 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../materials/guardian_info.dart';
-import '../materials/regional_event_limits.dart';
 import 'bastet_rat_disaster_game.dart';
 import 'regional_event_models.dart';
 import 'regional_event_service.dart';
+import 'thor_storm_outage_game.dart';
 
 int calculateRegionalEventDisplayedScore({
-  required Map<BastetGameStage, int> stageScores,
-  required BastetGameStage currentStage,
+  required Map<String, int> stageScores,
+  required String currentStageId,
   required int currentScore,
 }) {
   final committedScore = stageScores.values.fold(
@@ -18,7 +18,7 @@ int calculateRegionalEventDisplayedScore({
     (sum, value) => sum + value,
   );
   return committedScore +
-      (stageScores.containsKey(currentStage) ? 0 : currentScore);
+      (stageScores.containsKey(currentStageId) ? 0 : currentScore);
 }
 
 class RegionalEventGamePage extends StatefulWidget {
@@ -39,35 +39,34 @@ class RegionalEventGamePage extends StatefulWidget {
 
 class _RegionalEventGamePageState extends State<RegionalEventGamePage>
     with WidgetsBindingObserver {
-  static const _durations = <BastetGameStage, int>{
-    BastetGameStage.findMice: RegionalEventLimits.bastetFindMiceSeconds,
-    BastetGameStage.repairRifts: RegionalEventLimits.bastetRepairRiftsSeconds,
-    BastetGameStage.calmSwarm: RegionalEventLimits.bastetCalmSwarmSeconds,
-  };
-
   Timer? _timer;
-  BastetGameStage _stage = BastetGameStage.findMice;
-  final Map<BastetGameStage, int> _stageScores = {};
+  Timer? _guardianLineTimer;
+  int _stageIndex = 0;
+  final Map<String, int> _stageScores = {};
   int _currentScore = 0;
-  int _remainingSeconds = RegionalEventLimits.bastetFindMiceSeconds;
+  late int _remainingSeconds;
   bool _isActive = true;
   bool _isSubmitting = false;
   bool _isFinisherPlaying = false;
   bool _isTransitioning = false;
   bool _isAwaitingStageStart = true;
   bool _isStageBriefingVisible = false;
-  String _bastetLine = '我在你身邊。找到鼠影就輕輕點它，黑霧交給我的貓掌。';
+  late String _guardianLine;
 
   RegionalEventDefinition get _definition =>
       RegionalEventCatalog.definitionFor(widget.event.templateId) ??
       RegionalEventCatalog.bastet;
   RegionalEventRewardDefinition get _reward =>
       RegionalEventCatalog.rewardFor(widget.event.templateId);
+  RegionalEventStageDefinition get _stage => _definition.stages[_stageIndex];
+  bool get _isFinalStage => _stageIndex == _definition.stages.length - 1;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _remainingSeconds = _stage.durationSeconds;
+    _guardianLine = _stage.openingLine;
     _scheduleStageBriefing();
   }
 
@@ -108,7 +107,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _stageTitle,
+                      _stage.title,
                       style: const TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
@@ -116,7 +115,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '芭絲特的行動提示',
+                      '${GuardianDictionary.get(_definition.guardianId).nameZh}的行動提示',
                       style: TextStyle(
                         color: const Color(0xFFE0C17C).withValues(alpha: .82),
                         fontSize: 11,
@@ -133,7 +132,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _briefingGoal,
+                  _stage.goal,
                   style: const TextStyle(
                     color: Color(0xFFF0D796),
                     fontSize: 16,
@@ -145,17 +144,17 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                 _BriefingRow(
                   icon: Icons.touch_app_outlined,
                   label: '操作',
-                  text: _briefingControls,
+                  text: _stage.controls,
                 ),
                 const SizedBox(height: 9),
                 _BriefingRow(
                   icon: Icons.auto_awesome_outlined,
                   label: '計分',
-                  text: _briefingScore,
+                  text: _stage.scoreGuide,
                 ),
                 const SizedBox(height: 13),
                 Text(
-                  '「$_briefingBastetLine」',
+                  '「${_stage.briefingLine}」',
                   style: const TextStyle(
                     color: Color(0xFFA9A39B),
                     fontSize: 12,
@@ -182,6 +181,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
     if (!mounted || shouldStart != true) return;
     setState(() => _isAwaitingStageStart = false);
     _startTimer();
+    _scheduleAutomaticGuardianLine();
   }
 
   void _startTimer() {
@@ -196,22 +196,41 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
     });
   }
 
+  void _scheduleAutomaticGuardianLine() {
+    _guardianLineTimer?.cancel();
+    final stageId = _stage.id;
+    final nextLine = _stage.briefingLine.trim();
+    if (nextLine.isEmpty || nextLine == _guardianLine) return;
+    _guardianLineTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (!mounted ||
+          !_isActive ||
+          _isAwaitingStageStart ||
+          _isTransitioning ||
+          _stage.id != stageId) {
+        return;
+      }
+      setState(() => _guardianLine = nextLine);
+    });
+  }
+
   Future<void> _finishStage({bool objectiveCompleted = false}) async {
     if (_isTransitioning && !objectiveCompleted) return;
     _timer?.cancel();
+    _guardianLineTimer?.cancel();
     _isTransitioning = true;
-    _stageScores[_stage] = _currentScore;
-    switch (_stage) {
-      case BastetGameStage.findMice:
-        _moveTo(BastetGameStage.repairRifts);
-      case BastetGameStage.repairRifts:
-        _moveTo(BastetGameStage.calmSwarm);
-      case BastetGameStage.calmSwarm:
-        if (objectiveCompleted && _totalScore >= _definition.completionScore) {
-          await _claimReward();
-        } else {
-          await _showGentleFailure();
-        }
+    _stageScores[_stage.id] = _currentScore;
+    if (!_isFinalStage) {
+      if (_stage.completionNarration.isNotEmpty) {
+        await _showGuardianNarration(_stage.completionNarration);
+        if (!mounted) return;
+      }
+      _moveTo(_stageIndex + 1);
+      return;
+    }
+    if (objectiveCompleted && _totalScore >= _definition.completionScore) {
+      await _claimReward();
+    } else {
+      await _showGentleFailure();
     }
   }
 
@@ -220,33 +239,52 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
 
   int get _displayedScore => calculateRegionalEventDisplayedScore(
     stageScores: _stageScores,
-    currentStage: _stage,
+    currentStageId: _stage.id,
     currentScore: _currentScore,
   );
 
-  void _moveTo(BastetGameStage next) {
+  void _moveTo(int nextIndex) {
     if (!mounted) return;
     _timer?.cancel();
+    _guardianLineTimer?.cancel();
     setState(() {
-      _stage = next;
+      _stageIndex = nextIndex;
       _currentScore = 0;
-      _remainingSeconds = _durations[next]!;
-      _bastetLine = _openingLine(next);
+      _remainingSeconds = _stage.durationSeconds;
+      _guardianLine = _stage.openingLine;
       _isTransitioning = false;
       _isAwaitingStageStart = true;
     });
     _scheduleStageBriefing();
   }
 
-  String _openingLine(BastetGameStage stage) => switch (stage) {
-    BastetGameStage.findMice => '我在你身邊。找到鼠影就輕輕點它，黑霧交給我的貓掌。',
-    BastetGameStage.repairRifts => '裂縫正在漏進星塵。沿著黑痕慢慢滑過，我會把鈴聲縫進你的光裡。',
-    BastetGameStage.calmSwarm => '看著青色圓環。它貼近金環時敲下，我的貓掌會替你回應。',
-  };
+  Future<void> _showGuardianNarration(String line) {
+    final guardian = GuardianDictionary.get(_definition.guardianId);
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF1B1918),
+        title: Text(guardian.nameZh),
+        content: SingleChildScrollView(
+          child: Text(
+            '「$line」',
+            style: const TextStyle(color: Color(0xFFD8D3CB), height: 1.55),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('繼續'),
+          ),
+        ],
+      ),
+    );
+  }
 
-  void _showBastetFeedback(String line) {
-    if (!mounted || line == _bastetLine) return;
-    setState(() => _bastetLine = line);
+  void _showGuardianFeedback(String line) {
+    if (!mounted || line == _guardianLine) return;
+    setState(() => _guardianLine = line);
   }
 
   Future<void> _claimReward() async {
@@ -269,7 +307,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
         barrierDismissible: false,
         builder: (context) => AlertDialog(
           backgroundColor: const Color(0xFF1D1A18),
-          title: const Text('站點恢復穩定'),
+          title: Text(_definition.successTitle),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -280,12 +318,12 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '已淨化 ${widget.stationName}',
+                  '完成 ${widget.stationName} 突發事件',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '「做得很好。讓牠們帶著乾淨的影子回家吧。」——${GuardianDictionary.get(_definition.guardianId).nameZh}',
+                  '「${_definition.successQuote}」——${GuardianDictionary.get(_definition.guardianId).nameZh}',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFFB9B2A8), height: 1.45),
                 ),
@@ -306,7 +344,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('安靜離開'),
+              child: const Text('離開'),
             ),
           ],
         ),
@@ -328,8 +366,8 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF1D1A18),
-        title: const Text('鼠王退回黑霧'),
-        content: const Text('叉鈴的節奏尚未完整，未成功淨化鼠王。準備好後，今日仍可重新挑戰。'),
+        title: Text(_definition.failureTitle),
+        content: Text(_definition.failureMessage),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -368,49 +406,20 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
     setState(() => _isActive = state == AppLifecycleState.resumed);
+    if (state == AppLifecycleState.resumed &&
+        !_isAwaitingStageStart &&
+        _guardianLine == _stage.openingLine) {
+      _scheduleAutomaticGuardianLine();
+    }
   }
 
-  String get _stageTitle => switch (_stage) {
-    BastetGameStage.findMice => '一、找出星塵鼠',
-    BastetGameStage.repairRifts => '二、縫補星塵裂縫',
-    BastetGameStage.calmSwarm => '三、擊退星塵鼠王',
-  };
-
-  String get _instruction => switch (_stage) {
-    BastetGameStage.findMice => '輕觸躲在場景裡的鼠影',
-    BastetGameStage.repairRifts => '用手指沿著黑色裂縫滑過，縫合六道裂縫',
-    BastetGameStage.calmSwarm => '跟隨叉鈴打擊十次；每次命中都會擊散鼠王黑霧',
-  };
-
-  IconData get _briefingIcon => switch (_stage) {
-    BastetGameStage.findMice => Icons.pest_control_rodent_outlined,
-    BastetGameStage.repairRifts => Icons.gesture_rounded,
-    BastetGameStage.calmSwarm => Icons.music_note_rounded,
-  };
-
-  String get _briefingGoal => switch (_stage) {
-    BastetGameStage.findMice => '輕觸小鼠，淨化纏在牠們身上的黑暗星塵',
-    BastetGameStage.repairRifts => '縫補星塵裂縫，避免遭污染的小鼠繼續湧出',
-    BastetGameStage.calmSwarm => '跟著節奏搖響叉鈴，淨化星塵鼠王',
-  };
-
-  String get _briefingControls => switch (_stage) {
-    BastetGameStage.findMice => '在場景中找出鼠影並輕觸。找到九隻後會立即進入下一關。',
-    BastetGameStage.repairRifts => '從裂縫任一端點起手，沿著黑痕不中斷滑到另一端，共縫合六道。',
-    BastetGameStage.calmSwarm => '青色圓環靠近金色目標環時輕觸中央；太早可等待，錯過則進入下一拍。',
-  };
-
-  String get _briefingScore => switch (_stage) {
-    BastetGameStage.findMice => '每淨化一隻得 5 分，本關最高 30 分。',
-    BastetGameStage.repairRifts => '每完整縫合一道得 5 分，本關最高 30 分。',
-    BastetGameStage.calmSwarm =>
-      'Perfect 得 4 分、Good 得 2 分，本關最高 40 分；三關總分需達 65 分才算完成事件。',
-  };
-
-  String get _briefingBastetLine => switch (_stage) {
-    BastetGameStage.findMice => '不用傷害牠們。找到黑霧，我會替你把它輕輕拍散。',
-    BastetGameStage.repairRifts => '從一端把微光縫到另一端；若中途放手，我們就重新來過。',
-    BastetGameStage.calmSwarm => '別追著節奏跑。看著圓環，我會陪你接住每一次鈴聲。',
+  IconData get _briefingIcon => switch (_stage.id) {
+    'find_mice' => Icons.pest_control_rodent_outlined,
+    'repair_rifts' || 'repair_grid' => Icons.gesture_rounded,
+    'calm_swarm' => Icons.music_note_rounded,
+    'charge_spirit' => Icons.battery_charging_full_rounded,
+    'defeat_giant' => Icons.thunderstorm_rounded,
+    _ => Icons.auto_awesome_rounded,
   };
 
   void _onScoreChanged(int score) {
@@ -421,6 +430,40 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
   void _onFinaleStarted() {
     if (!mounted || _isTransitioning) return;
     setState(() => _isTransitioning = true);
+  }
+
+  Widget _buildGameBoard() {
+    final seed = widget.event.eventId.codeUnits.fold(
+      0,
+      (value, element) => (value * 31 + element) & 0x7fffffff,
+    );
+    final paused = !_isActive || _isSubmitting || _isAwaitingStageStart;
+    switch (_definition.gameType) {
+      case 'bastet_rat_purification':
+        return BastetRatDisasterGame(
+          key: ValueKey('${_definition.gameType}_${_stage.id}'),
+          stage: BastetGameStage.values[_stageIndex],
+          seed: seed,
+          paused: paused,
+          onScoreChanged: _onScoreChanged,
+          onFeedback: _showGuardianFeedback,
+          onFinaleStarted: _onFinaleStarted,
+          onStageCompleted: () => _finishStage(objectiveCompleted: true),
+        );
+      case 'thor_storm_restoration':
+        return ThorStormOutageGame(
+          key: ValueKey('${_definition.gameType}_${_stage.id}'),
+          stage: ThorStormStage.values[_stageIndex],
+          seed: seed,
+          paused: paused,
+          onScoreChanged: _onScoreChanged,
+          onFeedback: _showGuardianFeedback,
+          onFinaleStarted: _onFinaleStarted,
+          onStageCompleted: () => _finishStage(objectiveCompleted: true),
+        );
+      default:
+        return const Center(child: Text('這項事件尚未配置關卡。'));
+    }
   }
 
   @override
@@ -454,14 +497,14 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _stageTitle,
+                            _stage.title,
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                           Text(
-                            _instruction,
+                            _stage.instruction,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -493,24 +536,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                       duration: const Duration(milliseconds: 360),
                       switchInCurve: Curves.easeOutCubic,
                       switchOutCurve: Curves.easeInCubic,
-                      child: BastetRatDisasterGame(
-                        key: ValueKey(_stage),
-                        stage: _stage,
-                        seed: widget.event.eventId.codeUnits.fold(
-                          0,
-                          (value, element) =>
-                              (value * 31 + element) & 0x7fffffff,
-                        ),
-                        paused:
-                            !_isActive ||
-                            _isSubmitting ||
-                            _isAwaitingStageStart,
-                        onScoreChanged: _onScoreChanged,
-                        onFeedback: _showBastetFeedback,
-                        onFinaleStarted: _onFinaleStarted,
-                        onStageCompleted: () =>
-                            _finishStage(objectiveCompleted: true),
-                      ),
+                      child: _buildGameBoard(),
                     ),
                     Positioned(
                       right: -12,
@@ -535,11 +561,11 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                       top: 14,
                       right: 72,
                       child: IgnorePointer(
-                        child: _BastetDialogueBubble(
+                        child: _GuardianDialogueBubble(
                           guardianName: GuardianDictionary.get(
                             _definition.guardianId,
                           ).nameZh,
-                          line: _bastetLine,
+                          line: _guardianLine,
                         ),
                       ),
                     ),
@@ -557,17 +583,17 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                                         scale: value,
                                         child: child,
                                       ),
-                                  child: const Column(
+                                  child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        Icons.nightlight_round,
+                                        Icons.bolt_rounded,
                                         color: Color(0xFFE6C66F),
                                         size: 76,
                                       ),
                                       SizedBox(height: 12),
                                       Text(
-                                        '月鈴逐影',
+                                        _definition.finaleTitle,
                                         style: TextStyle(
                                           color: Color(0xFFF1D991),
                                           fontSize: 24,
@@ -575,7 +601,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                                         ),
                                       ),
                                       SizedBox(height: 5),
-                                      Text('金色鈴聲正在驅散最後的黑霧…'),
+                                      Text(_definition.finaleMessage),
                                     ],
                                   ),
                                 )
@@ -585,7 +611,7 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                                   children: [
                                     CircularProgressIndicator(),
                                     SizedBox(height: 12),
-                                    Text('正在確認淨化結果…'),
+                                    Text('正在確認事件結果…'),
                                   ],
                                 )
                               : const Text('已暫停'),
@@ -623,15 +649,19 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _guardianLineTimer?.cancel();
     super.dispose();
   }
 }
 
-class _BastetDialogueBubble extends StatelessWidget {
+class _GuardianDialogueBubble extends StatelessWidget {
   final String guardianName;
   final String line;
 
-  const _BastetDialogueBubble({required this.guardianName, required this.line});
+  const _GuardianDialogueBubble({
+    required this.guardianName,
+    required this.line,
+  });
 
   @override
   Widget build(BuildContext context) {

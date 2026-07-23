@@ -7,8 +7,11 @@ if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
 
 const brokenSistrumItemId = "[material]broken_sistrum";
+const mjolnirResidualThunderItemId = "[material]mjolnir_residual_thunder";
 const bastetContractItemId = "[item]guardian_summon_bastet";
 const bastetShopItemId = "bastet_invocation_contract";
+const thorContractItemId = "[item]guardian_summon_thor";
+const thorShopItemId = "thor_invocation_contract";
 
 type ParticipationMode = "daily_once" | "unlimited";
 type RegionalEventTemplateConfig = {
@@ -24,28 +27,53 @@ type RegionalEventTemplateConfig = {
   availabilityMode: "recurring" | "scheduled";
 };
 
-const regionalEventTemplates: readonly RegionalEventTemplateConfig[] = [{
-  templateId: "bastet_stardust_rat_disaster",
-  eventType: "regional_disaster",
-  guardianId: "bastet",
-  occurrencePercent: regionalEventLimits.bastetOccurrencePercent,
-  completionScore: regionalEventLimits.bastetCompletionScore,
-  coinReward: regionalEventLimits.bastetCoinReward,
-  dropItemId: brokenSistrumItemId,
-  dropPercent: regionalEventLimits.bastetDropPercent,
-  participationMode: regionalEventLimits.bastetDailyCompletionLimit === 0 ?
-    "unlimited" : "daily_once",
-  availabilityMode: "recurring",
-}];
+const regionalEventTemplates: readonly RegionalEventTemplateConfig[] = [
+  {
+    templateId: "bastet_stardust_rat_disaster",
+    eventType: "regional_disaster",
+    guardianId: "bastet",
+    occurrencePercent: regionalEventLimits.bastetOccurrencePercent,
+    completionScore: regionalEventLimits.bastetCompletionScore,
+    coinReward: regionalEventLimits.bastetCoinReward,
+    dropItemId: brokenSistrumItemId,
+    dropPercent: regionalEventLimits.bastetDropPercent,
+    participationMode: regionalEventLimits.bastetDailyCompletionLimit === 0 ?
+      "unlimited" : "daily_once",
+    availabilityMode: "recurring",
+  },
+  {
+    templateId: "thor_storm_outage",
+    eventType: "regional_disaster",
+    guardianId: "thor",
+    occurrencePercent: regionalEventLimits.thorOccurrencePercent,
+    completionScore: regionalEventLimits.thorCompletionScore,
+    coinReward: regionalEventLimits.thorCoinReward,
+    dropItemId: mjolnirResidualThunderItemId,
+    dropPercent: regionalEventLimits.thorDropPercent,
+    participationMode: regionalEventLimits.thorDailyCompletionLimit === 0 ?
+      "unlimited" : "daily_once",
+    availabilityMode: "recurring",
+  },
+];
 
-const regionalEventShopItems = [{
-  shopItemId: bastetShopItemId,
-  costItemId: brokenSistrumItemId,
-  costAmount: regionalEventLimits.bastetContractCost,
-  rewardItemId: bastetContractItemId,
-  rewardAmount: 1,
-  unique: regionalEventLimits.bastetContractExchangeLimit === 1,
-}] as const;
+const regionalEventShopItems = [
+  {
+    shopItemId: bastetShopItemId,
+    costItemId: brokenSistrumItemId,
+    costAmount: regionalEventLimits.bastetContractCost,
+    rewardItemId: bastetContractItemId,
+    rewardAmount: 1,
+    unique: regionalEventLimits.bastetContractExchangeLimit === 1,
+  },
+  {
+    shopItemId: thorShopItemId,
+    costItemId: mjolnirResidualThunderItemId,
+    costAmount: regionalEventLimits.thorContractCost,
+    rewardItemId: thorContractItemId,
+    rewardAmount: 1,
+    unique: regionalEventLimits.thorContractExchangeLimit === 1,
+  },
+] as const;
 
 const regionalEventInventoryItemIds = [...new Set([
   ...regionalEventTemplates.map((template) => template.dropItemId),
@@ -98,6 +126,16 @@ function safeInventory(value: unknown): Record<string, number> {
       .filter((entry): entry is [string, number] =>
         typeof entry[1] === "number" && Number.isFinite(entry[1]))
       .map(([key, count]) => [key, Math.max(0, Math.floor(count))]),
+  );
+}
+
+function eventInventoryCounts(
+  inventory: Record<string, number>,
+): Record<string, number> {
+  return Object.fromEntries(
+    regionalEventInventoryItemIds.map(
+      (itemId) => [itemId, inventory[itemId] ?? 0],
+    ),
   );
 }
 
@@ -350,7 +388,7 @@ export const getRegionalEventOverview = onCall(async (request) => {
           ...state,
           eventId,
           templateId: template.templateId,
-          attemptCount: state.status === "in_progress" || state.status === "completed" ? 1 : 0,
+          attemptCount: state.status === "completed" ? 1 : 0,
           completionCount: state.status === "completed" ? 1 : 0,
         };
       }
@@ -368,11 +406,9 @@ export const getRegionalEventOverview = onCall(async (request) => {
       completedEventId: completedEntries
         .map(({state}) => state.eventId)
         .find((value): value is string => typeof value === "string") ?? null,
-      hasParticipatedToday: Object.keys(states).length > 0,
+      hasParticipatedToday: completedEntries.length > 0,
       eventStates: responseStates,
-      inventoryCounts: Object.fromEntries(
-        regionalEventInventoryItemIds.map((itemId) => [itemId, inventory[itemId] ?? 0]),
-      ),
+      inventoryCounts: eventInventoryCounts(inventory),
       brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
       ownsBastetContract: (inventory[bastetContractItemId] ?? 0) > 0,
     };
@@ -396,11 +432,14 @@ export const beginRegionalEvent = onCall(async (request) => {
     assertOpenEvent(eventSnapshot.data() ?? {}, identity, now);
     const states = normalizedDailyStates(dailySnapshot.data() ?? {});
     const previous = safeObject(states[identity.templateId]);
+    const completedDailyTemplate = regionalEventTemplates.find((template) =>
+      template.participationMode === "daily_once" &&
+      safeObject(states[template.templateId]).status === "completed");
     if (
       identity.template.participationMode === "daily_once" &&
-      previous.status === "completed"
+      completedDailyTemplate
     ) {
-      throw new HttpsError("failed-precondition", "今天已完成這項每日事件。");
+      throw new HttpsError("failed-precondition", "今天已完成一次區域事件。");
     }
     if (previous.currentAttemptId === attemptId) {
       return {attemptId, alreadyStarted: true};
@@ -455,9 +494,20 @@ export const completeRegionalEvent = onCall(async (request) => {
         remainingCoins: currentCoins,
         awardedCoins: safeCount(state.awardedCoins) || identity.template.coinReward,
         receivedDrop: state.receivedDrop === true,
+        inventoryCounts: eventInventoryCounts(inventory),
         brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
         alreadyCompleted: true,
       };
+    }
+    const completedOtherDailyTemplate = regionalEventTemplates.find((template) =>
+      template.templateId !== identity.templateId &&
+      template.participationMode === "daily_once" &&
+      safeObject(states[template.templateId]).status === "completed");
+    if (
+      identity.template.participationMode === "daily_once" &&
+      completedOtherDailyTemplate
+    ) {
+      throw new HttpsError("failed-precondition", "今天已完成一次區域事件。");
     }
     if (state.currentAttemptId !== attemptId) {
       throw new HttpsError("failed-precondition", "這次事件嘗試已失效，請重新進入。");
@@ -490,6 +540,7 @@ export const completeRegionalEvent = onCall(async (request) => {
       remainingCoins: newCoins,
       awardedCoins: identity.template.coinReward,
       receivedDrop,
+      inventoryCounts: eventInventoryCounts(inventory),
       brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
       alreadyCompleted: false,
     };
@@ -519,9 +570,7 @@ export const exchangeRegionalEventShopItem = onCall(async (request) => {
     return {
       brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
       ownsBastetContract: (inventory[bastetContractItemId] ?? 0) > 0,
-      inventoryCounts: Object.fromEntries(
-        regionalEventInventoryItemIds.map((itemId) => [itemId, inventory[itemId] ?? 0]),
-      ),
+      inventoryCounts: eventInventoryCounts(inventory),
     };
   });
 });

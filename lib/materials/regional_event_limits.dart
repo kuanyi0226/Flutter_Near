@@ -13,4 +13,15 @@ abstract final class RegionalEventLimits {
   static const bastetDropPercent = 30;
   static const bastetContractCost = 20; //合成迎神契所需數量
   static const bastetContractExchangeLimit = 0;
+
+  static const int thorRepairGridSeconds = 60;
+  static const int thorChargeSpiritSeconds = 55;
+  static const int thorDefeatGiantSeconds = 90;
+  static const thorDailyCompletionLimit = 1;
+  static const thorOccurrencePercent = 30;
+  static const thorCompletionScore = 65;
+  static const thorCoinReward = 10;
+  static const thorDropPercent = 30;
+  static const thorContractCost = 20; //合成迎神契所需數量
+  static const thorContractExchangeLimit = 0;
 }

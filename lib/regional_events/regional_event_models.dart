@@ -31,6 +31,13 @@ class RegionalEventDefinition {
   final int occurrencePercent;
   final int completionScore;
   final String backgroundAsset;
+  final List<RegionalEventStageDefinition> stages;
+  final String finaleTitle;
+  final String finaleMessage;
+  final String successTitle;
+  final String successQuote;
+  final String failureTitle;
+  final String failureMessage;
 
   const RegionalEventDefinition({
     required this.templateId,
@@ -49,10 +56,43 @@ class RegionalEventDefinition {
     required this.occurrencePercent,
     required this.completionScore,
     required this.backgroundAsset,
+    required this.stages,
+    required this.finaleTitle,
+    required this.finaleMessage,
+    required this.successTitle,
+    required this.successQuote,
+    required this.failureTitle,
+    required this.failureMessage,
   });
 
   List<String> get storyParagraphs =>
       story.map((section) => section.body).toList(growable: false);
+}
+
+class RegionalEventStageDefinition {
+  final String id;
+  final String title;
+  final String instruction;
+  final String goal;
+  final String controls;
+  final String scoreGuide;
+  final String openingLine;
+  final String briefingLine;
+  final String completionNarration;
+  final int durationSeconds;
+
+  const RegionalEventStageDefinition({
+    required this.id,
+    required this.title,
+    required this.instruction,
+    required this.goal,
+    required this.controls,
+    required this.scoreGuide,
+    required this.openingLine,
+    required this.briefingLine,
+    required this.completionNarration,
+    required this.durationSeconds,
+  });
 }
 
 class RegionalEventStorySection {
@@ -334,6 +374,12 @@ class RegionalEventOverview {
     return dailyCompleted && completedEventId == target.eventId;
   }
 
+  bool isParticipationLocked(RegionalEventDefinition definition) {
+    return definition.participationMode ==
+            RegionalEventParticipationMode.dailyOnce &&
+        dailyCompleted;
+  }
+
   int inventoryCount(String itemId) {
     final count = inventoryCounts[itemId];
     if (count != null) return count;
@@ -349,6 +395,7 @@ class RegionalEventCompletionResult {
   final int remainingCoins;
   final int awardedCoins;
   final bool receivedDrop;
+  final Map<String, int> inventoryCounts;
   final int brokenSistrumCount;
   final bool alreadyCompleted;
 
@@ -356,15 +403,28 @@ class RegionalEventCompletionResult {
     required this.remainingCoins,
     required this.awardedCoins,
     required this.receivedDrop,
+    this.inventoryCounts = const {},
     required this.brokenSistrumCount,
     required this.alreadyCompleted,
   });
 
   factory RegionalEventCompletionResult.fromMap(Map<String, dynamic> map) {
+    final inventoryCounts = <String, int>{};
+    final rawInventoryCounts = map['inventoryCounts'];
+    if (rawInventoryCounts is Map) {
+      for (final entry in rawInventoryCounts.entries) {
+        if (entry.key is String && entry.value is num) {
+          inventoryCounts[entry.key as String] = (entry.value as num)
+              .toInt()
+              .clamp(0, 1 << 31);
+        }
+      }
+    }
     return RegionalEventCompletionResult(
       remainingCoins: (map['remainingCoins'] as num?)?.toInt() ?? 0,
       awardedCoins: (map['awardedCoins'] as num?)?.toInt() ?? 0,
       receivedDrop: map['receivedDrop'] == true,
+      inventoryCounts: Map.unmodifiable(inventoryCounts),
       brokenSistrumCount: (map['brokenSistrumCount'] as num?)?.toInt() ?? 0,
       alreadyCompleted: map['alreadyCompleted'] == true,
     );
@@ -423,6 +483,137 @@ class RegionalEventCatalog {
     occurrencePercent: RegionalEventLimits.bastetOccurrencePercent,
     completionScore: RegionalEventLimits.bastetCompletionScore,
     backgroundAsset: 'assets/img/regional_events/bastet_cat_temple_bg.webp',
+    stages: [
+      RegionalEventStageDefinition(
+        id: 'find_mice',
+        title: '一、找出星塵鼠',
+        instruction: '輕觸躲在場景裡的鼠影',
+        goal: '輕觸小鼠，淨化纏在牠們身上的黑暗星塵',
+        controls: '在場景中找出鼠影並輕觸。找到九隻後會立即進入下一關。',
+        scoreGuide: '每淨化一隻得 5 分，本關最高 30 分。',
+        openingLine: '我在你身邊。找到鼠影就輕輕點它，黑霧交給我的貓掌。',
+        briefingLine: '不用傷害牠們。找到黑霧，我會替你把它輕輕拍散。',
+        completionNarration: '',
+        durationSeconds: RegionalEventLimits.bastetFindMiceSeconds,
+      ),
+      RegionalEventStageDefinition(
+        id: 'repair_rifts',
+        title: '二、縫補星塵裂縫',
+        instruction: '沿著黑色裂縫滑動，從一端完整縫到另一端',
+        goal: '縫補星塵裂縫，避免遭污染的小鼠繼續湧出',
+        controls: '從裂縫任一端點起手，沿著黑痕不中斷滑到另一端，共縫合六道。',
+        scoreGuide: '每完整縫合一道得 5 分，本關最高 30 分。',
+        openingLine: '裂縫正在漏進星塵。沿著黑痕慢慢滑過，我會把鈴聲縫進你的光裡。',
+        briefingLine: '從一端把微光縫到另一端；若中途放手，我們就重新來過。',
+        completionNarration: '',
+        durationSeconds: RegionalEventLimits.bastetRepairRiftsSeconds,
+      ),
+      RegionalEventStageDefinition(
+        id: 'calm_swarm',
+        title: '三、擊退星塵鼠王',
+        instruction: '跟隨叉鈴打擊十次；每次命中都會擊散鼠王黑霧',
+        goal: '跟著節奏搖響叉鈴，淨化星塵鼠王',
+        controls: '青色圓環靠近金色目標環時輕觸中央；太早可等待，錯過則進入下一拍。',
+        scoreGuide: 'Perfect 得 4 分、Good 得 2 分，本關最高 40 分；三關總分需達 65 分。',
+        openingLine: '看著青色圓環。它貼近金環時敲下，我的貓掌會替你回應。',
+        briefingLine: '別追著節奏跑。看著圓環，我會陪你接住每一次鈴聲。',
+        completionNarration: '',
+        durationSeconds: RegionalEventLimits.bastetCalmSwarmSeconds,
+      ),
+    ],
+    finaleTitle: '月鈴逐影',
+    finaleMessage: '金色鈴聲正在驅散最後的黑霧…',
+    successTitle: '站點恢復穩定',
+    successQuote: '做得很好。讓牠們帶著乾淨的影子回家吧。',
+    failureTitle: '鼠王退回黑霧',
+    failureMessage: '叉鈴的節奏尚未完整，未成功淨化鼠王。準備好後，今日仍可重新挑戰。',
+  );
+
+  static const thor = RegionalEventDefinition(
+    templateId: 'thor_storm_outage',
+    eventType: 'regional_disaster',
+    guardianId: 'thor',
+    title: '雷暴斷訊',
+    subtitle: '災厄：星塵雷電巨人',
+    description: '星塵風暴化為雷電巨人赫朗格尼爾，吸走站點電力。失去穩定的光精靈正呼喚居民與索爾並肩修復電網。',
+    storyTitle: '斷訊之夜的雷鳴',
+    story: [
+      RegionalEventStorySection(
+        title: '一、雷暴斷訊',
+        body: '風暴越過廢土時吞進廢棄電纜與器械，最後長成雷電巨人。牠攫住站點避雷塔，電網與光精靈一同失去穩定。',
+      ),
+      RegionalEventStorySection(
+        title: '二、赫朗格尼爾的殘影',
+        body: '居民將這頭由岩塵、廢鐵與雷暴融合的巨人稱為赫朗格尼爾。',
+      ),
+      RegionalEventStorySection(
+        title: '三、信念導雷',
+        body: '微弱的信念沿著光精靈匯聚，召來索爾的神性投影。雷神沒有要求居民迎戰，只把妙爾尼爾的雷光交到願意修好第一條線路的人手中。',
+      ),
+      RegionalEventStorySection(
+        title: '四、並肩修復',
+        body: '玩家先接回電網，再護送光精靈收集電力與信仰光點。當避雷柱重新站起，索爾便能把狂亂雷霆引向安全的導電節點。',
+      ),
+      RegionalEventStorySection(
+        title: '五、妙爾尼爾歸來',
+        body: '妙爾尼爾擊碎巨人核心後循著召喚返回。廢纜與沙塵散落地面，雷聲逐漸變成遠方守護站點的低鳴。',
+      ),
+    ],
+    gameType: 'thor_storm_restoration',
+    difficulty: 1,
+    participationLimit: RegionalEventLimits.thorDailyCompletionLimit,
+    participationMode: RegionalEventLimits.thorDailyCompletionLimit == 0
+        ? RegionalEventParticipationMode.unlimited
+        : RegionalEventParticipationMode.dailyOnce,
+    availabilityMode: RegionalEventAvailabilityMode.recurring,
+    occurrencePercent: RegionalEventLimits.thorOccurrencePercent,
+    completionScore: RegionalEventLimits.thorCompletionScore,
+    backgroundAsset: 'assets/img/regional_events/thor_storm_outage_bg.webp',
+    stages: [
+      RegionalEventStageDefinition(
+        id: 'repair_grid',
+        title: '一、修復電網',
+        instruction: '輕觸旋轉電路，將電源接到光精靈核心',
+        goal: '修復電源與光精靈核心之間的完整通路',
+        controls: '輕觸電路即可旋轉。只有真正與電源聯通的線路會流動發光。',
+        scoreGuide: '依電流實際抵達的線路得分，接通完成可得 30 分。',
+        openingLine: '先把線路接回來。別急，一格一格轉，我替你擋住亂竄的雷。',
+        briefingLine: '看見發光的線了嗎？讓它一路走到核心，剩下的雷交給我。',
+        completionNarration: '好樣的，電網醒了。雷不是只會破壞，走對了路，它也能把整座站點照亮。',
+        durationSeconds: RegionalEventLimits.thorRepairGridSeconds,
+      ),
+      RegionalEventStageDefinition(
+        id: 'charge_spirit',
+        title: '二、蓄電',
+        instruction: '拖曳光精靈接住電力與信仰光點，避開星塵球',
+        goal: '替光精靈蓄滿穩定電力，準備重新啟動避雷塔',
+        controls: '單指拖曳光精靈接住藍色電力與金色信仰光點。',
+        scoreGuide: '收集完光點可得 30 分',
+        openingLine: '把光精靈帶到光點下面。漏掉幾個沒關係，我會把下一道雷送得更近。',
+        briefingLine: '抓穩就好，不用逞強。星塵球撞上來時，我的雷盾會先接住。',
+        completionNarration: '蓄電夠了，光精靈也站穩了。接下來是大傢伙——你修塔，我來正面扛住赫朗格尼爾。',
+        durationSeconds: RegionalEventLimits.thorChargeSpiritSeconds,
+      ),
+      RegionalEventStageDefinition(
+        id: 'defeat_giant',
+        title: '三、雷擊赫朗格尼爾',
+        instruction: '逐座修復避雷柱、後拉彈射並召回妙爾尼爾三次、跟準節奏點亮導電節點',
+        goal: '與索爾並肩引導最後一道雷，淨化星塵雷電巨人',
+        controls:
+            '先直接點擊各根避雷柱完成修復；接著按住妙爾尼爾向後拉，讓預測落點對準巨人身上的小光圈，放開手指彈射。命中並召回三次後，等青色能量球覆滿藍色圓環再點擊節點。',
+        scoreGuide: '完成三座避雷柱、三次雷錘命中與召回、五個節奏節點共可得 40 分。',
+        openingLine: '赫朗格尼爾就在前面。你照顧避雷柱與導電節點，我保證牠的雷碰不到你。',
+        briefingLine: '先直接點亮三座避雷柱。看準柱身就動手，我會先對抗雷霆巨人。',
+        completionNarration: '',
+        durationSeconds: RegionalEventLimits.thorDefeatGiantSeconds,
+      ),
+    ],
+    finaleTitle: '雷霆萬鈞',
+    finaleMessage: '妙爾尼爾正擊碎巨人的雷暴核心…',
+    successTitle: '站點恢復供電',
+    successQuote: '幹得漂亮。真正撐過風暴的從來不只是一把錘，而是願意把燈重新接亮的人。',
+    failureTitle: '雷暴仍在盤旋',
+    failureMessage: '導電節點還沒有完全穩定。先喘口氣，索爾與光精靈會替你保留下一次修復機會。',
   );
 
   static const reward = RegionalEventRewardDefinition(
@@ -437,25 +628,61 @@ class RegionalEventCatalog {
     ],
   );
 
-  static const shopItem = RegionalEventShopItemDefinition(
-    shopItemId: 'bastet_invocation_contract',
-    itemType: 'invocation_contract',
-    description: '以破碎叉鈴重新拼合的古老神契。完整鈴聲將引導芭絲特再次回應居民的心聲。',
-    costItemId: '[material]broken_sistrum',
-    costAmount: RegionalEventLimits.bastetContractCost,
-    rewardItemId: '[item]guardian_summon_bastet',
-    rewardAmount: 1,
-    unique: RegionalEventLimits.bastetContractExchangeLimit == 1,
+  static const thorReward = RegionalEventRewardDefinition(
+    coinAmount: RegionalEventLimits.thorCoinReward,
+    dropTable: [
+      RegionalEventDropDefinition(
+        itemId: '[material]mjolnir_residual_thunder',
+        itemType: 'material',
+        amount: 1,
+        probability: RegionalEventLimits.thorDropPercent / 100,
+      ),
+    ],
   );
 
-  static const shopItems = <RegionalEventShopItemDefinition>[shopItem];
+  static const Map<String, RegionalEventShopItemDefinition> shopItemsById = {
+    'bastet_invocation_contract': RegionalEventShopItemDefinition(
+      shopItemId: 'bastet_invocation_contract',
+      itemType: 'invocation_contract',
+      description:
+          '以破碎叉鈴重新拼合的古老神契。'
+          '完整鈴聲將引導芭絲特再次回應居民的心聲。',
+      costItemId: '[material]broken_sistrum',
+      costAmount: RegionalEventLimits.bastetContractCost,
+      rewardItemId: '[item]guardian_summon_bastet',
+      rewardAmount: 1,
+      unique: RegionalEventLimits.bastetContractExchangeLimit == 1,
+    ),
+
+    'thor_invocation_contract': RegionalEventShopItemDefinition(
+      shopItemId: 'thor_invocation_contract',
+      itemType: 'invocation_contract',
+      description:
+          '以妙爾尼爾散落的殘雷重新刻成的迎神契。'
+          '當站點電網再次點亮，索爾將循著雷鳴回應居民的呼喚。',
+      costItemId: '[material]mjolnir_residual_thunder',
+      costAmount: RegionalEventLimits.thorContractCost,
+      rewardItemId: '[item]guardian_summon_thor',
+      rewardAmount: 1,
+      unique: RegionalEventLimits.thorContractExchangeLimit == 1,
+    ),
+  };
+
+  static Iterable<RegionalEventShopItemDefinition> get shopItems =>
+      shopItemsById.values;
+
+  static RegionalEventShopItemDefinition? shopItemFor(String shopItemId) {
+    return shopItemsById[shopItemId];
+  }
 
   static const definitions = <String, RegionalEventDefinition>{
     'bastet_stardust_rat_disaster': bastet,
+    'thor_storm_outage': thor,
   };
 
   static const rewards = <String, RegionalEventRewardDefinition>{
     'bastet_stardust_rat_disaster': reward,
+    'thor_storm_outage': thorReward,
   };
 
   static RegionalEventDefinition? definitionFor(String? templateId) =>

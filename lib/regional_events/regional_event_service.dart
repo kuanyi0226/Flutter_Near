@@ -158,11 +158,7 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
             ...state,
             'eventId': eventId,
             'templateId': definition.templateId,
-            'attemptCount':
-                state['status'] == 'in_progress' ||
-                    state['status'] == 'completed'
-                ? 1
-                : 0,
+            'attemptCount': state['status'] == 'completed' ? 1 : 0,
             'completionCount': state['status'] == 'completed' ? 1 : 0,
           };
         }
@@ -185,7 +181,7 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
         'events': events,
         'dailyCompleted': completed.isNotEmpty,
         'completedEventId': completedState?['eventId'],
-        'hasParticipatedToday': dailyStates.isNotEmpty,
+        'hasParticipatedToday': completed.isNotEmpty,
         'eventStates': responseStates,
         'inventoryCounts': inventory,
         'brokenSistrumCount': inventory['[material]broken_sistrum'] ?? 0,
@@ -363,7 +359,19 @@ class RegionalEventService {
           current.eventStates,
         );
         final inventoryCounts = Map<String, int>.from(current.inventoryCounts)
-          ..['[material]broken_sistrum'] = result.brokenSistrumCount;
+          ..addAll(result.inventoryCounts);
+        if (result.inventoryCounts.isEmpty) {
+          if (event.templateId == RegionalEventCatalog.bastet.templateId) {
+            inventoryCounts['[material]broken_sistrum'] =
+                result.brokenSistrumCount;
+          } else if (result.receivedDrop) {
+            final drop = RegionalEventCatalog.rewardFor(
+              event.templateId,
+            ).primaryDrop;
+            inventoryCounts[drop.itemId] =
+                (inventoryCounts[drop.itemId] ?? 0) + drop.amount;
+          }
+        }
         final previous = states[eventId];
         states[eventId] = RegionalEventDailyEventState(
           eventId: eventId,
@@ -381,7 +389,9 @@ class RegionalEventService {
           hasParticipatedToday: true,
           eventStates: Map.unmodifiable(states),
           inventoryCounts: Map.unmodifiable(inventoryCounts),
-          brokenSistrumCount: result.brokenSistrumCount,
+          brokenSistrumCount:
+              inventoryCounts['[material]broken_sistrum'] ??
+              result.brokenSistrumCount,
         );
         _overviewRequest = Future.value(_overview!);
       }
@@ -417,14 +427,11 @@ class RegionalEventService {
           eventId: eventId,
           templateId: previous?.templateId ?? event.templateId,
           status: 'in_progress',
-          attemptCount: (previous?.attemptCount ?? 0) + 1,
+          attemptCount: previous?.attemptCount ?? 0,
           completionCount: previous?.completionCount ?? 0,
           lastScore: previous?.lastScore ?? 0,
         );
-        _overview = current.copyWith(
-          hasParticipatedToday: true,
-          eventStates: Map.unmodifiable(states),
-        );
+        _overview = current.copyWith(eventStates: Map.unmodifiable(states));
         _overviewRequest = Future.value(_overview!);
       }
     } catch (error) {
@@ -437,8 +444,13 @@ class RegionalEventService {
     _activeEvents.remove(eventId);
   }
 
-  Future<RegionalEventOverview> exchangeBastetContract() async {
-    return exchangeShopItem(RegionalEventCatalog.shopItem);
+  /// 依商品 ID 進行交換，方便其他頁面共用。
+  Future<RegionalEventOverview> exchangeShopItemById(String shopItemId) {
+    final item = RegionalEventCatalog.shopItemFor(shopItemId);
+    if (item == null) {
+      throw const RegionalEventException('找不到這項事件商店商品。');
+    }
+    return exchangeShopItem(item);
   }
 
   Future<RegionalEventOverview> exchangeShopItem(
@@ -447,25 +459,29 @@ class RegionalEventService {
     try {
       final data = await _backend.exchangeShopItem(item.shopItemId);
       final current = _overview ?? await loadOverview(force: true);
-      final inventoryCounts = Map<String, int>.from(current.inventoryCounts);
       final rawCounts = data['inventoryCounts'];
-      if (rawCounts is Map) {
-        for (final entry in rawCounts.entries) {
-          if (entry.key is String && entry.value is num) {
-            inventoryCounts[entry.key as String] = (entry.value as num).toInt();
-          }
-        }
-      } else {
-        inventoryCounts[item.costItemId] =
-            (data['brokenSistrumCount'] as num?)?.toInt() ?? 0;
-        inventoryCounts[item.rewardItemId] = data['ownsBastetContract'] == true
-            ? 1
-            : 0;
+
+      // 新版後端應回傳通用 inventoryCounts。若仍是舊格式，
+      // 重新讀取 Overview，避免把芭絲特專用欄位錯套到索爾。
+      if (rawCounts is! Map) {
+        _overviewRequest = null;
+        return loadOverview(force: true);
       }
+
+      final inventoryCounts = Map<String, int>.from(current.inventoryCounts);
+      for (final entry in rawCounts.entries) {
+        if (entry.key is String && entry.value is num) {
+          inventoryCounts[entry.key as String] = (entry.value as num)
+              .toInt()
+              .clamp(0, 1 << 31);
+        }
+      }
+
       final updated = current.copyWith(
-        brokenSistrumCount: (data['brokenSistrumCount'] as num?)?.toInt() ?? 0,
-        ownsBastetContract: data['ownsBastetContract'] == true,
         inventoryCounts: Map.unmodifiable(inventoryCounts),
+        brokenSistrumCount: inventoryCounts['[material]broken_sistrum'] ?? 0,
+        ownsBastetContract:
+            (inventoryCounts['[item]guardian_summon_bastet'] ?? 0) > 0,
       );
       _overview = updated;
       _overviewRequest = Future.value(updated);
@@ -507,6 +523,8 @@ class RegionalEventException implements Exception {
           return const RegionalEventException('事件兌換素材數量還不夠。');
         case 'failed-precondition':
           return RegionalEventException(error.message ?? '目前無法完成這項操作。');
+        case 'invalid-argument':
+          return RegionalEventException(error.message ?? '事件商店商品資料不正確。');
         case 'not-found':
           if ((error.message ?? '').trim().toUpperCase() == 'NOT FOUND') {
             return const RegionalEventException('事件入口暫時未連線，請稍後再試。');

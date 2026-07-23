@@ -36,25 +36,22 @@ class _NoopRegionalEventBackend implements RegionalEventBackend {
 
 void main() {
   test('最後一關結束後不會重複計入當前關卡分數', () {
-    final scores = <BastetGameStage, int>{
-      BastetGameStage.findMice: 20,
-      BastetGameStage.repairRifts: 25,
-    };
+    final scores = <String, int>{'find_mice': 20, 'repair_rifts': 25};
 
     expect(
       calculateRegionalEventDisplayedScore(
         stageScores: scores,
-        currentStage: BastetGameStage.calmSwarm,
+        currentStageId: 'calm_swarm',
         currentScore: 38,
       ),
       83,
     );
 
-    scores[BastetGameStage.calmSwarm] = 38;
+    scores['calm_swarm'] = 38;
     expect(
       calculateRegionalEventDisplayedScore(
         stageScores: scores,
-        currentStage: BastetGameStage.calmSwarm,
+        currentStageId: 'calm_swarm',
         currentScore: 38,
       ),
       83,
@@ -100,8 +97,17 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('芭絲特的行動提示'), findsNothing);
+    expect(
+      find.text(RegionalEventCatalog.bastet.stages.first.openingLine),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(milliseconds: 1800));
+    expect(
+      find.text(RegionalEventCatalog.bastet.stages.first.briefingLine),
+      findsOneWidget,
+    );
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('19s'), findsOneWidget);
+    expect(find.text('17s'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -57,7 +57,14 @@ class _FakeBackend implements RegionalEventBackend {
   @override
   Future<Map<String, dynamic>> exchangeShopItem(String shopItemId) async {
     exchangeCalls++;
-    return {'brokenSistrumCount': 0, 'ownsBastetContract': true};
+    return {
+      'inventoryCounts': {
+        '[material]broken_sistrum': 0,
+        '[item]guardian_summon_bastet': 1,
+      },
+      'brokenSistrumCount': 0,
+      'ownsBastetContract': true,
+    };
   }
 }
 
@@ -102,6 +109,10 @@ void main() {
     expect(backend.beginCalls, 1);
     expect(backend.lastStationId, 'NCKU_E2');
     expect(backend.lastTemplateId, RegionalEventCatalog.bastet.templateId);
+    final inProgressOverview = await service.loadOverview();
+    expect(inProgressOverview.dailyCompleted, isFalse);
+    expect(inProgressOverview.hasParticipatedToday, isFalse);
+    expect(inProgressOverview.eventStates['event']?.attemptCount, 0);
 
     service.releaseLocalAttempt('event');
     await service.beginEvent(_event);
@@ -127,7 +138,9 @@ void main() {
     expect(backend.beginCalls, 1);
     expect(backend.completionCalls, 1);
 
-    final overview = await service.exchangeBastetContract();
+    final overview = await service.exchangeShopItemById(
+      'bastet_invocation_contract',
+    );
     expect(overview.brokenSistrumCount, 0);
     expect(overview.ownsBastetContract, isTrue);
     expect(backend.exchangeCalls, 1);

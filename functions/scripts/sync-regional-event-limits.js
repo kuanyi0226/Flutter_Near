@@ -23,6 +23,13 @@ const requiredKeys = [
   "bastetDropPercent",
   "bastetContractCost",
   "bastetContractExchangeLimit",
+  "thorDailyCompletionLimit",
+  "thorOccurrencePercent",
+  "thorCompletionScore",
+  "thorCoinReward",
+  "thorDropPercent",
+  "thorContractCost",
+  "thorContractExchangeLimit",
 ];
 
 for (const key of requiredKeys) {
@@ -34,6 +41,9 @@ for (const key of [
   "bastetOccurrencePercent",
   "bastetCompletionScore",
   "bastetDropPercent",
+  "thorOccurrencePercent",
+  "thorCompletionScore",
+  "thorDropPercent",
 ]) {
   if (entries[key] > 100) {
     throw new Error(`RegionalEventLimits.${key} 不可超過 100。`);
@@ -42,8 +52,14 @@ for (const key of [
 if (![0, 1].includes(entries.bastetDailyCompletionLimit)) {
   throw new Error("bastetDailyCompletionLimit 目前只支援 0（不限）或 1。 ");
 }
+if (![0, 1].includes(entries.thorDailyCompletionLimit)) {
+  throw new Error("thorDailyCompletionLimit 目前只支援 0（不限）或 1。 ");
+}
 if (![0, 1].includes(entries.bastetContractExchangeLimit)) {
   throw new Error("bastetContractExchangeLimit 目前只支援 0（不限）或 1。 ");
+}
+if (![0, 1].includes(entries.thorContractExchangeLimit)) {
+  throw new Error("thorContractExchangeLimit 目前只支援 0（不限）或 1。 ");
 }
 
 const output = `// GENERATED FILE. Edit lib/materials/regional_event_limits.dart instead.\n` +

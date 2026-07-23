@@ -79,6 +79,15 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/materials/broken_sistrum.png',
       description: '在對抗星塵鼠災後留下的古老叉鈴碎片。殘缺金屬仍保存著芭絲特安撫躁動星塵的微弱節奏。可於區域事件商店合成芭絲特迎神契',
     ),
+    '[material]mjolnir_residual_thunder': InventoryItemDef(
+      id: '[material]mjolnir_residual_thunder',
+      nameZh: '妙爾尼爾的殘雷',
+      nameEn: 'Residual Thunder of Mjölnir',
+      imagePath:
+          'assets/img/collections/materials/mjolnir_residual_thunder.png',
+      description:
+          '在「雷暴斷訊」事件結束後凝聚而成的雷霆戰鎚殘骸。破碎的電光仍勉強維持著妙爾尼爾的輪廓，沒有金屬實體，卻保存著雷神之鎚不屈的力量。可於區域事件商店合成索爾迎神契。',
+    ),
     '[item]resonance_proposal': InventoryItemDef(
       id: '[item]resonance_proposal',
       nameZh: '共鳴議案',
@@ -158,6 +167,21 @@ class InventoryDictionary {
       nameEn: 'Bastet Summon Sigil',
       imagePath: 'assets/img/guardian/summon/bastet_summon.png',
       description: '用來迎請守護神「芭絲特」。',
+    ),
+    '[item]guardian_token_thor': InventoryItemDef(
+      id: '[item]guardian_token_thor',
+      nameZh: '雷霆橡實',
+      nameEn: 'Thunderstruck Acorn',
+      imagePath: 'assets/img/guardian/token/thor_token.png',
+      description: '一顆承載索爾祝福的雷霆橡實，表面留有宛如閃電的焦痕，象徵勇氣、堅韌與歷經風暴後仍能再次成長，記錄你與索爾的相遇。',
+    ),
+
+    '[item]guardian_summon_thor': InventoryItemDef(
+      id: '[item]guardian_summon_thor',
+      nameZh: '索爾迎神契',
+      nameEn: 'Thor Summon Sigil',
+      imagePath: 'assets/img/guardian/summon/thor_summon.png',
+      description: '用來迎請守護神「索爾」。',
     ),
   };
 

@@ -40,10 +40,16 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
     final definition =
         RegionalEventCatalog.definitionFor(event.templateId) ??
         RegionalEventCatalog.bastet;
-    if (event.status != RegionalEventStatus.active ||
-        (definition.participationMode ==
-                RegionalEventParticipationMode.dailyOnce &&
-            overview.isEventCompleted(event))) {
+    final dailyLocked = overview.isParticipationLocked(definition);
+    if (event.status != RegionalEventStatus.active) {
+      return false;
+    }
+    if (dailyLocked) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('今天已完成一次區域事件，明天再回應新的訊號。')));
+      }
       return false;
     }
     try {
@@ -153,132 +159,21 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
     );
   }
 
-  Future<void> _showShop(
-    RegionalEventOverview overview,
-    RegionalEventShopItemDefinition item,
-  ) async {
-    var current = overview;
-    var isBusy = false;
-    final updated = await showModalBottomSheet<RegionalEventOverview>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1A1817),
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          final costCount = current.inventoryCount(item.costItemId);
-          final ownsUniqueReward =
-              item.unique && current.inventoryCount(item.rewardItemId) > 0;
-          return SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.rewardName,
-                    style: const TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF24211F),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0x335DCBC5)),
-                    ),
-                    child: Row(
-                      children: [
-                        _InventoryAssetImage(
-                          asset: item.rewardAsset,
-                          width: 82,
-                          height: 82,
-                          borderRadius: 12,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.rewardName,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                '需要 ${item.costAmount} 枚${item.costName}',
-                                style: const TextStyle(
-                                  color: Color(0xFFE0C17C),
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                item.description,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Color(0xFF8E8981),
-                                  fontSize: 11,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed:
-                          ownsUniqueReward ||
-                              costCount < item.costAmount ||
-                              isBusy
-                          ? null
-                          : () async {
-                              setSheetState(() => isBusy = true);
-                              try {
-                                current = await _service.exchangeShopItem(item);
-                                if (sheetContext.mounted) {
-                                  Navigator.pop(sheetContext, current);
-                                }
-                              } on RegionalEventException catch (error) {
-                                if (!sheetContext.mounted) return;
-                                ScaffoldMessenger.of(sheetContext).showSnackBar(
-                                  SnackBar(content: Text(error.message)),
-                                );
-                                setSheetState(() => isBusy = false);
-                              }
-                            },
-                      child: Text(
-                        ownsUniqueReward
-                            ? '已持有迎神契'
-                            : costCount < item.costAmount
-                            ? '素材不足'
-                            : '交換迎神契',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+  Future<void> _openEventShop(RegionalEventOverview overview) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => _RegionalEventShopPage(
+          initialOverview: overview,
+          service: _service,
+          onOverviewChanged: (updated) {
+            if (!mounted) return;
+            setState(() {
+              _overviewFuture = Future.value(updated);
+            });
+          },
+        ),
       ),
     );
-    if (!mounted || updated == null) return;
-    setState(() => _overviewFuture = Future.value(updated));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('${item.rewardName}已放入背包。')));
   }
 
   @override
@@ -299,6 +194,21 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
             ),
           ],
         ),
+        actions: [
+          FutureBuilder<RegionalEventOverview>(
+            future: _overviewFuture,
+            builder: (context, snapshot) {
+              return IconButton(
+                tooltip: '事件商店',
+                onPressed: snapshot.hasData
+                    ? () => _openEventShop(snapshot.data!)
+                    : null,
+                icon: const Icon(Icons.storefront_rounded),
+              );
+            },
+          ),
+          const SizedBox(width: 6),
+        ],
       ),
       body: FutureBuilder<RegionalEventOverview>(
         future: _overviewFuture,
@@ -345,20 +255,6 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                const SizedBox(height: 14),
-                const _SectionHeader(
-                  title: '事件商店',
-                  subtitle: '兌換限定物品',
-                  icon: Icons.auto_awesome_mosaic_outlined,
-                ),
-                const SizedBox(height: 10),
-                for (final item in RegionalEventCatalog.shopItems) ...[
-                  _ShopItemCard(
-                    item: item,
-                    onOpen: () => _showShop(overview, item),
-                  ),
-                  const SizedBox(height: 10),
-                ],
               ],
             ),
           );
@@ -447,12 +343,15 @@ class _EventListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final completed =
+    final completedThisEvent =
         definition.participationMode ==
             RegionalEventParticipationMode.dailyOnce &&
         overview.isEventCompleted(event);
-    final stateLabel = completed
+    final dailyLocked = overview.isParticipationLocked(definition);
+    final stateLabel = completedThisEvent
         ? '今日已完成'
+        : dailyLocked
+        ? '今日已回應其他區域事件'
         : event.status == RegionalEventStatus.active
         ? '剩餘 ${_remainingLabel(event.endsAt)}'
         : '目前無法進入';
@@ -502,7 +401,7 @@ class _EventListTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: completed
+                        color: dailyLocked
                             ? const Color(0xFF9AA39F)
                             : const Color(0xFF73C9C4),
                         fontSize: 11,
@@ -620,10 +519,11 @@ class _EventCatalogCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final completed =
+    final completedThisEvent =
         definition.participationMode ==
             RegionalEventParticipationMode.dailyOnce &&
         overview.isEventCompleted(event);
+    final dailyLocked = overview.isParticipationLocked(definition);
     final guardian = GuardianDictionary.get(definition.guardianId);
     final state = overview.eventStates[event.eventId];
     return _SurfaceCard(
@@ -695,12 +595,12 @@ class _EventCatalogCard extends StatelessWidget {
                 text:
                     definition.participationMode ==
                         RegionalEventParticipationMode.dailyOnce
-                    ? '每日限完成一次'
+                    ? '每日只能參與1次區域事件'
                     : '可重複參與',
               ),
               _EventTag(text: '剩餘 ${_remainingLabel(event.endsAt)}'),
-              if (state != null && state.attemptCount > 0)
-                _EventTag(text: '今日已嘗試 ${state.attemptCount} 次'),
+              if (state != null && state.status == 'in_progress')
+                const _EventTag(text: '未通關不計入每日次數'),
             ],
           ),
           const SizedBox(height: 12),
@@ -716,14 +616,22 @@ class _EventCatalogCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: completed || isStarting ? null : onStart,
+                  onPressed: dailyLocked || isStarting ? null : onStart,
                   icon: isStarting
                       ? const SizedBox.square(
                           dimension: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : Icon(completed ? Icons.check : Icons.pets),
-                  label: Text(completed ? '今日已完成' : '進入事件'),
+                      : Icon(
+                          dailyLocked ? Icons.lock_clock : Icons.door_back_door,
+                        ),
+                  label: Text(
+                    completedThisEvent
+                        ? '今日已完成'
+                        : dailyLocked
+                        ? '今日次數已耗盡'
+                        : '進入事件',
+                  ),
                 ),
               ),
             ],
@@ -776,48 +684,295 @@ class _EventRewardLine extends StatelessWidget {
   }
 }
 
-class _ShopItemCard extends StatelessWidget {
-  final RegionalEventShopItemDefinition item;
-  final VoidCallback onOpen;
+class _RegionalEventShopPage extends StatefulWidget {
+  final RegionalEventOverview initialOverview;
+  final RegionalEventService service;
+  final ValueChanged<RegionalEventOverview> onOverviewChanged;
 
-  const _ShopItemCard({required this.item, required this.onOpen});
+  const _RegionalEventShopPage({
+    required this.initialOverview,
+    required this.service,
+    required this.onOverviewChanged,
+  });
+
+  @override
+  State<_RegionalEventShopPage> createState() => _RegionalEventShopPageState();
+}
+
+class _RegionalEventShopPageState extends State<_RegionalEventShopPage> {
+  late RegionalEventOverview _overview;
+  final Set<String> _busyItemIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _overview = widget.initialOverview;
+  }
+
+  void _showBottomMessage(String message, {bool error = false}) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: error
+              ? const Color(0xFF7B3030)
+              : const Color(0xFF243F3D),
+        ),
+      );
+  }
+
+  Future<void> _exchange(RegionalEventShopItemDefinition item) async {
+    if (_busyItemIds.contains(item.shopItemId)) return;
+
+    final costCount = _overview.inventoryCount(item.costItemId);
+
+    if (costCount < item.costAmount) {
+      final missing = item.costAmount - costCount;
+      _showBottomMessage('${item.costName}不足，還缺 $missing 個。', error: true);
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF20262D),
+        title: Text('兌換${item.rewardName}'),
+        content: Text(
+          '消耗 ${item.costAmount} 個${item.costName}，'
+          '兌換 ${item.rewardAmount} 個${item.rewardName}？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('確認兌換'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busyItemIds.add(item.shopItemId));
+
+    try {
+      final updated = await widget.service.exchangeShopItem(item);
+      if (!mounted) return;
+
+      setState(() {
+        _overview = updated;
+        _busyItemIds.remove(item.shopItemId);
+      });
+
+      widget.onOverviewChanged(updated);
+      _showBottomMessage('${item.rewardName}已放入背包。');
+    } on RegionalEventException catch (error) {
+      if (!mounted) return;
+      setState(() => _busyItemIds.remove(item.shopItemId));
+      _showBottomMessage(error.message, error: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busyItemIds.remove(item.shopItemId));
+      _showBottomMessage('兌換失敗，請稍後再試。', error: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return _SurfaceCard(
-      child: Row(
-        children: [
-          _InventoryAssetImage(
-            asset: item.rewardAsset,
-            width: 58,
-            height: 58,
-            borderRadius: 12,
+    final items = RegionalEventCatalog.shopItems.toList(growable: false);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF17202A),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF17202A),
+        title: const Text('事件商店'),
+      ),
+      body: SafeArea(
+        top: false,
+        child: items.isEmpty
+            ? const Center(
+                child: Text(
+                  '目前沒有可兌換的限定物品。',
+                  style: TextStyle(color: AppColors.bodyText),
+                ),
+              )
+            : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 7),
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  final costCount = _overview.inventoryCount(item.costItemId);
+                  final enough = costCount >= item.costAmount;
+                  final busy = _busyItemIds.contains(item.shopItemId);
+
+                  return _EventShopRow(
+                    item: item,
+                    costCount: costCount,
+                    enough: enough,
+                    busy: busy,
+                    onTap: () => _exchange(item),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+}
+
+class _EventShopRow extends StatelessWidget {
+  final RegionalEventShopItemDefinition item;
+  final int costCount;
+  final bool enough;
+  final bool busy;
+  final VoidCallback onTap;
+
+  const _EventShopRow({
+    required this.item,
+    required this.costCount,
+    required this.enough,
+    required this.busy,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final statusText = enough ? '可兌換' : '素材不足';
+
+    final statusColor = enough
+        ? const Color(0xFF74E03C)
+        : const Color(0xFFE6A6A0);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: busy ? null : onTap,
+        borderRadius: BorderRadius.circular(4),
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF334050), Color(0xFF263341)],
+            ),
+            border: Border.all(
+              color: enough ? const Color(0x99E9D9AE) : const Color(0x66596977),
+              width: enough ? 1.5 : 1,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 5,
+                offset: Offset(0, 2),
+              ),
+            ],
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 86),
+            child: Row(
               children: [
-                Text(
-                  item.rewardName,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
+                Container(
+                  width: 76,
+                  margin: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF31566A),
+                    border: Border.all(color: const Color(0x667FC2D6)),
+                  ),
+                  child: Center(
+                    child: _InventoryAssetImage(
+                      asset: item.rewardAsset,
+                      width: 58,
+                      height: 58,
+                    ),
                   ),
                 ),
-                Text(
-                  '需要 ${item.costAmount} 枚${item.costName}',
-                  style: const TextStyle(color: AppColors.bodyText),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.rewardName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFFF2EEE4),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Row(
+                          children: [
+                            _InventoryAssetImage(
+                              asset: item.costItem.imagePath,
+                              width: 25,
+                              height: 25,
+                              borderRadius: 5,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                '${item.costName}  $costCount / ${item.costAmount}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: enough
+                                      ? const Color(0xFFD9E7DF)
+                                      : const Color(0xFFFFB5AD),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(right: 11),
+                  child: busy
+                      ? const SizedBox.square(
+                          dimension: 23,
+                          child: CircularProgressIndicator(strokeWidth: 2.4),
+                        )
+                      : Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              statusText,
+                              style: TextStyle(
+                                color: statusColor,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              enough ? '點擊兌換' : '素材不足',
+                              style: const TextStyle(
+                                color: Color(0xFFBCC5CC),
+                                fontSize: 10,
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ],
             ),
           ),
-          IconButton(
-            onPressed: onOpen,
-            tooltip: '開啟交換',
-            icon: const Icon(Icons.arrow_forward_ios_rounded, size: 18),
-          ),
-        ],
+        ),
       ),
     );
   }
