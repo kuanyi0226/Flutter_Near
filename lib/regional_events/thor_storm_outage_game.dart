@@ -501,7 +501,7 @@ class _ThorStormOutageGameState extends State<ThorStormOutageGame>
         _isHammerAiming = true;
         _hammerPullPoint = const Offset(.5, .84);
       });
-      widget.onFeedback?.call('按住妙爾尼爾向後拉，讓預測落點對準巨人身上的光圈。');
+      widget.onFeedback?.call('按住妙爾尼爾向後拉，讓預測落點對準巨人身上的弱點。');
     }
   }
 
@@ -679,7 +679,7 @@ class _ThorStormOutageGameState extends State<ThorStormOutageGame>
       if ((point - const Offset(.5, .84)).distance < .18) {
         widget.onFeedback?.call('按住妙爾尼爾向後拉，瞄準光圈後放開手指。');
       } else {
-        widget.onFeedback?.call('妙爾尼爾在畫面下方。要按住向後拉，不能只點一下。');
+        widget.onFeedback?.call('妙爾尼爾在畫面下方。要按住向後拉');
       }
       return;
     }
@@ -701,11 +701,11 @@ class _ThorStormOutageGameState extends State<ThorStormOutageGame>
       ];
       final target = nodes[_litNodes];
       if ((point - target).distance >= .09) {
-        widget.onFeedback?.call('請點擊目前有藍色圓環標記的導電節點。');
+        widget.onFeedback?.call('請鎚擊目前有藍色圓環標記的導電節點。');
         return;
       }
       if (_nodeChargeProgress < .88) {
-        widget.onFeedback?.call('再等一下。青色能量球覆滿藍色圓環時再點擊。');
+        widget.onFeedback?.call('再等一下。青色能量球充飽電再進行鎚擊。');
         return;
       }
       if ((point - target).distance < .09) {
@@ -722,7 +722,7 @@ class _ThorStormOutageGameState extends State<ThorStormOutageGame>
           widget.onFeedback?.call('最後一擊命中。赫朗格尼爾的雷暴軀殼正在崩解。');
           _scheduleStageCompleted(const Duration(milliseconds: 1900));
         } else {
-          widget.onFeedback?.call('節奏命中。等下一顆青色能量球覆滿圓環。');
+          widget.onFeedback?.call('鎚擊命中。等下一顆青色能量球覆滿圓環。');
         }
       }
     }

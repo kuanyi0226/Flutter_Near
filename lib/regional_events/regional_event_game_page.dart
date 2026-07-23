@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../materials/guardian_info.dart';
+import '../widgets/bgm_player.dart';
 import 'bastet_rat_disaster_game.dart';
 import 'regional_event_models.dart';
 import 'regional_event_service.dart';
@@ -60,6 +61,17 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
       RegionalEventCatalog.rewardFor(widget.event.templateId);
   RegionalEventStageDefinition get _stage => _definition.stages[_stageIndex];
   bool get _isFinalStage => _stageIndex == _definition.stages.length - 1;
+
+  String? get _eventBgmAsset {
+    switch (_definition.gameType) {
+      case 'thor_storm_restoration':
+        return 'bgm/event_thor_bgm.mp3';
+      case 'bastet_rat_purification':
+        return 'bgm/event_bastet_bgm.mp3';
+      default:
+        return null;
+    }
+  }
 
   @override
   void initState() {
@@ -477,169 +489,187 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
       },
       child: Scaffold(
         backgroundColor: const Color(0xFF0D0C0C),
-        body: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      onPressed: () async {
-                        if (await _confirmLeave() && context.mounted) {
-                          Navigator.pop(context);
-                        }
-                      },
-                      icon: const Icon(Icons.close),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_eventBgmAsset case final assetPath?)
+              BgmPlayer(
+                key: ValueKey('regional_event_game_bgm_$assetPath'),
+                assetPath: assetPath,
+                volume: 0.55,
+                replayDelay: Duration.zero,
+                debugLog: false,
+              ),
+            SafeArea(
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          onPressed: () async {
+                            if (await _confirmLeave() && context.mounted) {
+                              Navigator.pop(context);
+                            }
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _stage.title,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                _stage.instruction,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFFAAA59D),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${_remainingSeconds}s',
+                          style: const TextStyle(
+                            color: Color(0xFFE0C17C),
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _stage.title,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
+                  ),
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.asset(
+                          _definition.backgroundAsset,
+                          fit: BoxFit.cover,
+                        ),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 360),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          child: _buildGameBoard(),
+                        ),
+                        Positioned(
+                          right: -12,
+                          bottom: 4,
+                          width: 176,
+                          height: 210,
+                          child: IgnorePointer(
+                            child: Opacity(
+                              opacity: .88,
+                              child: Image.asset(
+                                GuardianDictionary.get(
+                                  _definition.guardianId,
+                                ).imagePath,
+                                fit: BoxFit.contain,
+                                alignment: Alignment.bottomRight,
+                              ),
                             ),
                           ),
-                          Text(
-                            _stage.instruction,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFFAAA59D),
-                              fontSize: 12,
+                        ),
+                        Positioned(
+                          left: 12,
+                          top: 14,
+                          right: 72,
+                          child: IgnorePointer(
+                            child: _GuardianDialogueBubble(
+                              guardianName: GuardianDictionary.get(
+                                _definition.guardianId,
+                              ).nameZh,
+                              line: _guardianLine,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        if (!_isActive || _isSubmitting)
+                          ColoredBox(
+                            color: const Color(0x99000000),
+                            child: Center(
+                              child: _isFinisherPlaying
+                                  ? TweenAnimationBuilder<double>(
+                                      tween: Tween(begin: .72, end: 1.08),
+                                      duration: const Duration(
+                                        milliseconds: 1100,
+                                      ),
+                                      curve: Curves.easeOutCubic,
+                                      builder: (context, value, child) =>
+                                          Transform.scale(
+                                            scale: value,
+                                            child: child,
+                                          ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.bolt_rounded,
+                                            color: Color(0xFFE6C66F),
+                                            size: 76,
+                                          ),
+                                          SizedBox(height: 12),
+                                          Text(
+                                            _definition.finaleTitle,
+                                            style: TextStyle(
+                                              color: Color(0xFFF1D991),
+                                              fontSize: 24,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          SizedBox(height: 5),
+                                          Text(_definition.finaleMessage),
+                                        ],
+                                      ),
+                                    )
+                                  : _isSubmitting
+                                  ? const Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        CircularProgressIndicator(),
+                                        SizedBox(height: 12),
+                                        Text('正在確認事件結果…'),
+                                      ],
+                                    )
+                                  : const Text('已暫停'),
+                            ),
+                          ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${_remainingSeconds}s',
-                      style: const TextStyle(
-                        color: Color(0xFFE0C17C),
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.asset(_definition.backgroundAsset, fit: BoxFit.cover),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 360),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      child: _buildGameBoard(),
-                    ),
-                    Positioned(
-                      right: -12,
-                      bottom: 4,
-                      width: 176,
-                      height: 210,
-                      child: IgnorePointer(
-                        child: Opacity(
-                          opacity: .88,
-                          child: Image.asset(
-                            GuardianDictionary.get(
-                              _definition.guardianId,
-                            ).imagePath,
-                            fit: BoxFit.contain,
-                            alignment: Alignment.bottomRight,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: LinearProgressIndicator(
+                            value: _displayedScore.clamp(0, 100) / 100,
+                            minHeight: 8,
+                            borderRadius: BorderRadius.circular(8),
+                            color: const Color(0xFF62C8C4),
+                            backgroundColor: const Color(0xFF302B28),
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 12),
+                        Text('${_displayedScore.clamp(0, 100)} / 100'),
+                      ],
                     ),
-                    Positioned(
-                      left: 12,
-                      top: 14,
-                      right: 72,
-                      child: IgnorePointer(
-                        child: _GuardianDialogueBubble(
-                          guardianName: GuardianDictionary.get(
-                            _definition.guardianId,
-                          ).nameZh,
-                          line: _guardianLine,
-                        ),
-                      ),
-                    ),
-                    if (!_isActive || _isSubmitting)
-                      ColoredBox(
-                        color: const Color(0x99000000),
-                        child: Center(
-                          child: _isFinisherPlaying
-                              ? TweenAnimationBuilder<double>(
-                                  tween: Tween(begin: .72, end: 1.08),
-                                  duration: const Duration(milliseconds: 1100),
-                                  curve: Curves.easeOutCubic,
-                                  builder: (context, value, child) =>
-                                      Transform.scale(
-                                        scale: value,
-                                        child: child,
-                                      ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.bolt_rounded,
-                                        color: Color(0xFFE6C66F),
-                                        size: 76,
-                                      ),
-                                      SizedBox(height: 12),
-                                      Text(
-                                        _definition.finaleTitle,
-                                        style: TextStyle(
-                                          color: Color(0xFFF1D991),
-                                          fontSize: 24,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                      SizedBox(height: 5),
-                                      Text(_definition.finaleMessage),
-                                    ],
-                                  ),
-                                )
-                              : _isSubmitting
-                              ? const Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    CircularProgressIndicator(),
-                                    SizedBox(height: 12),
-                                    Text('正在確認事件結果…'),
-                                  ],
-                                )
-                              : const Text('已暫停'),
-                        ),
-                      ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: LinearProgressIndicator(
-                        value: _displayedScore.clamp(0, 100) / 100,
-                        minHeight: 8,
-                        borderRadius: BorderRadius.circular(8),
-                        color: const Color(0xFF62C8C4),
-                        backgroundColor: const Color(0xFF302B28),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text('${_displayedScore.clamp(0, 100)} / 100'),
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
