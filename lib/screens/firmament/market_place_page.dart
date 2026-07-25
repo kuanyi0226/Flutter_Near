@@ -1768,6 +1768,8 @@ class _SetupStallDialog extends StatefulWidget {
 }
 
 class _SetupStallDialogState extends State<_SetupStallDialog> {
+  final ScrollController _inventoryScrollController = ScrollController();
+
   Map<String, int> _inventory = {};
 
   final Map<String, int> _selectedQuantities = {};
@@ -1784,6 +1786,12 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
   void initState() {
     super.initState();
     _loadInventory();
+  }
+
+  @override
+  void dispose() {
+    _inventoryScrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadInventory() async {
@@ -2281,131 +2289,149 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
 
   Widget _buildInventoryGrid() {
     final entries = _inventory.entries.toList();
+    final double viewportHeight = (MediaQuery.sizeOf(context).height * 0.34)
+        .clamp(220.0, 320.0);
 
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 96,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-        childAspectRatio: 0.78,
-      ),
-      itemCount: entries.length,
-      itemBuilder: (context, index) {
-        final itemId = entries[index].key;
-        final inventoryCount = entries[index].value;
-        final itemDef = InventoryDictionary.get(itemId);
-        final bool isIncluded = _selectedQuantities.containsKey(itemId);
-        final bool isFocused = _focusedItem == itemId;
+    return SizedBox(
+      height: viewportHeight,
+      child: Scrollbar(
+        controller: _inventoryScrollController,
+        thumbVisibility: entries.length > 8,
+        child: GridView.builder(
+          controller: _inventoryScrollController,
+          primary: false,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.only(right: 4),
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 96,
+            crossAxisSpacing: 8,
+            mainAxisSpacing: 8,
+            childAspectRatio: 0.78,
+          ),
+          itemCount: entries.length,
+          itemBuilder: (context, index) {
+            final itemId = entries[index].key;
+            final inventoryCount = entries[index].value;
+            final itemDef = InventoryDictionary.get(itemId);
+            final bool isIncluded = _selectedQuantities.containsKey(itemId);
+            final bool isFocused = _focusedItem == itemId;
 
-        return Material(
-          color: AppColors.backgroundDark.withOpacity(0),
-          child: InkWell(
-            onTap: () => _selectItem(itemId, inventoryCount),
-            borderRadius: BorderRadius.circular(4),
-            child: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AppColors.cardBackground.withOpacity(0.58),
+            return Material(
+              color: AppColors.backgroundDark.withOpacity(0),
+              child: InkWell(
+                onTap: () => _selectItem(itemId, inventoryCount),
                 borderRadius: BorderRadius.circular(4),
-                border: Border.all(
-                  color: isFocused
-                      ? AppColors.primaryBlue
-                      : isIncluded
-                      ? AppColors.primaryBlue.withOpacity(0.62)
-                      : AppColors.primaryBlue.withOpacity(0.18),
-                  width: isFocused ? 1.7 : 1,
-                ),
-              ),
-              child: Stack(
-                children: [
-                  Column(
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBackground.withOpacity(0.58),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(
+                      color: isFocused
+                          ? AppColors.primaryBlue
+                          : isIncluded
+                          ? AppColors.primaryBlue.withOpacity(0.62)
+                          : AppColors.primaryBlue.withOpacity(0.18),
+                      width: isFocused ? 1.7 : 1,
+                    ),
+                  ),
+                  child: Stack(
                     children: [
-                      const SizedBox(height: 15),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: itemDef.imagePath.isNotEmpty
-                              ? Image.asset(
-                                  itemDef.imagePath,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (_, __, ___) {
-                                    return Icon(
+                      Column(
+                        children: [
+                          const SizedBox(height: 15),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: itemDef.imagePath.isNotEmpty
+                                  ? Image.asset(
+                                      itemDef.imagePath,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, __, ___) {
+                                        return Icon(
+                                          Icons.category_rounded,
+                                          color: AppColors.primaryBlue
+                                              .withOpacity(0.56),
+                                        );
+                                      },
+                                    )
+                                  : Icon(
                                       Icons.category_rounded,
                                       color: AppColors.primaryBlue.withOpacity(
                                         0.56,
                                       ),
-                                    );
-                                  },
-                                )
-                              : Icon(
-                                  Icons.category_rounded,
-                                  color: AppColors.primaryBlue.withOpacity(
-                                    0.56,
-                                  ),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 14,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.center,
+                              child: Text(
+                                itemDef.nameZh,
+                                maxLines: 1,
+                                softWrap: false,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: isFocused
+                                      ? AppColors.primaryBlue
+                                      : AppColors.titleText,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.bold,
                                 ),
-                        ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        itemDef.nameZh,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: isFocused
-                              ? AppColors.primaryBlue
-                              : AppColors.titleText,
-                          fontSize: 9,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: Text(
-                      '×$inventoryCount',
-                      style: const TextStyle(
-                        color: AppColors.titleText,
-                        fontFamily: 'monospace',
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  if (isIncluded)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryBlue,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
+                      Positioned(
+                        top: 0,
+                        right: 0,
                         child: Text(
-                          '售 ${_selectedQuantities[itemId]}',
+                          '×$inventoryCount',
                           style: const TextStyle(
-                            color: AppColors.backgroundDark,
+                            color: AppColors.titleText,
                             fontFamily: 'monospace',
-                            fontSize: 7,
+                            fontSize: 9,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                       ),
-                    ),
-                ],
+                      if (isIncluded)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryBlue,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Text(
+                              '售 ${_selectedQuantities[itemId]}',
+                              style: const TextStyle(
+                                color: AppColors.backgroundDark,
+                                fontFamily: 'monospace',
+                                fontSize: 7,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ),
     );
   }
 
