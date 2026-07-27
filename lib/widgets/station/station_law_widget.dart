@@ -568,6 +568,7 @@ class _StationLawWidgetState extends State<StationLawWidget> {
 
   Widget _buildPendingLawCard(Map<String, dynamic> law, bool isVotingPhase) {
     final noticeEnd = (law['noticeEndTime'] as Timestamp?)?.toDate();
+    final votingEnd = (law['votingEndTime'] as Timestamp?)?.toDate();
     final statusText = isVotingPhase ? '投票進行中' : '七日公告期';
 
     final uid = AppData.stationUser?.uid ?? '';
@@ -632,6 +633,13 @@ class _StationLawWidgetState extends State<StationLawWidget> {
           ],
           const SizedBox(height: 16),
           if (isVotingPhase) ...[
+            Text(
+              votingEnd == null
+                  ? '投票結束時間尚未設定'
+                  : '投票結束時間：${votingEnd.month.toString().padLeft(2, '0')}/${votingEnd.day.toString().padLeft(2, '0')} ${votingEnd.hour.toString().padLeft(2, '0')}:${votingEnd.minute.toString().padLeft(2, '0')}',
+              style: const TextStyle(color: Colors.white38, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
             Text(
               '投票數：$totalVotes / 通過至少需 ${StationLawService.minimumVotesToPass} 人',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
