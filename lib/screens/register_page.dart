@@ -5,6 +5,7 @@ import '../materials/app_colors.dart';
 import '../widgets/my_text.dart';
 import '../services/auth_service.dart';
 import '../home_page.dart';
+import 'drawer/terms_privacy_page.dart';
 
 class RegisterPage extends StatefulWidget {
   final VoidCallback onTapToggle; // 切換回登入頁
@@ -131,7 +132,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     MyText.heroTitle('建立你的Near身份'),
                     const SizedBox(height: 10),
                     const Text(
-                      '若您有個資疑慮，也可以使用假的資料註冊哦！',
+                      '若您有個資疑慮，也可以使用假的密碼註冊哦！',
                       style: TextStyle(
                         fontSize: 14,
                         color: AppColors.bodyText,
@@ -245,6 +246,42 @@ class _RegisterPageState extends State<RegisterPage> {
                           child: const Text('返回登入'),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 2),
+
+                    Center(
+                      child: TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const TermsPrivacyPage(),
+                            ),
+                          );
+                        },
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.bodyText,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            decoration: TextDecoration.underline,
+                            decorationThickness: 1,
+                          ),
+                        ),
+                        child: const Text(
+                          '服務條款與隱私權政策',
+                          style: TextStyle(
+                            color: AppColors.bodyText,
+                            decoration: TextDecoration.underline,
+                            decorationColor: AppColors.bodyText,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),

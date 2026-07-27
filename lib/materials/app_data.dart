@@ -2,6 +2,7 @@ import '../classes/station_user.dart';
 
 class AppData {
   static String app_version = "beta V0.0.0";
+  static String email = 'near.taiwan@gmail.com';
 
   static StationUser? stationUser;
   static String? checkinDate; // for daliy check in

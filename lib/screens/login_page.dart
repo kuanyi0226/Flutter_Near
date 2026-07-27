@@ -6,6 +6,7 @@ import '../widgets/my_text.dart';
 import '../services/auth_service.dart';
 import '../home_page.dart';
 import 'forgot_password_page.dart';
+import 'drawer/terms_privacy_page.dart';
 
 class LoginPage extends StatefulWidget {
   final VoidCallback onTapToggle; // 切換到註冊頁
@@ -292,6 +293,42 @@ class _LoginPageState extends State<LoginPage> {
                               child: const Text('前往註冊'),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 2),
+
+                        Center(
+                          child: TextButton(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const TermsPrivacyPage(),
+                                ),
+                              );
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.bodyText,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              textStyle: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                decoration: TextDecoration.underline,
+                                decorationThickness: 1,
+                              ),
+                            ),
+                            child: const Text(
+                              '服務條款與隱私權政策',
+                              style: TextStyle(
+                                color: AppColors.bodyText,
+                                decoration: TextDecoration.underline,
+                                decorationColor: AppColors.bodyText,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),

@@ -2,10 +2,12 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:near/screens/drawer/terms_privacy_page.dart';
 
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
-import '../../services/auth_service.dart'; // 用於更新本地金幣快取
+import '../../services/auth_service.dart';
+import 'about_near_page.dart'; // 用於更新本地金幣快取
 
 // ============================================================================
 // 🎁 兌換碼專屬 Service 邏輯
@@ -30,7 +32,6 @@ class RedeemService {
 
     return await _firestore.runTransaction((transaction) async {
       final codeSnap = await transaction.get(codeRef);
-      final userSnap = await transaction.get(userRef);
 
       // 1. 檢查兌換碼是否存在
       if (!codeSnap.exists) {
@@ -347,14 +348,22 @@ class _InformationPageState extends State<InformationPage> {
                   icon: Icons.menu_book_rounded,
                   title: '關於 Near',
                   iconColor: AppColors.bodyText, // 💡 採用內文灰[cite: 33]
-                  onTap: () => _showMessage('即將開放...'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AboutNearPage(),
+                    ),
+                  ),
                 ),
                 const Divider(height: 1, indent: 56, color: Colors.white10),
                 _buildListTile(
                   icon: Icons.gavel_rounded,
-                  title: '服務條款與隱私權',
+                  title: '服務條款與隱私權政策',
                   iconColor: AppColors.bodyText, // 💡 採用內文灰[cite: 33]
-                  onTap: () => _showMessage('即將開放...'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const TermsPrivacyPage(),
+                    ),
+                  ),
                 ),
               ],
             ),
