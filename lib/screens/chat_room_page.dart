@@ -993,35 +993,73 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       appBar: AppBar(
         backgroundColor: AppColors.backgroundDark, // 💡 套用符合規範的深色背景
         elevation: 0,
-        title: Column(
-          children: [
-            Text(
-              widget.station.nameZh,
-              style: const TextStyle(
-                fontSize: 16,
-                color: AppColors.titleText,
-                fontWeight: FontWeight.bold,
-              ), // 💡 採用標題白
-            ),
-            if (widget.isDimensionalConnection)
-              Text(
-                '次元連結中... 剩餘 $mmss',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.accentPink, // 💡 改用代表溫馨感的暖色調點綴
-                  fontWeight: FontWeight.bold,
-                ),
-              )
-            else
-              Text(
-                widget.station.nameEn,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.bodyText, // 💡 改用內文灰色
-                  fontWeight: FontWeight.normal,
+        title: SizedBox(
+          width: (MediaQuery.sizeOf(context).width * 0.48).clamp(150.0, 220.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                height: 21,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Text(
+                    widget.station.nameZh,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      color: AppColors.titleText,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
-          ],
+              const SizedBox(height: 2),
+              if (widget.isDimensionalConnection)
+                SizedBox(
+                  width: double.infinity,
+                  height: 17,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Text(
+                      '次元連結中... 剩餘 $mmss',
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.accentPink,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                SizedBox(
+                  width: double.infinity,
+                  height: 17,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Text(
+                      widget.station.nameEn,
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.bodyText,
+                        fontWeight: FontWeight.normal,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
         centerTitle: true,
         actions: [

@@ -309,34 +309,55 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
     return math.min(widthLimit, heightLimit).clamp(72.0, 110.0);
   }
 
-  List<Offset> _layoutSlots(int count) {
+  List<Offset> _layoutSlots({
+    required int count,
+    required Size size,
+    required double markerWidth,
+  }) {
     if (count <= 0) return const [];
-    if (count == 1) return const [Offset(0.5, 0.64)];
-    if (count == 2) {
-      return const [Offset(0.25, 0.57), Offset(0.75, 0.66)];
-    }
-    if (count == 3) {
-      return const [Offset(0.22, 0.48), Offset(0.78, 0.5), Offset(0.5, 0.71)];
-    }
-    if (count == 4) {
-      return const [
-        Offset(0.23, 0.46),
-        Offset(0.77, 0.46),
-        Offset(0.23, 0.71),
-        Offset(0.77, 0.71),
-      ];
+
+    // y 代表燈塔底座接觸地面的座標。預留底部駕駛艙、提示文字與
+    // 站名標籤的空間，避免最下排站點被遮住。
+    final double minimumGroundY = size.height * 0.43;
+    final double maximumGroundY = math.min(
+      size.height * 0.69,
+      size.height - markerWidth * 0.52 - 112,
+    );
+
+    if (count == 1) {
+      return const [Offset(0.5, 0.61)];
     }
 
-    const columns = 3;
-    final rows = (count / columns).ceil();
+    // 5、6 個站點使用兩欄，給長站名更完整的水平空間；
+    // 數量更多時才改用三欄，並將每一排平均配置在安全高度內。
+    final int columns = count <= 6 ? 2 : 3;
+    final int rows = (count / columns).ceil();
+    final double left = columns == 2 ? 0.28 : 0.17;
+    final double right = columns == 2 ? 0.72 : 0.83;
+
     final slots = <Offset>[];
     for (var index = 0; index < count; index++) {
-      final column = index % columns;
-      final row = index ~/ columns;
-      final x = 0.17 + column * 0.33;
-      final y = rows == 1 ? 0.62 : 0.43 + row * (0.31 / (rows - 1));
-      slots.add(Offset(x, y));
+      final int row = index ~/ columns;
+      final int itemsInRow = math.min(columns, count - row * columns);
+      final int column = index % columns;
+
+      final double x;
+      if (itemsInRow == 1) {
+        x = 0.5;
+      } else if (itemsInRow == 2) {
+        x = column == 0 ? left : right;
+      } else {
+        x = left + column * ((right - left) / (itemsInRow - 1));
+      }
+
+      final double groundY = rows == 1
+          ? (minimumGroundY + maximumGroundY) / 2
+          : minimumGroundY +
+                row * ((maximumGroundY - minimumGroundY) / (rows - 1));
+
+      slots.add(Offset(x, groundY / size.height));
     }
+
     return slots;
   }
 
@@ -355,7 +376,11 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
         final parallaxOffset = _manualLookOffset + ambientOffset;
         final visuals = _beacons.values.toList(growable: false)
           ..sort((a, b) => a.layoutSeed.compareTo(b.layoutSeed));
-        final slots = _layoutSlots(visuals.length);
+        final slots = _layoutSlots(
+          count: visuals.length,
+          size: size,
+          markerWidth: markerWidth,
+        );
         return Transform.translate(
           offset: Offset(parallaxOffset, 0),
           child: Stack(
@@ -366,9 +391,14 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
                 .map((entry) {
                   final visual = entry.value;
                   final baseSlot = slots[entry.key];
+                  final bool crowded = visuals.length > 4;
                   final slot = Offset(
-                    baseSlot.dx + visual.xJitter,
-                    baseSlot.dy + visual.yJitter,
+                    (baseSlot.dx +
+                            (crowded ? visual.xJitter * 0.28 : visual.xJitter))
+                        .clamp(0.12, 0.88),
+                    (baseSlot.dy +
+                            (crowded ? visual.yJitter * 0.2 : visual.yJitter))
+                        .clamp(0.40, 0.69),
                   );
                   final markerHeight = markerWidth * 1.72;
                   final perspectiveScale = 0.86 + (slot.dy - 0.43) * 0.42;
@@ -671,15 +701,23 @@ class _StationBeaconMarker extends StatelessWidget {
                               BoxShadow(color: Colors.black54, blurRadius: 9),
                             ],
                           ),
-                          child: Text(
-                            station.nameZh,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: const Color(0xFFF1D8AE),
-                              fontWeight: FontWeight.w700,
-                              fontSize: width < 95 ? 8.5 : 10.5,
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 16,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.center,
+                              child: Text(
+                                station.nameZh,
+                                maxLines: 1,
+                                softWrap: false,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: const Color(0xFFF1D8AE),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: width < 95 ? 8.5 : 10.5,
+                                ),
+                              ),
                             ),
                           ),
                         ),

@@ -1410,6 +1410,9 @@ class _ProposalDialogState extends State<_ProposalDialog> {
               TextField(
                 controller: _titleController,
                 enabled: !widget.isRepeal && !isStamp && !_isSubmitting,
+                onTapOutside: (_) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                },
                 style: TextStyle(
                   color: widget.darkBg,
                   fontWeight: FontWeight.bold,
@@ -1424,6 +1427,9 @@ class _ProposalDialogState extends State<_ProposalDialog> {
                 controller: _contentController,
                 maxLines: 4,
                 enabled: !_isSubmitting,
+                onTapOutside: (_) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                },
                 style: TextStyle(color: widget.darkBg),
                 cursorColor: widget.darkBg,
                 decoration: _inputDecoration(

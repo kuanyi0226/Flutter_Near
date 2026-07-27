@@ -10,7 +10,7 @@ import '../classes/station.dart';
 import '../materials/app_colors.dart';
 import '../services/location_service.dart';
 import '../services/station_service.dart';
-import '../widgets/station_selection/station_expedition_scene.dart';
+import '../widgets/station_expedition_scene.dart';
 import 'chat_room_page.dart';
 
 class StationSelectionPage extends StatefulWidget {

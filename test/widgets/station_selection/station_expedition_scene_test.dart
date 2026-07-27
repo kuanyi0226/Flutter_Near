@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:near/classes/station.dart';
-import 'package:near/widgets/station_selection/station_expedition_scene.dart';
+import 'package:near/widgets/station_expedition_scene.dart';
 
 void main() {
   final station = Station(

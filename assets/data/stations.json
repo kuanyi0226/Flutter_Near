@@ -2841,34 +2841,6 @@
   },
   {
     "parentId": "NTU",
-    "id": "NTU_DORM_KT0101_1",
-    "nameZh": "臺灣大學太子學舍長興舍區 1號棟",
-    "nameEn": "Prince House - NTU Chang Hsing Dorms, Building 1",
-    "lat": 25.0173476075,
-    "lon": 121.54502625,
-    "tags": [
-      "university",
-      "dorm",
-      "ntu-shuiyuan-campus",
-      "official-ntu-map"
-    ]
-  },
-  {
-    "parentId": "NTU",
-    "id": "NTU_DORM_KT0101_2",
-    "nameZh": "臺灣大學太子學舍長興舍區 2號棟",
-    "nameEn": "Prince House - NTU Chang Hsing Dorms, Building 2",
-    "lat": 25.017158189999996,
-    "lon": 121.54474951000002,
-    "tags": [
-      "university",
-      "dorm",
-      "ntu-shuiyuan-campus",
-      "official-ntu-map"
-    ]
-  },
-  {
-    "parentId": "NTU",
     "id": "NTU_DORM_KT0101_A",
     "nameZh": "臺灣大學太子學舍長興舍區 A棟",
     "nameEn": "Prince House - NTU Chang Hsing Dorms, Building A",
