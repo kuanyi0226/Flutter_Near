@@ -57,8 +57,10 @@ class BastetRatDisasterGame extends StatefulWidget {
 class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  List<Offset> _targets = const [];
-  final Set<int> _foundTargets = {};
+  final math.Random _random = math.Random();
+  List<_RunningMouse> _runningMice = const [];
+  int _caughtMouseCount = 0;
+  double _stageElapsedSeconds = 0;
   List<_StardustRift> _rifts = const [];
   int _sealedRiftCount = 0;
   Offset? _lastDragPoint;
@@ -100,15 +102,13 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
 
   void _resetStage() {
     final random = math.Random(widget.seed + widget.stage.index * 7919);
-    const count = 9;
-    _targets = List.generate(
-      count,
-      (_) => Offset(
-        .12 + random.nextDouble() * .76,
-        .18 + random.nextDouble() * .66,
-      ),
+    _caughtMouseCount = 0;
+    _stageElapsedSeconds = 0;
+    final simultaneousMouseCount = 3 + random.nextInt(3);
+    _runningMice = List.generate(
+      simultaneousMouseCount,
+      (index) => _createRunningMouse(random: random, spawnTime: -(index * .18)),
     );
-    _foundTargets.clear();
     _sealedRiftCount = 0;
     _rifts = widget.stage == BastetGameStage.repairRifts
         ? [_StardustRift(buildBastetRiftPoints(widget.seed, 0))]
@@ -155,6 +155,18 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
       _timingResult = 1;
     }
     final elapsedSeconds = ((value - _lastAnimationValue + 1) % 1) * 1.25;
+    if (widget.stage == BastetGameStage.findMice && !widget.paused) {
+      _stageElapsedSeconds += elapsedSeconds;
+      for (var index = 0; index < _runningMice.length; index++) {
+        final mouse = _runningMice[index];
+        if (_stageElapsedSeconds - mouse.spawnTime >= mouse.durationSeconds) {
+          _runningMice[index] = _createRunningMouse(
+            random: _random,
+            spawnTime: _stageElapsedSeconds,
+          );
+        }
+      }
+    }
     _pawFlash = math.max(0, _pawFlash - elapsedSeconds * 2.6);
     _missFlash = math.max(0, _missFlash - elapsedSeconds * 3.5);
     _bossHitFlash = math.max(0, _bossHitFlash - elapsedSeconds * 4.2);
@@ -166,6 +178,21 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
     }
     _lastAnimationValue = value;
     if (mounted) setState(() {});
+  }
+
+  _RunningMouse _createRunningMouse({
+    required math.Random random,
+    required double spawnTime,
+  }) {
+    return _RunningMouse(
+      y: .22 + random.nextDouble() * .58,
+      direction: random.nextBool() ? 1 : -1,
+      durationSeconds: 2.2 + random.nextDouble() * 1.5,
+      spawnTime: spawnTime,
+      verticalWave: .008 + random.nextDouble() * .018,
+      wavePhase: random.nextDouble() * math.pi * 2,
+      scale: .82 + random.nextDouble() * .28,
+    );
   }
 
   void _emitScore(int score) {
@@ -180,19 +207,28 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
       details.localPosition.dy / size.height,
     );
     if (widget.stage == BastetGameStage.findMice) {
-      for (var index = 0; index < _targets.length; index++) {
-        if (_foundTargets.contains(index)) continue;
-        if ((_targets[index] - normalized).distance < .075) {
-          setState(() => _foundTargets.add(index));
-          final value = math.min(30, _foundTargets.length * 5);
-          _emitScore(value);
-          widget.onFeedback?.call(
-            _foundTargets.length == 1
-                ? '找到了。放心，我只會拍散牠身上的黑霧。'
-                : '做得好，牠已經恢復成普通的小鼠影了。',
+      for (var index = _runningMice.length - 1; index >= 0; index--) {
+        final mouse = _runningMice[index];
+        final mousePosition = mouse.positionAt(_stageElapsedSeconds);
+        if ((mousePosition - normalized).distance <= .085) {
+          HapticFeedback.lightImpact();
+          setState(() {
+            _caughtMouseCount = math.min(20, _caughtMouseCount + 1);
+            _runningMice[index] = _createRunningMouse(
+              random: _random,
+              spawnTime: _stageElapsedSeconds + .10,
+            );
+          });
+          _emitScore(
+            (_caughtMouseCount * 30 / 20).round().clamp(0, 30).toInt(),
           );
-          if (_foundTargets.length == _targets.length) {
-            widget.onFeedback?.call('鼠影都找到了，不必再等倒數。我們去處理裂縫。');
+          widget.onFeedback?.call(
+            _caughtMouseCount == 1
+                ? '抓到了。接下來還有更多鼠影會從兩側竄出。'
+                : '命中了！已抓到 $_caughtMouseCount / 20 隻。',
+          );
+          if (_caughtMouseCount >= 20) {
+            widget.onFeedback?.call('二十隻鼠影都抓到了，我們去處理裂縫。');
             _scheduleStageCompleted(const Duration(milliseconds: 520));
           }
           break;
@@ -289,7 +325,7 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
     if (rift == null || !rift.isTracing) return;
     var changed = false;
     var invalid = false;
-    final sampleCount = math.max(1, (to - from).distance ~/ .012);
+    final sampleCount = math.max(1, (to - from).distance ~/ .007);
     for (var step = 1; step <= sampleCount; step++) {
       final result = rift.tracePoint(
         Offset.lerp(from, to, step / sampleCount)!,
@@ -307,7 +343,7 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
     if (invalid) {
       _lastDragPoint = null;
       HapticFeedback.selectionClick();
-      widget.onFeedback?.call('手指離開裂縫了。回到任一端，沿著黑痕慢慢縫到另一端。');
+      widget.onFeedback?.call('手指偏離裂縫太遠了。回到任一端再試一次。');
     }
     if (!changed && !invalid) return;
     final sealedOne = rift.isSealed;
@@ -377,8 +413,9 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
             size: size,
             painter: _BastetGamePainter(
               stage: widget.stage,
-              targets: _targets,
-              foundTargets: _foundTargets,
+              runningMice: _runningMice,
+              caughtMouseCount: _caughtMouseCount,
+              stageElapsedSeconds: _stageElapsedSeconds,
               rifts: _rifts,
               sealedRiftCount: _sealedRiftCount,
               animation: _controller.value,
@@ -411,8 +448,9 @@ class _BastetRatDisasterGameState extends State<BastetRatDisasterGame>
 
 class _BastetGamePainter extends CustomPainter {
   final BastetGameStage stage;
-  final List<Offset> targets;
-  final Set<int> foundTargets;
+  final List<_RunningMouse> runningMice;
+  final int caughtMouseCount;
+  final double stageElapsedSeconds;
   final List<_StardustRift> rifts;
   final int sealedRiftCount;
   final double animation;
@@ -428,8 +466,9 @@ class _BastetGamePainter extends CustomPainter {
 
   const _BastetGamePainter({
     required this.stage,
-    required this.targets,
-    required this.foundTargets,
+    required this.runningMice,
+    required this.caughtMouseCount,
+    required this.stageElapsedSeconds,
     required this.rifts,
     required this.sealedRiftCount,
     required this.animation,
@@ -469,7 +508,7 @@ class _BastetGamePainter extends CustomPainter {
 
     switch (stage) {
       case BastetGameStage.findMice:
-        _paintTargets(canvas, size, lights: false);
+        _paintRunningMice(canvas, size);
       case BastetGameStage.repairRifts:
         _paintRifts(canvas, size);
       case BastetGameStage.calmSwarm:
@@ -477,41 +516,46 @@ class _BastetGamePainter extends CustomPainter {
     }
   }
 
-  void _paintTargets(Canvas canvas, Size size, {required bool lights}) {
-    for (var index = 0; index < targets.length; index++) {
-      if (foundTargets.contains(index)) continue;
-      if (!lights && (animation + index * .17) % 1 > .82) continue;
+  void _paintRunningMice(Canvas canvas, Size size) {
+    for (var index = 0; index < runningMice.length; index++) {
+      final mouse = runningMice[index];
+      final normalized = mouse.positionAt(stageElapsedSeconds);
+      if (normalized.dx < -.12 || normalized.dx > 1.12) continue;
       final point = Offset(
-        targets[index].dx * size.width,
-        targets[index].dy * size.height,
+        normalized.dx * size.width,
+        normalized.dy * size.height,
       );
-      if (lights) {
-        canvas.drawCircle(
-          point,
-          12 + animation * 5,
-          Paint()
-            ..color = const Color(0x885AD8D2)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
-        );
-        canvas.drawCircle(point, 5, Paint()..color = const Color(0xFFF3DCA2));
-      } else {
-        _paintRat(
-          canvas,
-          point,
-          1 + math.sin(index + animation * 6) * .05,
-          auraPhase: index * .37,
-        );
-      }
+      final bob = math.sin(stageElapsedSeconds * 13 + index) * 2.2;
+      _paintRat(
+        canvas,
+        point.translate(0, bob),
+        mouse.scale,
+        facingRight: mouse.direction > 0,
+        auraPhase: index * .37,
+      );
     }
+
+    _paintCounter(
+      canvas,
+      size,
+      text: '已抓到 $caughtMouseCount / 20',
+      y: size.height - 48,
+    );
   }
 
   void _paintRat(
     Canvas canvas,
     Offset point,
     double scale, {
+    bool facingRight = true,
     double auraPhase = 0,
     double opacity = 1,
   }) {
+    canvas.save();
+    if (!facingRight) {
+      canvas.translate(point.dx * 2, 0);
+      canvas.scale(-1, 1);
+    }
     final auraPulse =
         .84 + math.sin((animation + auraPhase) * math.pi * 2) * .12;
     canvas.drawOval(
@@ -574,6 +618,7 @@ class _BastetGamePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
+    canvas.restore();
   }
 
   void _paintRifts(Canvas canvas, Size size) {
@@ -1101,6 +1146,37 @@ class _BastetGamePainter extends CustomPainter {
   bool shouldRepaint(covariant _BastetGamePainter oldDelegate) => true;
 }
 
+class _RunningMouse {
+  final double y;
+  final int direction;
+  final double durationSeconds;
+  final double spawnTime;
+  final double verticalWave;
+  final double wavePhase;
+  final double scale;
+
+  const _RunningMouse({
+    required this.y,
+    required this.direction,
+    required this.durationSeconds,
+    required this.spawnTime,
+    required this.verticalWave,
+    required this.wavePhase,
+    required this.scale,
+  });
+
+  Offset positionAt(double elapsedSeconds) {
+    final progress = ((elapsedSeconds - spawnTime) / durationSeconds).clamp(
+      0.0,
+      1.0,
+    );
+    final eased = Curves.linear.transform(progress);
+    final x = direction > 0 ? -.10 + eased * 1.20 : 1.10 - eased * 1.20;
+    final wave = math.sin(progress * math.pi * 4 + wavePhase) * verticalWave;
+    return Offset(x, (y + wave).clamp(.12, .88));
+  }
+}
+
 class _StardustRift {
   final List<Offset> points;
   final Set<int> coveredPoints = <int>{};
@@ -1122,7 +1198,7 @@ class _StardustRift {
     if (_sealed || points.length < 2) return false;
     final firstDistance = (touchPoint - points.first).distance;
     final lastDistance = (touchPoint - points.last).distance;
-    if (math.min(firstDistance, lastDistance) > .065) return false;
+    if (math.min(firstDistance, lastDistance) > .095) return false;
     final startsAtFirst = firstDistance <= lastDistance;
     _traceDirection = startsAtFirst ? 1 : -1;
     _traceIndex = startsAtFirst ? 0 : points.length - 1;
@@ -1147,11 +1223,14 @@ class _StardustRift {
       points[currentIndex],
       points[nextIndex],
     );
-    if (distanceFromPath > .06) {
+    if (distanceFromPath > .125) {
       resetTrace();
       return _RiftTraceResult.invalid;
     }
-    if ((touchPoint - points[nextIndex]).distance > .035) {
+    if (distanceFromPath > .095) {
+      return _RiftTraceResult.unchanged;
+    }
+    if ((touchPoint - points[nextIndex]).distance > .072) {
       return _RiftTraceResult.unchanged;
     }
     _traceIndex = nextIndex;

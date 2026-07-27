@@ -3,8 +3,8 @@
 /// `0` 代表不限制。Functions 在每次 build/deploy 前會自動讀取此檔案並
 /// 產生後端常數，因此不要直接修改 functions/src/generated 內的檔案。
 abstract final class RegionalEventLimits {
-  static const int bastetFindMiceSeconds = 20;
-  static const int bastetRepairRiftsSeconds = 60;
+  static const int bastetFindMiceSeconds = 40;
+  static const int bastetRepairRiftsSeconds = 40;
   static const int bastetCalmSwarmSeconds = 30;
   static const bastetDailyCompletionLimit = 1;
   static const bastetOccurrencePercent = 30;
