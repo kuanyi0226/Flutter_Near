@@ -98,6 +98,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   Timer? _dimensionalTimer;
 
   late Route _currentRoute;
+  bool _isRegionalEventFlowActive = false;
 
   String? _summonedAvatarId;
   Timer? _summonTimer;
@@ -231,10 +232,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   Future<void> _checkUserLocation() async {
-    if (widget.isDimensionalConnection) return;
+    if (widget.isDimensionalConnection || _isRegionalEventFlowActive) return;
 
     Position? pos = await LocationService.getCurrentPosition();
-    if (pos == null) return;
+    if (pos == null || _isRegionalEventFlowActive) return;
 
     double distance = Geolocator.distanceBetween(
       pos.latitude,
@@ -261,6 +262,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
           if (_outOfRangeCountdown <= 0) {
             timer.cancel();
+            if (_isRegionalEventFlowActive) {
+              if (mounted) {
+                setState(() {
+                  _isOutOfRange = false;
+                  _outOfRangeCountdown = 0;
+                });
+              }
+              return;
+            }
             _exitSafely();
           }
         });
@@ -476,16 +486,54 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     if (_isSending) return;
     final user = AppData.stationUser;
     if (user == null) return;
+
     setState(() => _isSending = true);
+
     try {
+      String? currentTitle;
+      String? currentAvatar;
+
+      // 守護神祝福也是聊天室訊息，因此一併保存發送當下裝備的稱號與英靈。
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+
+      if (userDoc.exists) {
+        final data = userDoc.data()!;
+
+        final titles = List<String>.from(
+          data['titles'] as List? ?? const <String>[],
+        );
+        for (final title in titles) {
+          if (title.startsWith('[selected]')) {
+            currentTitle = title.replaceFirst('[selected]', '');
+            break;
+          }
+        }
+
+        final avatars = List<String>.from(
+          data['avatars'] as List? ?? const <String>[],
+        );
+        for (final avatar in avatars) {
+          if (avatar.startsWith('[selected]')) {
+            currentAvatar = avatar.replaceFirst('[selected]', '');
+            break;
+          }
+        }
+      }
+
       await _chatroomService.createGuardianBlessing(
         senderId: user.uid,
         senderName: user.userName,
         senderImgUrl: user.imgUrl,
+        senderTitle: currentTitle,
+        senderAvatar: currentAvatar,
         guardianId: selection.guardian.id,
         tokenItemId: selection.token.id,
         blessingText: selection.blessingText,
       );
+
       if (!mounted) return;
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
@@ -770,7 +818,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     _buildRouteToolItem(
                       icon: Icons.crisis_alert_rounded,
                       label: '區域事件',
-                      onTap: () {
+                      onTap: () async {
                         if (widget.isDimensionalConnection || _isOutOfRange) {
                           Navigator.pop(context);
                           ScaffoldMessenger.of(this.context).showSnackBar(
@@ -781,12 +829,27 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           return;
                         }
                         Navigator.pop(context);
-                        Navigator.of(this.context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                RegionalEventPage(station: widget.station),
-                          ),
-                        );
+                        _outOfRangeTimer?.cancel();
+                        if (mounted) {
+                          setState(() {
+                            _isRegionalEventFlowActive = true;
+                            _isOutOfRange = false;
+                            _outOfRangeCountdown = 0;
+                          });
+                        }
+                        try {
+                          await Navigator.of(this.context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  RegionalEventPage(station: widget.station),
+                            ),
+                          );
+                        } finally {
+                          if (mounted) {
+                            setState(() => _isRegionalEventFlowActive = false);
+                            unawaited(_checkUserLocation());
+                          }
+                        }
                       },
                     ),
                   ],
@@ -1532,13 +1595,45 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             ? CrossAxisAlignment.end
             : CrossAxisAlignment.start,
         children: [
-          // 與一般訊息一致：只有別人的訊息顯示暱稱。
+          // 與一般訊息一致：別人的祝福顯示暱稱與稱號。
           if (!isMe)
             Padding(
               padding: const EdgeInsets.only(left: 12, bottom: 4),
-              child: Text(
-                message.senderName,
-                style: const TextStyle(fontSize: 12, color: AppColors.bodyText),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message.senderName,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.bodyText,
+                    ),
+                  ),
+                  if (message.senderTitle != null &&
+                      message.senderTitle!.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(top: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryBlue.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: AppColors.primaryBlue.withOpacity(0.5),
+                        ),
+                      ),
+                      child: Text(
+                        message.senderTitle!,
+                        style: const TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryBlue,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           Row(
