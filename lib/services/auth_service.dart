@@ -6,6 +6,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:near/classes/station_user.dart';
 import '../materials/app_data.dart';
+import '../materials/inventory_dictionary.dart';
 import 'dart:typed_data';
 import 'package:intl/intl.dart';
 import 'dart:math' as math;
@@ -248,39 +249,47 @@ class AuthService {
     }
   }
 
-  /// Buy 10 paint drops using 1 station coin. Uses Transaction for safety.
-  static Future<int> buyPaintDrops() async {
+  static Future<int> loadPaintDrops() async {
+    final user = AppData.stationUser;
+    if (user == null) return 0;
+    final snapshot = await _userCol.doc(user.uid).get();
+    return (snapshot.data()?['paintDrops'] as num?)?.toInt() ?? 0;
+  }
+
+  /// 使用一瓶顏料瓶兌換 10 滴顏料；扣除與增加在同一筆交易完成。
+  static Future<({int remainingBottles, int paintDrops})>
+  exchangePaintBottleForDrops() async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('使用者未登入');
 
     final docRef = _userCol.doc(user.uid);
-    int newCoinBalance = 0;
+    const itemId = '[item]paint_bottle';
+    final item = InventoryDictionary.get(itemId);
+    var remainingBottles = 0;
+    var paintDrops = 0;
 
     await _db.runTransaction((transaction) async {
       final snapshot = await transaction.get(docRef);
       if (!snapshot.exists) throw Exception('找不到使用者資料');
 
-      final currentCoin = snapshot.data()?['coin'] ?? 0;
-      if (currentCoin < 1) {
-        throw Exception('站緣幣不足！快去餵食光精靈吧');
+      final data = snapshot.data()!;
+      final inventory = Map<String, dynamic>.from(
+        data['inventory'] as Map? ?? const {},
+      );
+      final currentBottles = (inventory[itemId] as num?)?.toInt() ?? 0;
+      if (currentBottles < 1) {
+        throw Exception('${item.nameZh}不足');
       }
-
-      newCoinBalance = currentCoin - 1;
-
+      remainingBottles = currentBottles - 1;
+      inventory[itemId] = remainingBottles;
+      paintDrops = ((data['paintDrops'] as num?)?.toInt() ?? 0) + 10;
       transaction.update(docRef, {
-        'coin': FieldValue.increment(-1),
-        'paintDrops': FieldValue.increment(10),
+        'inventory': inventory,
+        'paintDrops': paintDrops,
       });
     });
 
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
-      coin: newCoinBalance,
-    );
-
-    return newCoinBalance;
+    return (remainingBottles: remainingBottles, paintDrops: paintDrops);
   }
 
   /// Consume 1 paid paint drop

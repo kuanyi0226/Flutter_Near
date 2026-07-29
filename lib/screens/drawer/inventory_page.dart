@@ -7,6 +7,20 @@ import '../../materials/avatar_info.dart';
 import '../../materials/app_colors.dart';
 import '../../widgets/stamp_book_widget.dart';
 
+class _InventoryImageFallback extends StatelessWidget {
+  const _InventoryImageFallback();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: AppColors.backgroundDark,
+      child: Center(
+        child: Icon(Icons.widgets_rounded, color: AppColors.bodyText, size: 34),
+      ),
+    );
+  }
+}
+
 class InventoryPage extends StatefulWidget {
   const InventoryPage({super.key});
 
@@ -543,14 +557,14 @@ class _InventoryPageState extends State<InventoryPage> {
         Positioned.fill(
           child: Padding(
             padding: const EdgeInsets.all(6.0),
-            child: Image.asset(
-              def.imagePath,
-              fit: BoxFit.cover,
-              errorBuilder: (ctx, err, stack) => Icon(
-                Icons.broken_image,
-                color: AppColors.bodyText.withOpacity(0.3),
-              ),
-            ),
+            child: def.imagePath.isEmpty
+                ? const _InventoryImageFallback()
+                : Image.asset(
+                    def.imagePath,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) =>
+                        const _InventoryImageFallback(),
+                  ),
           ),
         ),
         if (qty > 1)
@@ -865,11 +879,16 @@ class _InventoryPageState extends State<InventoryPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Image.asset(
-                    imagePath,
-                    fit: BoxFit.cover,
-                    alignment: Alignment.topCenter,
-                  ),
+                  if (imagePath.isNotEmpty)
+                    Image.asset(
+                      imagePath,
+                      fit: BoxFit.cover,
+                      alignment: Alignment.topCenter,
+                      errorBuilder: (context, error, stackTrace) =>
+                          const _InventoryImageFallback(),
+                    )
+                  else
+                    const _InventoryImageFallback(),
                   if (effectColor != null)
                     CustomPaint(painter: _CrackPainter(effectColor)),
                 ],

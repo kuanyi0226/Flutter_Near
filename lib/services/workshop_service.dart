@@ -1,65 +1,116 @@
-// lib/services/workshop_service.dart
 import 'dart:math';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../classes/station_user.dart';
 import '../materials/app_data.dart';
+import '../materials/inventory_dictionary.dart';
 import 'game_core_service.dart';
 
-// 🌟 1. 擴充性極佳的配方模型：新增產物判定邏輯與三相圖開關
+enum WorkshopRecipeCategory { phaseProcessing, stationSupply, other }
+
 class WorkshopRecipe {
   final String id;
-  final String name;
-  final Map<String, int> requiredItems; // 需求道具與數量
+  final WorkshopRecipeCategory category;
+  final Map<String, int> requiredItems;
   final int energyCostPerUnit;
   final int hoursPerUnit;
   final int coinCost;
-  final bool requiresPhaseDiagram; // 🌟 是否需要玩三相圖小遊戲
-  final String Function(double t, double p) getOutputItemId; // 🌟 決定最終產物 ID 的函數
+  final bool requiresPhaseDiagram;
+  final String? fixedOutputItemId;
+  final String Function(double t, double p)? phaseOutputResolver;
 
   const WorkshopRecipe({
     required this.id,
-    required this.name,
+    required this.category,
     required this.requiredItems,
     required this.energyCostPerUnit,
     required this.hoursPerUnit,
     required this.coinCost,
     this.requiresPhaseDiagram = false,
-    required this.getOutputItemId,
-  });
+    this.fixedOutputItemId,
+    this.phaseOutputResolver,
+  }) : assert(fixedOutputItemId != null || phaseOutputResolver != null);
+
+  String resolveOutputItemId(double t, double p) =>
+      fixedOutputItemId ?? phaseOutputResolver!(t, p);
+
+  InventoryItemDef get displayItem {
+    final itemId = fixedOutputItemId ?? requiredItems.keys.first;
+    return InventoryDictionary.get(itemId);
+  }
+
+  String get displayName => requiresPhaseDiagram
+      ? '加工${InventoryDictionary.get(requiredItems.keys.first).nameZh}'
+      : InventoryDictionary.get(fixedOutputItemId!).nameZh;
+}
+
+class WorkshopHarvestResult {
+  final String itemId;
+  final int quantity;
+
+  const WorkshopHarvestResult({required this.itemId, required this.quantity});
 }
 
 class WorkshopService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  // 📝 2. 未來可在此無限擴充新配方，結構清晰
   static final List<WorkshopRecipe> recipes = [
     WorkshopRecipe(
       id: 'process_lumen_sand',
-      name: '加工微光源砂',
-      requiredItems: {'[material]lumen_sand': 5}, // 1 單位需要 5 個砂
+      category: WorkshopRecipeCategory.phaseProcessing,
+      requiredItems: {'[material]lumen_sand': 5},
       energyCostPerUnit: 10,
       hoursPerUnit: 4,
       coinCost: 15,
-      requiresPhaseDiagram: true, // 🌟 需要三相圖
-      getOutputItemId: determinePhaseOutput, // 🌟 使用複雜邏輯決定產物
+      requiresPhaseDiagram: true,
+      phaseOutputResolver: determinePhaseOutput,
     ),
-    // 共鳴議案
     WorkshopRecipe(
       id: 'craft_resonance_proposal',
-      name: '共鳴議案',
+      category: WorkshopRecipeCategory.stationSupply,
       requiredItems: {
         '[material]stasis_amber': 1,
         '[material]astral_essence': 1,
-      }, // 需要凝滯琥珀 x1, 星髓原液 x1
-      energyCostPerUnit: 10, // 假設需要較多精力
-      hoursPerUnit: 8, // 耗時較長
-      coinCost: 15, // 租用費較高
-      requiresPhaseDiagram: false, // 🌟 不需要三相圖，直接合成
-      getOutputItemId: (t, p) => '[item]resonance_proposal',
+      },
+      energyCostPerUnit: 10,
+      hoursPerUnit: 8,
+      coinCost: 15,
+      fixedOutputItemId: '[item]resonance_proposal',
     ),
-    // 祈願符
+    WorkshopRecipe(
+      id: 'craft_paint_bottle',
+      category: WorkshopRecipeCategory.stationSupply,
+      requiredItems: {
+        '[material]purified_water': 1,
+        '[material]natural_dye': 1,
+      },
+      energyCostPerUnit: 3,
+      hoursPerUnit: 1,
+      coinCost: 0,
+      fixedOutputItemId: '[item]paint_bottle',
+    ),
+    WorkshopRecipe(
+      id: 'craft_plain_envelope',
+      category: WorkshopRecipeCategory.stationSupply,
+      requiredItems: {'[material]plant_fiber': 2},
+      energyCostPerUnit: 2,
+      hoursPerUnit: 1,
+      coinCost: 0,
+      fixedOutputItemId: '[item]plain_envelope',
+    ),
+    WorkshopRecipe(
+      id: 'craft_heart_envelope',
+      category: WorkshopRecipeCategory.stationSupply,
+      requiredItems: {'[material]plant_fiber': 2, '[material]natural_dye': 1},
+      energyCostPerUnit: 2,
+      hoursPerUnit: 1,
+      coinCost: 0,
+      fixedOutputItemId: '[item]heart_envelope',
+    ),
     WorkshopRecipe(
       id: 'craft_prayer_talisman',
-      name: '祈願符',
+      category: WorkshopRecipeCategory.other,
       requiredItems: {
         '[material]genesis_core': 1,
         '[material]valhalla_echo': 1,
@@ -67,48 +118,34 @@ class WorkshopService {
       energyCostPerUnit: 5,
       hoursPerUnit: 1,
       coinCost: 5,
-      requiresPhaseDiagram: false,
-      getOutputItemId: (t, p) => '[item]prayer_talisman',
+      fixedOutputItemId: '[item]prayer_talisman',
     ),
   ];
 
-  // 取得配方的 Helper
   static WorkshopRecipe? getRecipeById(String id) {
-    try {
-      return recipes.firstWhere((r) => r.id == id);
-    } catch (e) {
-      return null;
+    for (final recipe in recipes) {
+      if (recipe.id == id) return recipe;
     }
+    return null;
   }
 
-  // 🧪 煉金核心數學邏輯：決定產物相位
   static String determinePhaseOutput(double t, double p) {
-    // 1. 失敗區 (超臨界)
-    if (t > 300 && p > 1300) return '[material]wasteland_slag'; // 廢棄殘渣
-
-    // 2. 奇蹟區 (三相點)
+    if (t > 300 && p > 1300) return '[material]wasteland_slag';
     if ((t - 65).abs() <= 5 && (p - 358).abs() <= 50) {
       return '[material]genesis_core';
     }
-
-    // 3. 常規狀態判定
     if (t < 65) {
-      // 固氣共存線左側
-      double solidGasP = 0.04 * pow(t + 30, 2);
+      final solidGasP = 0.04 * pow(t + 30, 2);
       if (p > solidGasP) return '[material]stasis_amber';
       return '[material]aurora_breath';
-    } else {
-      // 固液、液氣共存線右側
-      double solidLiquidP = 100 * (t - 61);
-      double liquidGasP = 100 + 4 * t;
-
-      if (p > solidLiquidP) return '[material]stasis_amber'; // 固態
-      if (p > liquidGasP) return '[material]astral_essence'; // 液態
-      return '[material]aurora_breath'; // 氣態
     }
+    final solidLiquidP = 100 * (t - 61);
+    final liquidGasP = 100 + 4 * t;
+    if (p > solidLiquidP) return '[material]stasis_amber';
+    if (p > liquidGasP) return '[material]astral_essence';
+    return '[material]aurora_breath';
   }
 
-  // 啟動共鳴爐
   static Future<void> startCrafting({
     required int slotIndex,
     required WorkshopRecipe recipe,
@@ -118,78 +155,138 @@ class WorkshopService {
   }) async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
+    if (quantity <= 0 || quantity > 20) throw Exception('製作數量不合法');
 
-    // 計算總需求 (除了 coinCost 是固定的基礎租用費)
-    int totalEnergy = recipe.energyCostPerUnit * quantity;
-    Map<String, int> totalItems = {};
-    recipe.requiredItems.forEach((k, v) => totalItems[k] = v * quantity);
+    final userRef = _db.collection('users').doc(user.uid);
+    final slotsRef = userRef.collection('workshop').doc('slots');
+    final totalEnergy = recipe.energyCostPerUnit * quantity;
+    final totalItems = {
+      for (final entry in recipe.requiredItems.entries)
+        entry.key: entry.value * quantity,
+    };
+    final today = _todayKey();
+    var newCoin = user.coin;
+    var newEnergy = 0;
 
-    // 1. 統一安全扣款與扣材料
-    await GameCoreService.consumeForCrafting(
-      coinCost: recipe.coinCost,
-      energyCost: totalEnergy,
-      requiredItems: totalItems,
+    await _db.runTransaction((transaction) async {
+      final userSnapshot = await transaction.get(userRef);
+      final slotsSnapshot = await transaction.get(slotsRef);
+      if (!userSnapshot.exists || userSnapshot.data() == null) {
+        throw Exception('找不到使用者資料');
+      }
+      final slots = slotsSnapshot.data() ?? <String, dynamic>{};
+      if (slots[slotIndex.toString()] != null) {
+        throw Exception('這座共鳴爐目前正在運作');
+      }
+
+      final userData = userSnapshot.data()!;
+      final currentCoin = (userData['coin'] as num?)?.toInt() ?? 0;
+      final currentEnergy = GameCoreService.getCurrentEnergy(
+        userData['energy'] is Map
+            ? Map<String, dynamic>.from(userData['energy'] as Map)
+            : null,
+      );
+      if (currentCoin < recipe.coinCost) throw Exception('站緣幣不足');
+      if (currentEnergy < totalEnergy) throw Exception('精力不足');
+
+      final inventory = Map<String, dynamic>.from(
+        userData['inventory'] as Map? ?? const {},
+      );
+      for (final entry in totalItems.entries) {
+        final current = (inventory[entry.key] as num?)?.toInt() ?? 0;
+        if (current < entry.value) {
+          final item = InventoryDictionary.get(entry.key);
+          throw Exception('${item.nameZh}不足');
+        }
+        inventory[entry.key] = current - entry.value;
+      }
+
+      newCoin = currentCoin - recipe.coinCost;
+      newEnergy = currentEnergy - totalEnergy;
+      transaction.update(userRef, {
+        'coin': newCoin,
+        'energy': {'current': newEnergy, 'lastUpdated': today},
+        'inventory': inventory,
+      });
+      transaction.set(slotsRef, {
+        slotIndex.toString(): {
+          'state': 'crafting',
+          'recipeId': recipe.id,
+          'qty': quantity,
+          't': t,
+          'p': p,
+          'startTime': Timestamp.now(),
+          'hoursPerUnit': recipe.hoursPerUnit,
+        },
+      }, SetOptions(merge: true));
+    });
+
+    AppData.stationUser = StationUser(
+      uid: user.uid,
+      userName: user.userName,
+      imgUrl: user.imgUrl,
+      coin: newCoin,
+      old_world_gold: user.old_world_gold,
+      settings: user.settings,
+      energy: {'current': newEnergy, 'lastUpdated': today},
     );
-
-    // 2. 將任務寫入個人工作坊的單一 Document 以節省讀取
-    final docRef = _db
-        .collection('users')
-        .doc(user.uid)
-        .collection('workshop')
-        .doc('slots');
-
-    await docRef.set({
-      slotIndex.toString(): {
-        'state': 'crafting',
-        'recipeId': recipe.id,
-        'qty': quantity,
-        't': t, // 若不需要三相圖，傳入的預設值也無妨，因為 getOutputItemId 寫死了
-        'p': p,
-        'startTime': FieldValue.serverTimestamp(),
-        'hoursPerUnit': recipe.hoursPerUnit,
-      },
-    }, SetOptions(merge: true));
   }
 
-  // 收成
-  static Future<void> harvestSlot({
+  static Future<WorkshopHarvestResult> harvestSlot({
     required int slotIndex,
     required Map<String, dynamic> slotData,
   }) async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
-    final String recipeId = slotData['recipeId'] ?? 'process_lumen_sand';
-    final recipe = getRecipeById(recipeId);
-    if (recipe == null) throw Exception('未知的配方');
+    final userRef = _db.collection('users').doc(user.uid);
+    final slotsRef = userRef.collection('workshop').doc('slots');
+    late WorkshopHarvestResult result;
 
-    final Timestamp startTs = slotData['startTime'];
-    final int qty = slotData['qty'] ?? 0;
-    final int hours = slotData['hoursPerUnit'] ?? 4;
-    final double t = slotData['t'] ?? 0.0;
-    final double p = slotData['p'] ?? 0.0;
+    await _db.runTransaction((transaction) async {
+      final userSnapshot = await transaction.get(userRef);
+      final slotsSnapshot = await transaction.get(slotsRef);
+      if (!userSnapshot.exists || userSnapshot.data() == null) {
+        throw Exception('找不到使用者資料');
+      }
+      final remoteSlots = slotsSnapshot.data() ?? <String, dynamic>{};
+      final remoteSlot = remoteSlots[slotIndex.toString()];
+      if (remoteSlot is! Map) throw Exception('這個製作項目已經收成');
+      final data = Map<String, dynamic>.from(remoteSlot);
 
-    final DateTime finishTime = startTs.toDate().add(
-      Duration(hours: qty * hours),
-    );
-    if (DateTime.now().isBefore(finishTime)) throw Exception('加工尚未完成。');
+      final recipeId = data['recipeId'] as String? ?? 'process_lumen_sand';
+      final recipe = getRecipeById(recipeId);
+      if (recipe == null) throw Exception('未知的配方');
+      final startTs = data['startTime'] as Timestamp?;
+      if (startTs == null) throw Exception('製作時間尚未同步');
+      final quantity = (data['qty'] as num?)?.toInt() ?? 0;
+      final hours = (data['hoursPerUnit'] as num?)?.toInt() ?? 4;
+      final finishTime = startTs.toDate().add(
+        Duration(hours: quantity * hours),
+      );
+      if (DateTime.now().isBefore(finishTime)) throw Exception('加工尚未完成');
 
-    // 🌟 3. 動態計算產物
-    String resultItemId = recipe.getOutputItemId(t, p);
+      final t = (data['t'] as num?)?.toDouble() ?? 0;
+      final p = (data['p'] as num?)?.toDouble() ?? 0;
+      final itemId = recipe.resolveOutputItemId(t, p);
+      final inventory = Map<String, dynamic>.from(
+        userSnapshot.data()!['inventory'] as Map? ?? const {},
+      );
+      final current = (inventory[itemId] as num?)?.toInt() ?? 0;
+      inventory[itemId] = current + quantity;
 
-    // 加入背包
-    await GameCoreService.addToInventory(
-      itemCategory: resultItemId.split(']')[0].replaceAll('[', ''),
-      itemId: resultItemId.split(']')[1],
-      amount: qty,
-    );
+      transaction.update(userRef, {'inventory': inventory});
+      transaction.update(slotsRef, {slotIndex.toString(): FieldValue.delete()});
+      result = WorkshopHarvestResult(itemId: itemId, quantity: quantity);
+    });
 
-    // 清空插槽
-    await _db
-        .collection('users')
-        .doc(user.uid)
-        .collection('workshop')
-        .doc('slots')
-        .update({slotIndex.toString(): FieldValue.delete()});
+    return result;
+  }
+
+  static String _todayKey() {
+    final now = DateTime.now();
+    return '${now.year.toString().padLeft(4, '0')}'
+        '${now.month.toString().padLeft(2, '0')}'
+        '${now.day.toString().padLeft(2, '0')}';
   }
 }

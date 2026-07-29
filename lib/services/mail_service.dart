@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../classes/station_user.dart';
 import '../materials/app_data.dart';
+import '../materials/inventory_dictionary.dart';
 
 /// 定義信件類型
 enum MailType { system, reward, coffeeThank, userMsg, marketReward }
@@ -17,6 +18,8 @@ class MarketClaimResult {
 
 class MailService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
+  static const String plainEnvelopeItemId = '[item]plain_envelope';
+  static const String heartEnvelopeItemId = '[item]heart_envelope';
 
   static CollectionReference<Map<String, dynamic>> _myMailboxRef(String uid) {
     return _db.collection('users').doc(uid).collection('mailbox');
@@ -122,50 +125,73 @@ class MailService {
     return null;
   }
 
-  /// 安全扣款並發送私人信件。
-  static Future<void> sendPrivateMail({
+  /// 通訊局開啟時一次讀取兩種信封庫存，不建立額外 listener。
+  static Future<Map<String, int>> loadEnvelopeInventory() async {
+    final user = AppData.stationUser;
+    if (user == null) throw Exception('未登入');
+
+    final snapshot = await _db.collection('users').doc(user.uid).get();
+    if (!snapshot.exists || snapshot.data() == null) {
+      throw Exception('找不到您的使用者資料');
+    }
+
+    final inventory = Map<String, dynamic>.from(
+      snapshot.data()?['inventory'] as Map? ?? const {},
+    );
+    return {
+      plainEnvelopeItemId:
+          (inventory[plainEnvelopeItemId] as num?)?.toInt() ?? 0,
+      heartEnvelopeItemId:
+          (inventory[heartEnvelopeItemId] as num?)?.toInt() ?? 0,
+    };
+  }
+
+  /// 安全扣除一個通訊信封並發送私人信件。
+  ///
+  /// 回傳該種信封扣除後的最新數量，供畫面直接更新，避免寄出後再次讀取。
+  static Future<int> sendPrivateMail({
     required String targetUserId,
     required String title,
     required String content,
-    required int cost,
+    required String envelopeItemId,
     required String envelopeType,
   }) async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
-    int newCoinBalance = 0;
-    final docRef = _db.collection('users').doc(user.uid);
+    final userRef = _db.collection('users').doc(user.uid);
+    final mailRef = _myMailboxRef(targetUserId).doc();
+    final envelope = InventoryDictionary.get(envelopeItemId);
+    var remainingAmount = 0;
 
     await _db.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
+      final snapshot = await transaction.get(userRef);
       if (!snapshot.exists) throw Exception('找不到您的使用者資料');
 
-      final currentCoin = (snapshot.data()?['coin'] as num?)?.toInt() ?? 0;
-      if (currentCoin < cost) {
-        throw Exception('站緣幣不足，無法購買該款訊號紙。');
+      final data = snapshot.data()!;
+      final inventory = Map<String, dynamic>.from(
+        data['inventory'] as Map? ?? const {},
+      );
+      final currentAmount = (inventory[envelopeItemId] as num?)?.toInt() ?? 0;
+      if (currentAmount < 1) {
+        throw Exception('${envelope.nameZh}不足，請先至個人工作坊製作');
       }
-
-      newCoinBalance = currentCoin - cost;
-      transaction.update(docRef, {'coin': FieldValue.increment(-cost)});
+      remainingAmount = currentAmount - 1;
+      inventory[envelopeItemId] = remainingAmount;
+      transaction.update(userRef, {'inventory': inventory});
+      transaction.set(mailRef, {
+        'type': MailType.userMsg.name,
+        'senderId': user.uid,
+        'senderName': user.userName,
+        'title': title,
+        'content': content,
+        'envelopeType': envelopeType,
+        'envelopeItemId': envelopeItemId,
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
     });
-
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
-      coin: newCoinBalance,
-    );
-
-    await _myMailboxRef(targetUserId).add({
-      'type': MailType.userMsg.name,
-      'senderId': user.uid,
-      'senderName': user.userName,
-      'title': title,
-      'content': content,
-      'envelopeType': envelopeType,
-      'isRead': false,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    return remainingAmount;
   }
 
   /// 安全領取交易所附件。

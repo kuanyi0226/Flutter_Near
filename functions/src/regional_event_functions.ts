@@ -12,6 +12,20 @@ const bastetContractItemId = "[item]guardian_summon_bastet";
 const bastetShopItemId = "bastet_invocation_contract";
 const thorContractItemId = "[item]guardian_summon_thor";
 const thorShopItemId = "thor_invocation_contract";
+const explorationItemIds = [
+  "[material]mechanical_parts",
+  "[material]purified_water",
+  "[material]circuit_board",
+  "[material]polymer_plastic",
+  "[material]plant_fiber",
+  "[material]raw_timber",
+  "[material]natural_dye",
+] as const;
+const explorationMapIds = new Set([
+  "abandoned_warehouse",
+  "unmanned_forest",
+]);
+const explorationDailyLimit = 3;
 
 type ParticipationMode = "daily_once" | "unlimited";
 type RegionalEventTemplateConfig = {
@@ -81,6 +95,7 @@ const regionalEventInventoryItemIds = [...new Set([
     item.costItemId,
     item.rewardItemId,
   ]),
+  ...explorationItemIds,
 ])];
 
 function requireAuthUid(auth: {uid: string} | undefined): string {
@@ -223,8 +238,7 @@ function compactState(source: Record<string, unknown>): Record<string, unknown> 
 }
 
 /**
- * schemaVersion 3 只保留每個模板目前的 attempt 或完成結果。讀取時兼容
- * schemaVersion 2，下一次 begin/complete 會覆寫成精簡格式。
+ * 保留每個模板目前的 attempt 或完成結果。
  */
 function normalizedDailyStates(data: Record<string, unknown>): Record<string, unknown> {
   const states: Record<string, unknown> = {};
@@ -267,12 +281,21 @@ function normalizedDailyStates(data: Record<string, unknown>): Record<string, un
   return states;
 }
 
+function anomalyData(data: Record<string, unknown>): Record<string, unknown> {
+  return safeObject(data.anomaly);
+}
+
 function dailyDocument(
   dateKey: string,
   states: Record<string, unknown>,
   now: admin.firestore.Timestamp,
 ): Record<string, unknown> {
-  return {schemaVersion: 3, dateKey, events: states, updatedAt: now};
+  return {
+    schemaVersion: 4,
+    dateKey,
+    anomaly: {events: states, updatedAt: now},
+    updatedAt: now,
+  };
 }
 
 function resolveIdentity(
@@ -339,19 +362,24 @@ export const getRegionalEventOverview = onCall(async (request) => {
   const now = admin.firestore.Timestamp.now();
   const dateKey = taipeiDateKey(now.toDate());
   const userRef = db.collection("users").doc(uid);
-  const dailyRef = userRef.collection("regional_event_daily").doc(dateKey);
+  const dailyRef = userRef.collection("regional_event").doc(dateKey);
   const eventRefs = regionalEventTemplates.map((template) =>
     db.collection("stations").doc(stationId).collection("events")
       .doc(`${dateKey}_${template.templateId}`));
 
   return db.runTransaction(async (transaction) => {
-    const snapshots = await transaction.getAll(userRef, dailyRef, ...eventRefs);
+    const snapshots = await transaction.getAll(
+      userRef,
+      dailyRef,
+      ...eventRefs,
+    );
     const userSnapshot = snapshots[0];
     const dailySnapshot = snapshots[1];
     if (!userSnapshot.exists) throw new HttpsError("not-found", "找不到使用者資料。");
     const inventory = safeInventory(userSnapshot.data()?.inventory);
     const dailyData = dailySnapshot.data() ?? {};
-    const states = normalizedDailyStates(dailyData);
+    const states = normalizedDailyStates(anomalyData(dailyData));
+    const exploration = safeObject(dailyData.exploration);
     const responseStates: Record<string, unknown> = {};
     const events: Record<string, unknown>[] = [];
 
@@ -411,6 +439,10 @@ export const getRegionalEventOverview = onCall(async (request) => {
       inventoryCounts: eventInventoryCounts(inventory),
       brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
       ownsBastetContract: (inventory[bastetContractItemId] ?? 0) > 0,
+      explorationCompletedCount: Math.min(
+        explorationDailyLimit,
+        safeCount(exploration.completedCount),
+      ),
     };
   });
 });
@@ -422,15 +454,16 @@ export const beginRegionalEvent = onCall(async (request) => {
   const now = admin.firestore.Timestamp.now();
   const identity = resolveIdentity(request.data, eventId, now);
   const userRef = db.collection("users").doc(uid);
-  const dailyRef = userRef.collection("regional_event_daily").doc(identity.dateKey);
+  const dailyRef = userRef.collection("regional_event").doc(identity.dateKey);
   const eventRef = db.collection("stations").doc(identity.stationId)
     .collection("events").doc(`${identity.dateKey}_${identity.templateId}`);
 
   return db.runTransaction(async (transaction) => {
     const [eventSnapshot, dailySnapshot] = await transaction.getAll(eventRef, dailyRef);
+    const dailyData = dailySnapshot.data() ?? {};
     if (!eventSnapshot.exists) throw new HttpsError("not-found", "找不到站點事件資料。");
     assertOpenEvent(eventSnapshot.data() ?? {}, identity, now);
-    const states = normalizedDailyStates(dailySnapshot.data() ?? {});
+    const states = normalizedDailyStates(anomalyData(dailyData));
     const previous = safeObject(states[identity.templateId]);
     const completedDailyTemplate = regionalEventTemplates.find((template) =>
       template.participationMode === "daily_once" &&
@@ -451,7 +484,11 @@ export const beginRegionalEvent = onCall(async (request) => {
       currentAttemptId: attemptId,
       startedAt: now,
     };
-    transaction.set(dailyRef, dailyDocument(identity.dateKey, states, now));
+    transaction.set(
+      dailyRef,
+      dailyDocument(identity.dateKey, states, now),
+      {merge: true},
+    );
     return {attemptId, alreadyStarted: false};
   });
 });
@@ -467,7 +504,7 @@ export const completeRegionalEvent = onCall(async (request) => {
   const now = admin.firestore.Timestamp.now();
   const identity = resolveIdentity(request.data, eventId, now);
   const userRef = db.collection("users").doc(uid);
-  const dailyRef = userRef.collection("regional_event_daily").doc(identity.dateKey);
+  const dailyRef = userRef.collection("regional_event").doc(identity.dateKey);
   const eventRef = db.collection("stations").doc(identity.stationId)
     .collection("events").doc(`${identity.dateKey}_${identity.templateId}`);
 
@@ -477,12 +514,13 @@ export const completeRegionalEvent = onCall(async (request) => {
       userRef,
       dailyRef,
     );
+    const dailyData = dailySnapshot.data() ?? {};
     if (!eventSnapshot.exists) throw new HttpsError("not-found", "找不到站點事件資料。");
     if (!userSnapshot.exists) throw new HttpsError("not-found", "找不到使用者資料。");
     assertOpenEvent(eventSnapshot.data() ?? {}, identity, now);
     const inventory = safeInventory(userSnapshot.data()?.inventory);
     const currentCoins = safeCount(userSnapshot.data()?.coin);
-    const states = normalizedDailyStates(dailySnapshot.data() ?? {});
+    const states = normalizedDailyStates(anomalyData(dailyData));
     const state = safeObject(states[identity.templateId]);
 
     if (
@@ -535,7 +573,11 @@ export const completeRegionalEvent = onCall(async (request) => {
       receivedDrop,
     };
     transaction.set(userRef, {coin: newCoins, inventory}, {merge: true});
-    transaction.set(dailyRef, dailyDocument(identity.dateKey, states, now));
+    transaction.set(
+      dailyRef,
+      dailyDocument(identity.dateKey, states, now),
+      {merge: true},
+    );
     return {
       remainingCoins: newCoins,
       awardedCoins: identity.template.coinReward,
@@ -543,6 +585,123 @@ export const completeRegionalEvent = onCall(async (request) => {
       inventoryCounts: eventInventoryCounts(inventory),
       brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
       alreadyCompleted: false,
+    };
+  });
+});
+
+export const completeRegionalExploration = onCall(async (request) => {
+  const uid = requireAuthUid(request.auth ?? undefined);
+  const runId = requireShortId(request.data?.runId, "runId");
+  const stationId = requireShortId(request.data?.stationId, "stationId");
+  const mapId = requireShortId(request.data?.mapId, "mapId");
+  if (!explorationMapIds.has(mapId)) {
+    throw new HttpsError("invalid-argument", "不是有效的探索地圖。");
+  }
+  const seed = request.data?.seed;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0x7fffffff) {
+    throw new HttpsError("invalid-argument", "探索 seed 不合法。");
+  }
+  const rawRewards = safeObject(request.data?.rewards);
+  const rewards: Record<string, number> = {};
+  let rewardTotal = 0;
+  for (const [itemId, value] of Object.entries(rawRewards)) {
+    if (!explorationItemIds.includes(itemId as typeof explorationItemIds[number])) {
+      throw new HttpsError("invalid-argument", "探索素材不合法。");
+    }
+    if (!Number.isInteger(value) || (value as number) <= 0 || (value as number) > 12) {
+      throw new HttpsError("invalid-argument", "探索素材數量不合法。");
+    }
+    rewards[itemId] = value as number;
+    rewardTotal += value as number;
+  }
+  // 每小關只有 30% 掉落率，因此整場可能合法地沒有取得素材。
+  if (rewardTotal > 40) {
+    throw new HttpsError("invalid-argument", "探索結算內容不合法。");
+  }
+
+  const now = admin.firestore.Timestamp.now();
+  const dateKey = taipeiDateKey(now.toDate());
+  const userRef = db.collection("users").doc(uid);
+  const dailyRef = userRef.collection("regional_event").doc(dateKey);
+
+  return db.runTransaction(async (transaction) => {
+    const [userSnapshot, dailySnapshot] = await transaction.getAll(
+      userRef,
+      dailyRef,
+    );
+    if (!userSnapshot.exists) {
+      throw new HttpsError("not-found", "找不到使用者資料。");
+    }
+    const dailyData = dailySnapshot.data() ?? {};
+    const exploration = safeObject(dailyData.exploration);
+    const completedCount = Math.min(
+      explorationDailyLimit,
+      safeCount(exploration.completedCount),
+    );
+    const claimedRunIds = Array.isArray(exploration.claimedRunIds) ?
+      exploration.claimedRunIds
+        .filter((value): value is string => typeof value === "string")
+        .slice(-explorationDailyLimit) : [];
+    const completedRuns = safeObject(exploration.completedRuns);
+
+    if (claimedRunIds.includes(runId)) {
+      const previousRun = safeObject(completedRuns[runId]);
+      const previousRewards = safeObject(previousRun.rewards);
+      return {
+        runId,
+        mapId: typeof previousRun.mapId === "string" ? previousRun.mapId : mapId,
+        rewards: previousRewards,
+        completedCount,
+        remainingCount: Math.max(0, explorationDailyLimit - completedCount),
+        alreadyClaimed: true,
+      };
+    }
+    if (completedCount >= explorationDailyLimit) {
+      throw new HttpsError("failed-precondition", "今天的區域探索次數已用完。");
+    }
+
+    const inventory = safeInventory(userSnapshot.data()?.inventory);
+    for (const [itemId, amount] of Object.entries(rewards)) {
+      inventory[itemId] = (inventory[itemId] ?? 0) + amount;
+    }
+    const nextCount = completedCount + 1;
+    const nextClaimedRunIds = [...claimedRunIds, runId].slice(
+      -explorationDailyLimit,
+    );
+    const nextRuns = {
+      ...completedRuns,
+      [runId]: {
+        runId,
+        mapId,
+        stationId,
+        seed,
+        rewards,
+        completedAt: now,
+      },
+    };
+    transaction.set(userRef, {inventory}, {merge: true});
+    transaction.set(
+      dailyRef,
+      {
+        schemaVersion: 4,
+        dateKey,
+        exploration: {
+          completedCount: nextCount,
+          claimedRunIds: nextClaimedRunIds,
+          completedRuns: nextRuns,
+          updatedAt: now,
+        },
+        updatedAt: now,
+      },
+      {merge: true},
+    );
+    return {
+      runId,
+      mapId,
+      rewards,
+      completedCount: nextCount,
+      remainingCount: Math.max(0, explorationDailyLimit - nextCount),
+      alreadyClaimed: false,
     };
   });
 });

@@ -24,4 +24,15 @@ abstract final class RegionalEventLimits {
   static const thorDropPercent = 30;
   static const thorContractCost = 20; //合成迎神契所需數量
   static const thorContractExchangeLimit = 0;
+
+  // 區域探索各過程倒數。探索只在教學關閉後開始計時。
+  static const int explorationCargoBalanceSeconds = 55;
+  static const int explorationAccessLatchesSeconds = 65;
+  static const int explorationSignalArraySeconds = 50;
+  static const int explorationSalvageSortSeconds = 55;
+  static const int explorationVaultSyncSeconds = 45;
+  static const int explorationCanopyResonanceSeconds = 65;
+  static const int explorationTimberBalanceSeconds = 55;
+  static const int explorationMyceliumLinksSeconds = 60;
+  static const int explorationHeartResonanceSeconds = 65;
 }

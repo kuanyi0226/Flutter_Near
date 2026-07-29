@@ -8,6 +8,7 @@ import '../../services/station/canvas_service.dart';
 import '../../services/auth_service.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
+import '../../materials/inventory_dictionary.dart';
 
 class PixelCanvasWidget extends StatefulWidget {
   final String stationId;
@@ -27,7 +28,6 @@ class PixelCanvasWidget extends StatefulWidget {
 
 class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   late CanvasService _canvasService;
-  StreamSubscription<DocumentSnapshot>? _userSub;
 
   final List<Color> _palette = [
     Colors.black,
@@ -55,24 +55,13 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     super.initState();
     _canvasService = CanvasService(stationId: widget.stationId);
     _resumeCooldown();
-    _listenToUserDrops();
+    unawaited(_loadPaintDrops());
   }
 
-  void _listenToUserDrops() {
-    final user = AppData.stationUser;
-    if (user != null) {
-      _userSub = FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .snapshots()
-          .listen((snapshot) {
-            if (snapshot.exists && mounted) {
-              setState(() {
-                _currentPaintDrops = snapshot.data()?['paintDrops'] ?? 0;
-              });
-            }
-          });
-    }
+  Future<void> _loadPaintDrops() async {
+    final paintDrops = await AuthService.loadPaintDrops();
+    if (!mounted) return;
+    setState(() => _currentPaintDrops = paintDrops);
   }
 
   void _resumeCooldown() {
@@ -139,7 +128,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                '顏料充能中... 剩餘 $_cooldownSeconds 秒',
+                '顏料準備中... 剩餘 $_cooldownSeconds 秒',
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   color: AppColors.titleText,
@@ -171,26 +160,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   }
 
   Future<void> _showPurchaseDialog() async {
-    final currentCoins = AppData.stationUser?.coin ?? 0;
-    if (currentCoins < 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text(
-            '站緣幣不足，無法進行充能！',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: AppColors.titleText,
-            ),
-          ),
-          backgroundColor: AppColors.accentPink,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12.0),
-          ),
-        ),
-      );
-      return;
-    }
+    final paintBottle = InventoryDictionary.get('[item]paint_bottle');
 
     final bool? confirm = await showDialog<bool>(
       context: context,
@@ -200,15 +170,15 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
           borderRadius: BorderRadius.circular(20.0),
         ),
         title: const Text(
-          '顏料充能',
+          '顏料兌換',
           style: TextStyle(
             fontWeight: FontWeight.bold,
             color: AppColors.titleText,
           ),
         ),
-        content: const Text(
-          '花費 1 枚站緣幣購買 10 滴無冷卻顏料？',
-          style: TextStyle(color: AppColors.bodyText),
+        content: Text(
+          '消耗 1 個${paintBottle.nameZh}，兌換 10 滴無冷卻顏料？',
+          style: const TextStyle(color: AppColors.bodyText),
         ),
         actions: [
           TextButton(
@@ -246,14 +216,15 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   Future<void> _handleBuyDrops() async {
     setState(() => _isBuying = true);
     try {
-      // Catch the remaining coins returned by AuthService
-      final remainingCoins = await AuthService.buyPaintDrops();
+      final paintBottle = InventoryDictionary.get('[item]paint_bottle');
+      final result = await AuthService.exchangePaintBottleForDrops();
 
       if (mounted) {
+        setState(() => _currentPaintDrops = result.paintDrops);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '充能成功！獲得 10 滴無冷卻顏料 (剩餘站緣幣: $remainingCoins)',
+              '充能成功，獲得 10 滴顏料（剩餘${paintBottle.nameZh}：${result.remainingBottles}）',
               style: const TextStyle(
                 fontWeight: FontWeight.bold,
                 color: AppColors.titleText,
@@ -295,7 +266,6 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   @override
   void dispose() {
     _timer?.cancel();
-    _userSub?.cancel();
     super.dispose();
   }
 
@@ -333,7 +303,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                     decoration: BoxDecoration(
                       color: _isCooldown
                           ? Colors.white10
-                          : AppColors.primaryBlue.withOpacity(0.12),
+                          : AppColors.primaryBlue.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(16.0),
                     ),
                     child: Text(
@@ -370,8 +340,9 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primaryBlue,
                       foregroundColor: AppColors.backgroundDark,
-                      disabledBackgroundColor: AppColors.primaryBlue
-                          .withOpacity(0.3),
+                      disabledBackgroundColor: AppColors.primaryBlue.withValues(
+                        alpha: 0.3,
+                      ),
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16.0),
@@ -390,9 +361,9 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                               strokeWidth: 2,
                             ),
                           )
-                        : const Text('🪙', style: TextStyle(fontSize: 12)),
+                        : const Icon(Icons.inventory_2_outlined, size: 14),
                     label: const Text(
-                      '買 10 滴',
+                      '兌換墨水',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -482,7 +453,9 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
                             decoration: BoxDecoration(
                               color: AppColors.backgroundDark,
                               border: Border.all(
-                                color: AppColors.primaryBlue.withOpacity(0.4),
+                                color: AppColors.primaryBlue.withValues(
+                                  alpha: 0.4,
+                                ),
                                 width: 1.5,
                               ),
                               boxShadow: const [
@@ -681,7 +654,7 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
                         decoration: BoxDecoration(
                           color: AppColors.backgroundDark,
                           border: Border.all(
-                            color: AppColors.primaryBlue.withOpacity(0.4),
+                            color: AppColors.primaryBlue.withValues(alpha: 0.4),
                             width: 1.5,
                           ),
                           boxShadow: const [
@@ -749,7 +722,7 @@ class CanvasPainter extends CustomPainter {
 
     // Enhance canvas tech feel: change grid lines to translucent tech blue beams
     final Paint gridPaint = Paint()
-      ..color = AppColors.primaryBlue.withOpacity(0.15)
+      ..color = AppColors.primaryBlue.withValues(alpha: 0.15)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.5;
 

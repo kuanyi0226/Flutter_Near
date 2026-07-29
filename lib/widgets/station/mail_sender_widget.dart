@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import '../../services/mail_service.dart';
 import '../../materials/app_data.dart';
+import '../../materials/inventory_dictionary.dart';
 import '../../services/station_service.dart';
 
 class MailSenderWidget extends StatefulWidget {
@@ -22,13 +23,16 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final Map<String, Future<String>> _stampUrlCache = {};
+  final Map<String, int> _envelopeInventory = {};
 
   int _currentStep = 0; // 0: 選紙, 1: 尋呼, 2: 撰寫
   bool _isLoading = false;
+  bool _isLoadingEnvelopeInventory = true;
+  String? _envelopeInventoryError;
 
   // 郵件設定資料
   String _selectedEnvelope = 'basic';
-  int _mailCost = 1;
+  String _selectedEnvelopeItemId = MailService.plainEnvelopeItemId;
 
   // 呼號鎖定資料
   final TextEditingController _targetNameCtrl = TextEditingController();
@@ -40,11 +44,46 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
   final TextEditingController _contentCtrl = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _loadEnvelopeInventory();
+  }
+
+  @override
   void dispose() {
     _targetNameCtrl.dispose();
     _titleCtrl.dispose();
     _contentCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadEnvelopeInventory() async {
+    if (mounted) {
+      setState(() {
+        _isLoadingEnvelopeInventory = true;
+        _envelopeInventoryError = null;
+      });
+    }
+
+    try {
+      final inventory = await MailService.loadEnvelopeInventory();
+      if (!mounted) return;
+      setState(() {
+        _envelopeInventory
+          ..clear()
+          ..addAll(inventory);
+        _isLoadingEnvelopeInventory = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingEnvelopeInventory = false;
+        _envelopeInventoryError = error.toString().replaceFirst(
+          'Exception: ',
+          '',
+        );
+      });
+    }
   }
 
   void _showMessage(String msg, {bool isError = false}) {
@@ -101,22 +140,20 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
     setState(() => _isLoading = true);
 
     try {
-      await MailService.sendPrivateMail(
+      final remainingEnvelopeCount = await MailService.sendPrivateMail(
         targetUserId: _targetUid!,
         title: title,
         content: content,
-        cost: _mailCost,
+        envelopeItemId: _selectedEnvelopeItemId,
         envelopeType: _selectedEnvelope,
       );
 
-      // 🌟 讀取扣款後的最新餘額
-      final remainingCoin = AppData.stationUser?.coin ?? 0;
-
-      // 🌟 顯示包含餘額的成功訊息
-      _showMessage('訊號已發射，信件投遞成功！(剩餘站緣幣: $remainingCoin)');
+      final envelope = InventoryDictionary.get(_selectedEnvelopeItemId);
+      _showMessage('訊號已發射，已消耗 1 個${envelope.nameZh}');
 
       if (mounted) {
         setState(() {
+          _envelopeInventory[_selectedEnvelopeItemId] = remainingEnvelopeCount;
           _isLoading = false;
           _titleCtrl.clear(); // 清空主旨
           _contentCtrl.clear(); // 清空內文
@@ -333,7 +370,57 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
   // 階段 1：購買訊號紙 (金屬卡槽風格)
   // ------------------------------------------
   Widget _buildStep1EnvelopeShop() {
-    final coin = AppData.stationUser?.coin ?? 0;
+    final plainEnvelope = InventoryDictionary.get(
+      MailService.plainEnvelopeItemId,
+    );
+    final heartEnvelope = InventoryDictionary.get(
+      MailService.heartEnvelopeItemId,
+    );
+
+    if (_isLoadingEnvelopeInventory) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: Colors.amber),
+            SizedBox(height: 14),
+            Text('正在確認通訊載體庫存...', style: TextStyle(color: Colors.white60)),
+          ],
+        ),
+      );
+    }
+
+    if (_envelopeInventoryError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.signal_wifi_connected_no_internet_4_rounded,
+                color: Colors.white54,
+                size: 42,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _envelopeInventoryError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white60),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton(
+                onPressed: _loadEnvelopeInventory,
+                child: const Text('重新確認'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final plainCount = _envelopeInventory[MailService.plainEnvelopeItemId] ?? 0;
+    final heartCount = _envelopeInventory[MailService.heartEnvelopeItemId] ?? 0;
 
     return ListView(
       padding: const EdgeInsets.all(24),
@@ -349,137 +436,152 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
                 fontFamily: 'monospace',
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.black,
-                border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                '目前站緣幣: $coin',
-                style: const TextStyle(
-                  color: Colors.amber,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'monospace',
-                ),
+            const Text(
+              '從背包消耗 1 個',
+              style: TextStyle(
+                color: Colors.amber,
+                fontWeight: FontWeight.bold,
+                fontFamily: 'monospace',
+                fontSize: 11,
               ),
             ),
           ],
         ),
         const SizedBox(height: 24),
         _buildEnvelopeCard(
-          title: '基礎訊號紙',
-          desc: '標準的廢土通訊用低光紙張。',
-          price: 1,
+          item: plainEnvelope,
           icon: Icons.mail_outline,
           color: Colors.white70,
-          onTap: () {
-            _selectedEnvelope = 'basic';
-            _mailCost = 1;
-            setState(() => _currentStep = 1);
-          },
+          ownedCount: plainCount,
+          onTap: plainCount <= 0
+              ? null
+              : () {
+                  _selectedEnvelope = 'basic';
+                  _selectedEnvelopeItemId = plainEnvelope.id;
+                  setState(() => _currentStep = 1);
+                },
         ),
         const SizedBox(height: 16),
         _buildEnvelopeCard(
-          title: '粉紅愛心特製紙',
-          desc: '散發微弱香氣的舊時代遺物。',
-          price: 2,
+          item: heartEnvelope,
           icon: Icons.favorite_border,
           color: Colors.pinkAccent,
-          onTap: () {
-            _selectedEnvelope = 'pinkHeart';
-            _mailCost = 2;
-            setState(() => _currentStep = 1);
-          },
+          ownedCount: heartCount,
+          onTap: heartCount <= 0
+              ? null
+              : () {
+                  _selectedEnvelope = 'pinkHeart';
+                  _selectedEnvelopeItemId = heartEnvelope.id;
+                  setState(() => _currentStep = 1);
+                },
         ),
+        if (plainCount <= 0 && heartCount <= 0) ...[
+          const SizedBox(height: 20),
+          const Text(
+            '背包中沒有可用信封',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.amber, height: 1.5),
+          ),
+        ],
       ],
     );
   }
 
   Widget _buildEnvelopeCard({
-    required String title,
-    required String desc,
-    required int price,
+    required InventoryItemDef item,
     required IconData icon,
     required Color color,
-    required VoidCallback onTap,
+    required int ownedCount,
+    required VoidCallback? onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: const Color(0xFF1A1A1A),
-          border: Border.all(color: color.withValues(alpha: 0.3), width: 2),
-          borderRadius: BorderRadius.circular(8),
-          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10)],
-        ),
-        child: Row(
-          children: [
-            // 偽裝的螺絲
-            const Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Icon(Icons.add_circle, size: 8, color: Colors.white24),
-                SizedBox(height: 30),
-                Icon(Icons.add_circle, size: 8, color: Colors.white24),
-              ],
-            ),
-            const SizedBox(width: 16),
-            Icon(icon, size: 40, color: color),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final isAvailable = ownedCount > 0;
+    return Opacity(
+      opacity: isAvailable ? 1 : 0.48,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1A1A1A),
+            border: Border.all(color: color.withValues(alpha: 0.3), width: 2),
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10)],
+          ),
+          child: Row(
+            children: [
+              // 偽裝的螺絲
+              const Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    desc,
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
+                  Icon(Icons.add_circle, size: 8, color: Colors.white24),
+                  SizedBox(height: 30),
+                  Icon(Icons.add_circle, size: 8, color: Colors.white24),
                 ],
               ),
-            ),
-            // 數位價格標籤
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.black,
-                border: Border.all(color: Colors.red.shade900),
-                borderRadius: BorderRadius.circular(4),
+              const SizedBox(width: 16),
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: item.imagePath.isEmpty
+                    ? Icon(icon, size: 40, color: color)
+                    : Image.asset(
+                        item.imagePath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) =>
+                            Icon(icon, size: 40, color: color),
+                      ),
               ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.monetization_on,
-                    color: Colors.amber,
-                    size: 14,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '$price',
-                    style: const TextStyle(
-                      color: Colors.redAccent,
-                      fontWeight: FontWeight.bold,
-                      fontFamily: 'monospace',
-                      fontSize: 16,
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.nameZh,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'monospace',
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              // 背包消耗標籤
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black,
+                  border: Border.all(color: Colors.red.shade900),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.inventory_2_outlined,
+                      color: Colors.amber,
+                      size: 14,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      isAvailable ? '庫存 $ownedCount' : '無庫存',
+                      style: TextStyle(
+                        color: isAvailable ? Colors.amber : Colors.redAccent,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'monospace',
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -793,7 +895,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
               onPressed: _sendMail,
               icon: const Icon(Icons.send, color: Colors.black),
               label: Text(
-                '消耗 $_mailCost 枚站緣幣投遞',
+                '消耗 1 個${InventoryDictionary.get(_selectedEnvelopeItemId).nameZh}投遞',
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -1186,7 +1288,7 @@ class _CurrentStationStampDialogState
                                 url,
                                 fit: BoxFit.contain,
                                 filterQuality: FilterQuality.medium,
-                                errorBuilder: (_, __, ___) => const Icon(
+                                errorBuilder: (_, _, _) => const Icon(
                                   Icons.broken_image_rounded,
                                   color: Colors.redAccent,
                                   size: 72,

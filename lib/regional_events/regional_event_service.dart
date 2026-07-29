@@ -66,7 +66,7 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
         definition.templateId: _random.nextInt(100),
     };
     final userRef = firestore.collection('users').doc(uid);
-    final dailyRef = userRef.collection('regional_event_daily').doc(dateKey);
+    final dailyRef = userRef.collection('regional_event').doc(dateKey);
     final eventRefs = {
       for (final definition in definitions)
         definition.templateId: firestore
@@ -79,6 +79,7 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
     return firestore.runTransaction((transaction) async {
       final userSnapshot = await transaction.get(userRef);
       final dailySnapshot = await transaction.get(dailyRef);
+      final newDailyData = dailySnapshot.data() ?? const <String, dynamic>{};
       final eventSnapshots = <String, DocumentSnapshot<Map<String, dynamic>>>{};
       for (final entry in eventRefs.entries) {
         eventSnapshots[entry.key] = await transaction.get(entry.value);
@@ -99,8 +100,14 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
           }
         }
       }
-      final dailyData = dailySnapshot.data() ?? const <String, dynamic>{};
-      final dailyStates = _normalizedDailyStates(dailyData);
+      final dailyData = newDailyData;
+      final anomalyData = dailyData['anomaly'] is Map
+          ? Map<String, dynamic>.from(dailyData['anomaly'] as Map)
+          : const <String, dynamic>{};
+      final dailyStates = _normalizedDailyStates(anomalyData);
+      final explorationData = dailyData['exploration'] is Map
+          ? Map<String, dynamic>.from(dailyData['exploration'] as Map)
+          : const <String, dynamic>{};
       final events = <Map<String, dynamic>>[];
       final responseStates = <String, dynamic>{};
 
@@ -187,6 +194,8 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
         'brokenSistrumCount': inventory['[material]broken_sistrum'] ?? 0,
         'ownsBastetContract':
             (inventory['[item]guardian_summon_bastet'] ?? 0) > 0,
+        'explorationCompletedCount':
+            (explorationData['completedCount'] as num?)?.toInt() ?? 0,
       };
     });
   }

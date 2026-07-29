@@ -12,7 +12,6 @@ class AppData {
   static const int CheckInCoin = 3;
   static const int DimTime = 20; //Dimensional Connection Minutes
   static const int MirageNoteLength = 10;
-
   // Guardian gacha configuration
   static const double guardianBaseRate = 0.01;
   static const double guardianFeaturedShare = 0.70;
