@@ -296,7 +296,7 @@ class _WorkshopPageState extends State<WorkshopPage> {
           side: BorderSide(color: AppColors.primaryBlue.withValues(alpha: .45)),
         ),
         title: const Text(
-          '調和完成',
+          '製作完成',
           style: TextStyle(
             color: AppColors.titleText,
             fontWeight: FontWeight.w800,
@@ -550,7 +550,7 @@ class _RecipeSelectorSheetState extends State<_RecipeSelectorSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '選擇欲調和之配方',
+                          '選擇欲製作之配方',
                           style: TextStyle(
                             color: AppColors.titleText,
                             fontSize: 18,

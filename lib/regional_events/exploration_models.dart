@@ -34,7 +34,6 @@ class ExplorationDropEntry {
   final int minQuantity;
   final int maxQuantity;
   final bool guaranteed;
-  final ExplorationRarity rarity;
 
   const ExplorationDropEntry({
     required this.itemId,
@@ -42,7 +41,6 @@ class ExplorationDropEntry {
     required this.minQuantity,
     required this.maxQuantity,
     this.guaranteed = false,
-    this.rarity = ExplorationRarity.common,
   }) : assert(probability >= 0 && probability <= 1),
        assert(minQuantity >= 0),
        assert(maxQuantity >= minQuantity);
@@ -51,8 +49,8 @@ class ExplorationDropEntry {
 }
 
 class ExplorationDropTable {
-  static const double defaultDropProbability = .45;
-  static const double defaultDoubleQuantityProbability = .05;
+  static const double defaultDropProbability = .60;
+  static const double defaultDoubleQuantityProbability = .25;
 
   final List<ExplorationDropEntry> entries;
   final double dropProbability;
@@ -83,14 +81,6 @@ class ExplorationDropTable {
     final selected = _weightedEntry(candidates, random);
     final quantity = random.nextDouble() < doubleQuantityProbability ? 2 : 1;
     return Map.unmodifiable({selected.itemId: quantity});
-  }
-
-  ExplorationRarity rarityFor(String itemId) {
-    return entries
-            .where((entry) => entry.itemId == itemId)
-            .firstOrNull
-            ?.rarity ??
-        ExplorationRarity.common;
   }
 
   static ExplorationDropEntry _weightedEntry(
@@ -222,13 +212,11 @@ class ExplorationMapDefinition {
 class TemporaryExplorationItem {
   final String itemId;
   final int quantity;
-  final ExplorationRarity rarity;
   final Set<String> sources;
 
   const TemporaryExplorationItem({
     required this.itemId,
     required this.quantity,
-    required this.rarity,
     required this.sources,
   });
 
@@ -257,7 +245,6 @@ class TemporaryExplorationInventory {
       _items[entry.key] = TemporaryExplorationItem(
         itemId: entry.key,
         quantity: (previous?.quantity ?? 0) + entry.value,
-        rarity: dropTable.rarityFor(entry.key),
         sources: {...?previous?.sources, source.sourceLabel},
       );
     }
@@ -416,14 +403,12 @@ abstract final class ExplorationCatalog {
             probability: .58,
             minQuantity: 1,
             maxQuantity: 1,
-            rarity: ExplorationRarity.uncommon,
           ),
           ExplorationDropEntry(
             itemId: circuitBoard,
             probability: .36,
             minQuantity: 1,
             maxQuantity: 1,
-            rarity: ExplorationRarity.rare,
           ),
         ],
       ),
@@ -452,7 +437,6 @@ abstract final class ExplorationCatalog {
             probability: .55,
             minQuantity: 1,
             maxQuantity: 1,
-            rarity: ExplorationRarity.rare,
           ),
         ],
       ),
@@ -461,14 +445,14 @@ abstract final class ExplorationCatalog {
       'cargo_route': ExplorationEncounterDefinition(
         encounterId: 'cargo_route',
         displayName: '貨箱配重',
-        description: '根據載重數值挑出三只貨箱，讓升降台剛好達到安全載重。',
+        description: '根據載重數值挑出三個貨箱，讓升降台剛好達到安全載重。',
         interactionType: ExplorationInteractionType.cargoBalancing,
         completionTarget: 3,
         durationSeconds: RegionalEventLimits.explorationCargoBalanceSeconds,
         required: true,
         dropTableId: 'warehouse_scavenge',
         visualTheme: ExplorationVisualTheme.warehouse,
-        tutorial: '觀察六只貨箱的載重，輕觸選出三箱，讓合計數值等於升降台上方的安全載重。選錯可隨時取消。',
+        tutorial: '觀察六個貨箱的載重，輕觸選出三箱，讓合計數值等於升降台上方的安全載重。選錯可隨時取消。',
         completionFeedback: '升降台保持平衡，貨架深處的可用物資已安全回收。',
         sourceLabel: '貨箱配重',
       ),
@@ -502,31 +486,31 @@ abstract final class ExplorationCatalog {
       ),
       'salvage_sort': ExplorationEncounterDefinition(
         encounterId: 'salvage_sort',
-        displayName: '殘骸分流',
-        description: '依掃描顏色將穩定物件送往右側，危險殘骸排向左側。',
+        displayName: '物資分流',
+        description: '物資沿直向輸送帶落下，將穩定物件送往右側、危險殘骸排向左側。',
         interactionType: ExplorationInteractionType.salvageSorting,
         completionTarget: 7,
         durationSeconds: RegionalEventLimits.explorationSalvageSortSeconds,
         required: true,
         dropTableId: 'warehouse_scavenge',
         visualTheme: ExplorationVisualTheme.warehouse,
-        tutorial: '青色標記向右滑、暗紅標記向左滑。連續失誤時光精靈會自動減速。',
+        tutorial: '物資會從上方向下移動。青色標記向右滑、暗紅標記向左滑；若來不及分流而從底端掉落，累積遺失五件即失敗。',
         completionFeedback: '分流軌道停止，回收區留下了一批種類不固定的可用物資。',
-        sourceLabel: '殘骸分流',
+        sourceLabel: '物資分流',
       ),
       'vault_sync': ExplorationEncounterDefinition(
         encounterId: 'vault_sync',
-        displayName: '封存核心同步',
-        description: '在掃描波進入任一穩定區時鎖定三枚封存印記。',
+        displayName: '物資掃描',
+        description: '在掃描波進入穩定區時，逐一鎖定目標區域。',
         interactionType: ExplorationInteractionType.sealSynchronization,
-        completionTarget: 3,
+        completionTarget: 7,
         durationSeconds: RegionalEventLimits.explorationVaultSyncSeconds,
         required: true,
         dropTableId: 'warehouse_cache',
         visualTheme: ExplorationVisualTheme.warehouse,
-        tutorial: '掃描線移入任一金色穩定區時輕觸核心，不必依照順序。未命中不會消耗印記，可等待下一輪。',
-        completionFeedback: '封存核心展開，系統已完成一次隨機物資掃描。',
-        sourceLabel: '封存核心',
+        tutorial: '掃描線移入任一尚未完成的金色穩定區時輕觸一下，不必依照順序。七個區域全部掃描後才完成。',
+        completionFeedback: '系統已完成一次隨機物資掃描。',
+        sourceLabel: '物資掃描',
       ),
     },
   );
@@ -567,14 +551,12 @@ abstract final class ExplorationCatalog {
             probability: .52,
             minQuantity: 1,
             maxQuantity: 1,
-            rarity: ExplorationRarity.uncommon,
           ),
           ExplorationDropEntry(
             itemId: naturalDye,
             probability: .30,
             minQuantity: 1,
             maxQuantity: 1,
-            rarity: ExplorationRarity.uncommon,
           ),
         ],
       ),
@@ -591,14 +573,12 @@ abstract final class ExplorationCatalog {
             probability: 1,
             minQuantity: 1,
             maxQuantity: 1,
-            rarity: ExplorationRarity.uncommon,
           ),
           ExplorationDropEntry(
             itemId: naturalDye,
             probability: .55,
             minQuantity: 1,
             maxQuantity: 1,
-            rarity: ExplorationRarity.uncommon,
           ),
         ],
       ),
@@ -642,22 +622,23 @@ abstract final class ExplorationCatalog {
         required: true,
         dropTableId: 'forest_scavenge',
         visualTheme: ExplorationVisualTheme.forest,
-        tutorial: '從外圈節點拖到相同顏色的另一端。手勢不可碰到中央污染核心，也不可穿越已接好的異色菌絲。',
+        tutorial: '從外圈節點拖到相同顏色的另一端。不可碰到中央污染核心，也不可穿越已接好的異色菌絲。',
         completionFeedback: '菌絲網恢復通訊，林地標記出一小批可安全帶走的物資。',
         sourceLabel: '菌絲星圖',
       ),
       'heart_resonance': ExplorationEncounterDefinition(
         encounterId: 'heart_resonance',
-        displayName: '心根共鳴',
-        description: '按住中央心根蓄光，再把微光自由引向任一片沉寂葉脈。',
+        displayName: '心根蓄光',
+        description: '喚醒外圍根脈、為中央心根蓄光，再避開孢塵修復整片葉冠。',
         interactionType: ExplorationInteractionType.heartRestoration,
-        completionTarget: 3,
+        completionTarget: 9,
         durationSeconds: RegionalEventLimits.explorationHeartResonanceSeconds,
         required: true,
         dropTableId: 'forest_cache',
         visualTheme: ExplorationVisualTheme.forest,
-        tutorial: '手指按住中央心根不動即可蓄光。光圈完整後拖向任一片尚未修復的葉脈，不需要遵循順序。',
-        completionFeedback: '心根重新呼吸，森林完成了一次隨機物資回贈。',
+        tutorial:
+            '先輕觸四枚外圍根脈，再按住中央心根完成蓄光。蓄光後避開黑色孢塵，依任意順序觸碰五片沉寂葉脈；碰到孢塵只會失去蓄光，既有進度保留。',
+        completionFeedback: '心根重新呼吸，森林進行了資源饋贈。',
         sourceLabel: '森林心根',
       ),
     },

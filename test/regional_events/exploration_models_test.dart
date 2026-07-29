@@ -113,6 +113,19 @@ void main() {
       );
     });
 
+    test('最終玩法目標反映完整封存與多階段心根修復', () {
+      final vault = ExplorationCatalog.warehouse.encounters['vault_sync']!;
+      final sorting = ExplorationCatalog.warehouse.encounters['salvage_sort']!;
+      final heart = ExplorationCatalog.forest.encounters['heart_resonance']!;
+
+      expect(vault.completionTarget, 7);
+      expect(vault.tutorial, contains('七個區域全部鎖定'));
+      expect(sorting.tutorial, contains('累積遺失五件'));
+      expect(heart.completionTarget, 9);
+      expect(heart.tutorial, contains('四枚外圍根脈'));
+      expect(heart.tutorial, contains('五片沉寂葉脈'));
+    });
+
     test('穩定 hash 對相同 runId 保持一致', () {
       expect(
         stableExplorationSeed('run-one'),

@@ -174,7 +174,7 @@ class _ExplorationGamePageState extends State<ExplorationGamePage>
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 20),
                 child: Text(
-                  '只有完成最終區域並封存後，這些物資才會寫入正式背包。',
+                  '只有完成最終區域並封存後，這些物資才會放入背包。',
                   style: TextStyle(color: AppColors.bodyText, height: 1.45),
                 ),
               ),
@@ -1432,21 +1432,11 @@ class _TemporaryItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rarity = switch (item.rarity) {
-      ExplorationRarity.common => '一般',
-      ExplorationRarity.uncommon => '少見',
-      ExplorationRarity.rare => '稀有',
-    };
     return Card(
       color: const Color(0xFF252724),
       child: ListTile(
         leading: _ExplorationItemImage(item: item.item, size: 42),
         title: Text(item.item.nameZh),
-        subtitle: Text(
-          '$rarity · ${item.sources.join('、')}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
         trailing: Text(
           '× ${item.quantity}',
           style: const TextStyle(

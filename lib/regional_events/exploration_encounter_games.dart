@@ -46,23 +46,29 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
   late final List<Offset> _rootNodeFactors;
   late final List<({Offset first, Offset second, Offset control})> _rootRoutes;
   late final List<Offset> _heartLeafFactors;
+  late final List<Offset> _heartRelayFactors;
+  late final List<Offset> _heartHazardFactors;
   final Set<int> _linkedRootPairs = {};
   final Map<int, List<Offset>> _completedRootPaths = {};
   final List<Offset> _activeRootPath = [];
   final Set<int> _selectedCargo = {};
   final Set<int> _restoredHeartLeaves = {};
+  final Set<int> _activatedHeartRelays = {};
 
   int _progress = 0;
   int _mistakes = 0;
+  int _sortingLostCount = 0;
   int? _activeRoot;
   Offset? _pointer;
   Offset _panDelta = Offset.zero;
   DateTime? _heartHoldStartedAt;
   Timer? _heartChargeTimer;
   Timer? _latchSequenceTimer;
+  Timer? _sortingRestartTimer;
   bool _heartCharged = false;
   bool _latchAcceptingInput = false;
   bool _sortingDragArmed = false;
+  bool _sortingHandlingMiss = false;
   int _latchRound = 1;
   int _latchInputIndex = 0;
   int? _latchPreviewIndex;
@@ -129,53 +135,41 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
     _timberDirections = timberDirectionPool
         .take(_target.clamp(1, timberDirectionPool.length))
         .toList(growable: false);
-    final rootTemplates = <({Offset first, Offset second, Offset control})>[
-      (
-        first: const Offset(.18, .27),
-        second: const Offset(.20, .62),
-        control: const Offset(.07, .45),
-      ),
-      (
-        first: const Offset(.82, .27),
-        second: const Offset(.80, .62),
-        control: const Offset(.93, .45),
-      ),
-      (
-        first: const Offset(.32, .73),
-        second: const Offset(.68, .73),
-        control: const Offset(.50, .90),
-      ),
-    ]..shuffle(random);
-    final mirrorX = random.nextBool();
-    final mirrorY = random.nextBool();
-    Offset transformRoot(Offset point) => Offset(
-      mirrorX ? 1 - point.dx : point.dx,
-      mirrorY ? 1 - point.dy : point.dy,
-    );
-    _rootRoutes = [
-      for (final route in rootTemplates)
-        (
-          first: transformRoot(route.first),
-          second: transformRoot(route.second),
-          control: transformRoot(route.control),
-        ),
-    ];
+    _rootRoutes = _generateRootRoutes(random);
     _rootNodeFactors = [
       for (final route in _rootRoutes) ...[route.first, route.second],
     ];
-    _heartLeafFactors = <Offset>[
-      Offset(.20 + random.nextDouble() * .05, .27 + random.nextDouble() * .04),
-      Offset(.75 + random.nextDouble() * .05, .27 + random.nextDouble() * .04),
-      Offset(.47 + random.nextDouble() * .06, .16 + random.nextDouble() * .05),
-    ]..shuffle(random);
+    _heartLeafFactors = _generateSeparatedFactors(
+      random,
+      count: 5,
+      minX: .14,
+      maxX: .86,
+      minY: .13,
+      maxY: .39,
+      minimumDistance: .17,
+    );
+    _heartRelayFactors = _generatePolarFactors(
+      random,
+      count: 4,
+      center: const Offset(.50, .52),
+      minRadius: .17,
+      maxRadius: .22,
+    );
+    _heartHazardFactors = _generateHeartHazards(
+      random,
+      occupied: [..._heartLeafFactors, ..._heartRelayFactors],
+    );
     if (_type == ExplorationInteractionType.canopyResonance) {
       _progress = _canopyLit.where((lit) => lit).length;
       _feedback = '觀察相鄰葉脈，讓九枚葉片同時發亮';
     }
-    _motion = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat();
+    _motion =
+        AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 2400),
+          )
+          ..addListener(_handleSortingMotion)
+          ..repeat();
     _timberImpact = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
@@ -189,16 +183,25 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
   @override
   void didUpdateWidget(covariant ExplorationEncounterGame oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_type != ExplorationInteractionType.latchSequence ||
-        oldWidget.isActive == widget.isActive) {
+    if (oldWidget.isActive == widget.isActive) {
       return;
     }
-    if (widget.isActive) {
-      _startLatchPreview();
-    } else {
-      _latchSequenceTimer?.cancel();
-      _latchAcceptingInput = false;
-      _latchPreviewIndex = null;
+    if (_type == ExplorationInteractionType.latchSequence) {
+      if (widget.isActive) {
+        _startLatchPreview();
+      } else {
+        _latchSequenceTimer?.cancel();
+        _latchAcceptingInput = false;
+        _latchPreviewIndex = null;
+      }
+    }
+    if (_type == ExplorationInteractionType.salvageSorting) {
+      if (widget.isActive) {
+        _restartSortingTrack();
+      } else {
+        _sortingRestartTimer?.cancel();
+        _motion.stop();
+      }
     }
   }
 
@@ -217,9 +220,218 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
   void dispose() {
     _heartChargeTimer?.cancel();
     _latchSequenceTimer?.cancel();
+    _sortingRestartTimer?.cancel();
     _motion.dispose();
     _timberImpact.dispose();
     super.dispose();
+  }
+
+  List<({Offset first, Offset second, Offset control})> _generateRootRoutes(
+    math.Random random,
+  ) {
+    for (var layoutAttempt = 0; layoutAttempt < 180; layoutAttempt++) {
+      final points = <Offset>[];
+      for (
+        var pointAttempt = 0;
+        pointAttempt < 240 && points.length < 6;
+        pointAttempt++
+      ) {
+        final candidate = Offset(
+          .12 + random.nextDouble() * .76,
+          .20 + random.nextDouble() * .50,
+        );
+        if ((candidate - const Offset(.5, .51)).distance < .22) continue;
+        if (points.any((point) => (point - candidate).distance < .17)) {
+          continue;
+        }
+        points.add(candidate);
+      }
+      if (points.length < 6) continue;
+
+      // 節點座標完全由 seed 隨機產生；以鄰近配對降低無解交叉，
+      // 再用每組中央污染迫使玩家畫曲線繞行。
+      points.sort((a, b) => a.dx.compareTo(b.dx));
+      final routes = <({Offset first, Offset second, Offset control})>[];
+      var valid = true;
+      for (var pair = 0; pair < 3; pair++) {
+        final first = points[pair * 2];
+        final second = points[pair * 2 + 1];
+        if ((first - second).distance < .23 ||
+            _normalizedSegmentDistance(const Offset(.5, .51), first, second) <
+                .21) {
+          valid = false;
+          break;
+        }
+        final midpoint = Offset.lerp(first, second, .5)!;
+        final direction = second - first;
+        final perpendicular = Offset(-direction.dy, direction.dx);
+        final normalized = perpendicular / perpendicular.distance;
+        final bend =
+            (.13 + random.nextDouble() * .08) * (random.nextBool() ? 1 : -1);
+        final control = Offset(
+          (midpoint.dx + normalized.dx * bend).clamp(.09, .91),
+          (midpoint.dy + normalized.dy * bend).clamp(.12, .84),
+        );
+        routes.add((first: first, second: second, control: control));
+      }
+      if (!valid) continue;
+
+      final midpoints = [
+        for (final route in routes) Offset.lerp(route.first, route.second, .5)!,
+      ];
+      if ((midpoints[0] - midpoints[1]).distance < .16 ||
+          (midpoints[0] - midpoints[2]).distance < .16 ||
+          (midpoints[1] - midpoints[2]).distance < .16) {
+        continue;
+      }
+      routes.shuffle(random);
+      return List.unmodifiable(routes);
+    }
+
+    // 極端 seed 的安全後備仍保證三組可解，實際只會在拒絕採樣失敗時使用。
+    return const [
+      (
+        first: Offset(.13, .23),
+        second: Offset(.28, .68),
+        control: Offset(.08, .51),
+      ),
+      (
+        first: Offset(.40, .18),
+        second: Offset(.61, .69),
+        control: Offset(.31, .53),
+      ),
+      (
+        first: Offset(.73, .67),
+        second: Offset(.88, .25),
+        control: Offset(.94, .49),
+      ),
+    ];
+  }
+
+  List<Offset> _generateSeparatedFactors(
+    math.Random random, {
+    required int count,
+    required double minX,
+    required double maxX,
+    required double minY,
+    required double maxY,
+    required double minimumDistance,
+  }) {
+    final result = <Offset>[];
+    for (var attempt = 0; attempt < 240 && result.length < count; attempt++) {
+      final candidate = Offset(
+        minX + random.nextDouble() * (maxX - minX),
+        minY + random.nextDouble() * (maxY - minY),
+      );
+      if (result.any(
+        (point) => (point - candidate).distance < minimumDistance,
+      )) {
+        continue;
+      }
+      result.add(candidate);
+    }
+    while (result.length < count) {
+      final index = result.length;
+      result.add(
+        Offset(
+          minX + (maxX - minX) * ((index + .5) / count),
+          index.isEven ? minY : maxY,
+        ),
+      );
+    }
+    return List.unmodifiable(result);
+  }
+
+  List<Offset> _generatePolarFactors(
+    math.Random random, {
+    required int count,
+    required Offset center,
+    required double minRadius,
+    required double maxRadius,
+    double angleOffset = 0,
+  }) {
+    final startAngle = random.nextDouble() * math.pi * 2 + angleOffset;
+    return List.unmodifiable([
+      for (var index = 0; index < count; index++)
+        center +
+            Offset(
+                  math.cos(startAngle + math.pi * 2 * index / count),
+                  math.sin(startAngle + math.pi * 2 * index / count),
+                ) *
+                (minRadius + random.nextDouble() * (maxRadius - minRadius)),
+    ]);
+  }
+
+  List<Offset> _generateHeartHazards(
+    math.Random random, {
+    required List<Offset> occupied,
+  }) {
+    final hazards = <Offset>[];
+    for (var attempt = 0; attempt < 180 && hazards.length < 3; attempt++) {
+      final candidate = Offset(
+        .18 + random.nextDouble() * .64,
+        .22 + random.nextDouble() * .48,
+      );
+      if ((candidate - const Offset(.50, .56)).distance < .13 ||
+          occupied.any((point) => (point - candidate).distance < .13) ||
+          hazards.any((point) => (point - candidate).distance < .17)) {
+        continue;
+      }
+      hazards.add(candidate);
+    }
+    const fallback = [Offset(.28, .47), Offset(.72, .47), Offset(.50, .31)];
+    for (final candidate in fallback) {
+      if (hazards.length >= 3) break;
+      if (occupied.any((point) => (point - candidate).distance < .11) ||
+          hazards.any((point) => (point - candidate).distance < .14)) {
+        continue;
+      }
+      hazards.add(candidate);
+    }
+    return List.unmodifiable(hazards);
+  }
+
+  double _normalizedSegmentDistance(Offset point, Offset start, Offset end) {
+    final segment = end - start;
+    final lengthSquared = segment.dx * segment.dx + segment.dy * segment.dy;
+    if (lengthSquared == 0) return (point - start).distance;
+    final projection =
+        (((point - start).dx * segment.dx + (point - start).dy * segment.dy) /
+                lengthSquared)
+            .clamp(0.0, 1.0);
+    return (point - (start + segment * projection)).distance;
+  }
+
+  void _handleSortingMotion() {
+    if (_type != ExplorationInteractionType.salvageSorting ||
+        !widget.isActive ||
+        _didComplete ||
+        _sortingDragArmed ||
+        _sortingHandlingMiss ||
+        _motion.value < .985) {
+      return;
+    }
+    _sortingHandlingMiss = true;
+    _motion.stop();
+    _sortingLostCount += 1;
+    HapticFeedback.mediumImpact();
+    if (mounted) {
+      setState(() {
+        _feedback = _sortingLostCount >= 5
+            ? '已有 5 件物資墜出輸送帶，分流系統停止'
+            : '物資從底端墜落，已遺失 $_sortingLostCount / 5';
+      });
+    }
+    if (_sortingLostCount >= 5) {
+      widget.onFailed('已有 5 件物資未及時分流並墜出軌道，本次回收失敗。');
+      return;
+    }
+    _sortingRestartTimer?.cancel();
+    _sortingRestartTimer = Timer(const Duration(milliseconds: 360), () {
+      if (mounted && widget.isActive && !_didComplete) {
+        _restartSortingTrack();
+      }
+    });
   }
 
   void _advance(String feedback) {
@@ -483,8 +695,8 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
     _panDelta = Offset.zero;
     if (_type == ExplorationInteractionType.salvageSorting) {
       final parcelCenter = Offset(
-        size.width * (.22 + _motion.value * .56),
-        size.height * .45,
+        size.width * .50,
+        size.height * (.14 + _motion.value * .66),
       );
       _sortingDragArmed = (details.localPosition - parcelCenter).distance <= 72;
       if (_sortingDragArmed) {
@@ -620,20 +832,25 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
       return;
     }
     _mistakes += 1;
-    if (_mistakes == 2) {
-      _motion.duration = const Duration(milliseconds: 4400);
-    }
     setState(() {
-      _feedback = _mistakes >= 2 ? '光精靈已降低軌道速度，重新確認掃描顏色' : '分流方向相反，這一件會重新掃描';
+      _feedback = _mistakes >= 2 ? '分流方向相反；光精靈已明顯降低輸送速度' : '分流方向相反，這一件會重新掃描';
     });
     _restartSortingTrack();
-    if (_mistakes >= 5) {
-      widget.onFailed('危險殘骸累積過多，光精靈已安全關閉分流軌道。');
-    }
   }
 
   void _restartSortingTrack() {
-    if (_didComplete || MediaQuery.disableAnimationsOf(context)) return;
+    if (_didComplete || !widget.isActive) return;
+    _sortingRestartTimer?.cancel();
+    _sortingHandlingMiss = false;
+    _motion.duration = Duration(
+      milliseconds: _mistakes >= 2 || _sortingLostCount >= 2 ? 4100 : 2600,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _motion
+        ..stop()
+        ..value = .34;
+      return;
+    }
     _motion
       ..value = 0
       ..repeat();
@@ -847,6 +1064,16 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
       Offset(size.width * factor.dx, size.height * factor.dy),
   ];
 
+  List<Offset> _heartRelays(Size size) => [
+    for (final factor in _heartRelayFactors)
+      Offset(size.width * factor.dx, size.height * factor.dy),
+  ];
+
+  List<Offset> _heartHazards(Size size) => [
+    for (final factor in _heartHazardFactors)
+      Offset(size.width * factor.dx, size.height * factor.dy),
+  ];
+
   List<Offset> _canopyNodes(Size size) => [
     for (var row = 0; row < 3; row++)
       for (var column = 0; column < 3; column++)
@@ -862,44 +1089,85 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
     if (_didComplete || _type != ExplorationInteractionType.heartRestoration) {
       return;
     }
+
+    if (_activatedHeartRelays.length < _heartRelayFactors.length) {
+      final relay = _nearestIndex(
+        event.localPosition,
+        _heartRelays(size),
+        radius: 48,
+      );
+      if (relay == null) {
+        setState(() => _feedback = '先喚醒四枚外圍根脈節點，順序不限');
+        return;
+      }
+      if (_activatedHeartRelays.add(relay)) {
+        HapticFeedback.selectionClick();
+      }
+      setState(() {
+        _progress = _activatedHeartRelays.length + _restoredHeartLeaves.length;
+        _feedback = _activatedHeartRelays.length >= _heartRelayFactors.length
+            ? '外圍根脈已接通，按住中央心根完成一次蓄光'
+            : '根脈節點已喚醒 ${_activatedHeartRelays.length} / ${_heartRelayFactors.length}';
+      });
+      return;
+    }
+
+    if (_heartCharged) {
+      if (_heartPointTouchesHazard(event.localPosition, size)) {
+        _drainHeartCharge();
+        return;
+      }
+      _pointer = event.localPosition;
+      _tryRestoreHeartLeaf(event.localPosition, size);
+      return;
+    }
+
     if ((event.localPosition - _heartCenter(size)).distance > 68) {
-      setState(() => _feedback = '從中央心根按住，讓微光先完成蓄能');
+      setState(() => _feedback = '外圍節點已接通；請按住中央心根完成蓄光');
       return;
     }
     _heartChargeTimer?.cancel();
     _heartHoldStartedAt = DateTime.now();
     _heartCharged = false;
     _pointer = event.localPosition;
-    _feedback = '保持按住；光圈完整後可拖向任一片沉寂葉脈';
-    _heartChargeTimer = Timer(const Duration(milliseconds: 700), () {
+    _feedback = '保持按住，等待金色光圈完整';
+    _heartChargeTimer = Timer(const Duration(milliseconds: 950), () {
       if (!mounted || _heartHoldStartedAt == null || _didComplete) return;
       setState(() {
         _heartCharged = true;
-        _feedback = '蓄能完成，拖向任一片尚未發亮的葉脈';
+        _heartHoldStartedAt = null;
+        _feedback = '蓄光完成；避開黑色孢塵，依任意順序觸碰沉寂葉脈';
       });
-      final pointer = _pointer;
-      if (pointer != null) {
-        _tryRestoreHeartLeaf(pointer, size);
-      }
     });
     setState(() {});
   }
 
   void _heartPointerMove(PointerMoveEvent event, Size size) {
-    if (_type != ExplorationInteractionType.heartRestoration ||
-        _heartHoldStartedAt == null) {
+    if (_type != ExplorationInteractionType.heartRestoration) {
       return;
     }
+    final previous = _pointer ?? event.localPosition;
     _pointer = event.localPosition;
     if (_heartCharged) {
+      if (_heartSegmentTouchesHazard(previous, event.localPosition, size)) {
+        _drainHeartCharge();
+        return;
+      }
       _tryRestoreHeartLeaf(event.localPosition, size);
-    } else {
+    } else if (_heartHoldStartedAt != null) {
+      if ((event.localPosition - _heartCenter(size)).distance > 92) {
+        _heartChargeTimer?.cancel();
+        _heartHoldStartedAt = null;
+        _pointer = null;
+        setState(() => _feedback = '蓄光途中離開心根，請重新按住中央核心');
+        return;
+      }
       setState(() {});
     }
   }
 
   void _tryRestoreHeartLeaf(Offset point, Size size) {
-    if (!_heartCharged || _heartHoldStartedAt == null) return;
+    if (!_heartCharged) return;
     final leaf = _nearestIndex(point, _heartLeaves(size), radius: 58);
     if (leaf == null) return;
     if (_restoredHeartLeaves.contains(leaf)) {
@@ -907,16 +1175,13 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
       return;
     }
 
-    _heartChargeTimer?.cancel();
     _restoredHeartLeaves.add(leaf);
-    _heartHoldStartedAt = null;
-    _heartCharged = false;
-    _pointer = null;
+    HapticFeedback.lightImpact();
     setState(() {
-      _progress = _restoredHeartLeaves.length;
+      _progress = _activatedHeartRelays.length + _restoredHeartLeaves.length;
       _feedback = _progress >= _target
-          ? '三片葉脈皆已恢復，心根正在重新呼吸'
-          : '葉脈已恢復；回到中央心根為下一片蓄光';
+          ? '所有根脈與葉冠皆已恢復，心根正在重新呼吸'
+          : '已恢復 ${_restoredHeartLeaves.length} / ${_heartLeafFactors.length} 片葉脈；蓄光仍在，可自由選擇下一片';
     });
     if (_progress >= _target && !_didComplete) {
       _didComplete = true;
@@ -925,17 +1190,37 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
   }
 
   void _heartPointerUp(PointerEvent event) {
-    if (_type != ExplorationInteractionType.heartRestoration ||
-        _heartHoldStartedAt == null) {
+    if (_type != ExplorationInteractionType.heartRestoration) {
       return;
     }
+    if (_heartCharged) {
+      _pointer = null;
+      if (mounted) setState(() {});
+      return;
+    }
+    if (_heartHoldStartedAt == null) return;
     _heartChargeTimer?.cancel();
-    final wasCharged = _heartCharged;
+    _heartHoldStartedAt = null;
+    _pointer = null;
+    setState(() => _feedback = '蓄能尚未完成，按住中央心根直到光圈完整');
+  }
+
+  bool _heartPointTouchesHazard(Offset point, Size size) =>
+      _heartHazards(size).any((hazard) => (hazard - point).distance <= 34);
+
+  bool _heartSegmentTouchesHazard(Offset from, Offset to, Size size) =>
+      _heartHazards(
+        size,
+      ).any((hazard) => _segmentDistance(hazard, from, to) <= 34);
+
+  void _drainHeartCharge() {
+    _heartChargeTimer?.cancel();
     _heartHoldStartedAt = null;
     _heartCharged = false;
     _pointer = null;
+    HapticFeedback.mediumImpact();
     setState(() {
-      _feedback = wasCharged ? '微光尚未接觸葉脈，回到中央心根可重新蓄光' : '蓄能尚未完成，按住中央心根直到光圈完整';
+      _feedback = '微光碰到孢塵而消散；已恢復的葉脈保留，請回核心重新蓄光';
     });
   }
 
@@ -1029,6 +1314,7 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
                         latchPreviewIndex: _latchPreviewIndex,
                         latchAcceptingInput: _latchAcceptingInput,
                         sortingSequence: _sortingSequence,
+                        sortingLostCount: _sortingLostCount,
                         ringTurns: _ringTurns,
                         cargoWeights: _cargoWeights,
                         cargoTargetWeight: _cargoTargetWeight,
@@ -1049,6 +1335,12 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
                         heartLeafFactors: List<Offset>.unmodifiable(
                           _heartLeafFactors,
                         ),
+                        heartRelayFactors: List<Offset>.unmodifiable(
+                          _heartRelayFactors,
+                        ),
+                        heartHazardFactors: List<Offset>.unmodifiable(
+                          _heartHazardFactors,
+                        ),
                         linkedRootPairs: Set<int>.unmodifiable(
                           _linkedRootPairs,
                         ),
@@ -1064,6 +1356,9 @@ class _ExplorationEncounterGameState extends State<ExplorationEncounterGame>
                         heartCharged: _heartCharged,
                         restoredHeartLeaves: Set<int>.unmodifiable(
                           _restoredHeartLeaves,
+                        ),
+                        activatedHeartRelays: Set<int>.unmodifiable(
+                          _activatedHeartRelays,
                         ),
                       ),
                     ),
@@ -1169,6 +1464,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
   final int? latchPreviewIndex;
   final bool latchAcceptingInput;
   final List<bool> sortingSequence;
+  final int sortingLostCount;
   final List<int> ringTurns;
   final List<int> cargoWeights;
   final int cargoTargetWeight;
@@ -1181,6 +1477,8 @@ class _ExplorationMechanicPainter extends CustomPainter {
   final List<Offset> rootNodeFactors;
   final List<({Offset first, Offset second, Offset control})> rootRoutes;
   final List<Offset> heartLeafFactors;
+  final List<Offset> heartRelayFactors;
+  final List<Offset> heartHazardFactors;
   final Set<int> linkedRootPairs;
   final Map<int, List<Offset>> completedRootPaths;
   final List<Offset> activeRootPath;
@@ -1188,6 +1486,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
   final DateTime? heartHoldStartedAt;
   final bool heartCharged;
   final Set<int> restoredHeartLeaves;
+  final Set<int> activatedHeartRelays;
 
   const _ExplorationMechanicPainter({
     required this.definition,
@@ -1204,6 +1503,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
     required this.latchPreviewIndex,
     required this.latchAcceptingInput,
     required this.sortingSequence,
+    required this.sortingLostCount,
     required this.ringTurns,
     required this.cargoWeights,
     required this.cargoTargetWeight,
@@ -1216,6 +1516,8 @@ class _ExplorationMechanicPainter extends CustomPainter {
     required this.rootNodeFactors,
     required this.rootRoutes,
     required this.heartLeafFactors,
+    required this.heartRelayFactors,
+    required this.heartHazardFactors,
     required this.linkedRootPairs,
     required this.completedRootPaths,
     required this.activeRootPath,
@@ -1223,6 +1525,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
     required this.heartHoldStartedAt,
     required this.heartCharged,
     required this.restoredHeartLeaves,
+    required this.activatedHeartRelays,
   });
 
   Color get _glow => definition.visualTheme == ExplorationVisualTheme.forest
@@ -1378,7 +1681,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
     );
     _text(
       canvas,
-      '共鳴操作 $canopyMoves 次',
+      '已操作 $canopyMoves 次',
       Offset(size.width / 2, size.height * .09),
       const Color(0xFFC9B879),
       12,
@@ -1710,7 +2013,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
       canvas,
       latchAcceptingInput
           ? '輸入 $latchInputIndex / $latchRound　完成輪次 $progress / ${definition.completionTarget}'
-          : '觀察第 $latchRound 輪，不顯示下一步提示',
+          : '觀察第 $latchRound 輪',
       Offset(size.width / 2, size.height * .18),
       const Color(0xFFD4B76F),
       13,
@@ -1758,34 +2061,86 @@ class _ExplorationMechanicPainter extends CustomPainter {
 
   void _paintSorting(Canvas canvas, Size size) {
     final belt = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(size.width / 2, size.height * .57),
-        width: size.width * .78,
-        height: 108,
+      Rect.fromLTWH(
+        size.width * .36,
+        size.height * .09,
+        size.width * .28,
+        size.height * .73,
       ),
       const Radius.circular(18),
     );
     canvas.drawRRect(belt, Paint()..color = const Color(0xFF292725));
-    final beltOffset = motion * 32;
-    for (var x = belt.left - 20 + beltOffset; x < belt.right + 20; x += 32) {
+    final beltOffset = motion * 36;
+    for (var y = belt.top - 20 + beltOffset; y < belt.bottom + 20; y += 36) {
       canvas.drawLine(
-        Offset(x, belt.top + 10),
-        Offset(x - 16, belt.bottom - 10),
+        Offset(belt.left + 10, y - 14),
+        Offset(belt.right - 10, y + 14),
         Paint()
           ..color = Colors.white12
           ..strokeWidth = 3,
       );
     }
+    canvas.drawLine(
+      Offset(belt.left - 7, belt.bottom),
+      Offset(belt.right + 7, belt.bottom),
+      Paint()
+        ..strokeWidth = 5
+        ..color = const Color(0xFF8E5B54),
+    );
+
+    final hazardZone = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(size.width * .15, size.height * .63),
+        width: size.width * .24,
+        height: 118,
+      ),
+      const Radius.circular(14),
+    );
+    final recycleZone = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(size.width * .85, size.height * .63),
+        width: size.width * .24,
+        height: 118,
+      ),
+      const Radius.circular(14),
+    );
+    canvas.drawRRect(
+      hazardZone,
+      Paint()..color = const Color(0xFF6E4541).withValues(alpha: .36),
+    );
+    canvas.drawRRect(
+      recycleZone,
+      Paint()..color = _glow.withValues(alpha: .22),
+    );
+    canvas.drawRRect(
+      hazardZone,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = const Color(0xFFB97A71),
+    );
+    canvas.drawRRect(
+      recycleZone,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = _glow,
+    );
+
     final good = sortingSequence[progress.clamp(0, sortingSequence.length - 1)];
     final center =
-        Offset(size.width * (.22 + motion * .56), size.height * .45) +
+        Offset(size.width * .50, size.height * (.14 + motion * .66)) +
         panDelta * .38;
+    final itemOpacity = (1 - ((motion - .90) / .10).clamp(0.0, 1.0)).clamp(
+      .0,
+      1.0,
+    );
     canvas.drawCircle(
       center,
       48 + motion * 4,
       Paint()
         ..color = (good ? _glow : const Color(0xFF9B655E)).withValues(
-          alpha: .24,
+          alpha: .24 * itemOpacity,
         ),
     );
     final parcel = Path()
@@ -1797,29 +2152,34 @@ class _ExplorationMechanicPainter extends CustomPainter {
       ..close();
     canvas.drawPath(
       parcel,
-      Paint()..color = good ? const Color(0xFF4F7D76) : const Color(0xFF704945),
+      Paint()
+        ..color = (good ? const Color(0xFF4F7D76) : const Color(0xFF704945))
+            .withValues(alpha: itemOpacity),
     );
-    _text(canvas, good ? '穩定' : '危險', center, Colors.white, 14);
     _text(
       canvas,
-      mistakes >= 2 ? '軌道速度 55% · 光精靈輔助中' : '軌道速度 100%',
-      Offset(size.width / 2, size.height * .19),
+      good ? '穩定' : '危險',
+      center,
+      Colors.white.withValues(alpha: itemOpacity),
+      14,
+    );
+    _text(
+      canvas,
+      mistakes >= 2 || sortingLostCount >= 2
+          ? '輸送速度 58% · 光精靈輔助中'
+          : '輸送速度 100%',
+      Offset(size.width / 2, size.height * .055),
       mistakes >= 2 ? _glow : Colors.white60,
       12,
     );
+    _text(canvas, '危險\n← 排除', hazardZone.center, const Color(0xFFB97A71), 14);
+    _text(canvas, '回收 →\n穩定', recycleZone.center, _glow, 14);
     _text(
       canvas,
-      '← 排除',
-      Offset(size.width * .20, size.height * .72),
-      const Color(0xFFB97A71),
-      14,
-    );
-    _text(
-      canvas,
-      '回收 →',
-      Offset(size.width * .80, size.height * .72),
-      _glow,
-      14,
+      '底端遺失 $sortingLostCount / 5',
+      Offset(size.width / 2, size.height * .86),
+      sortingLostCount >= 4 ? const Color(0xFFCA8077) : Colors.white60,
+      13,
     );
   }
 
@@ -2304,6 +2664,14 @@ class _ExplorationMechanicPainter extends CustomPainter {
       for (final factor in heartLeafFactors)
         Offset(size.width * factor.dx, size.height * factor.dy),
     ];
+    final relays = [
+      for (final factor in heartRelayFactors)
+        Offset(size.width * factor.dx, size.height * factor.dy),
+    ];
+    final hazards = [
+      for (final factor in heartHazardFactors)
+        Offset(size.width * factor.dx, size.height * factor.dy),
+    ];
     final chamber = Rect.fromCircle(
       center: center - Offset(0, size.height * .08),
       radius: size.shortestSide * .34,
@@ -2318,6 +2686,29 @@ class _ExplorationMechanicPainter extends CustomPainter {
           ],
         ).createShader(chamber),
     );
+    for (final hazard in hazards) {
+      canvas.drawCircle(
+        hazard,
+        35 + motion * 4,
+        Paint()
+          ..shader = RadialGradient(
+            colors: const [
+              Color(0xEE08070A),
+              Color(0xAA3F2940),
+              Color(0x003F2940),
+            ],
+            stops: [0, .54, 1],
+          ).createShader(Rect.fromCircle(center: hazard, radius: 40)),
+      );
+      for (var mote = 0; mote < 4; mote++) {
+        final angle = motion * math.pi * 2 + mote * math.pi / 2;
+        canvas.drawCircle(
+          hazard + Offset(math.cos(angle), math.sin(angle)) * (23 + mote * 2),
+          2.5,
+          Paint()..color = const Color(0xFF72506D),
+        );
+      }
+    }
     final rootPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -2342,6 +2733,41 @@ class _ExplorationMechanicPainter extends CustomPainter {
         );
       canvas.drawPath(root, rootPaint);
       canvas.drawPath(root, rootVeinPaint);
+    }
+    for (var index = 0; index < relays.length; index++) {
+      final activated = activatedHeartRelays.contains(index);
+      final relay = relays[index];
+      canvas.drawLine(
+        relay,
+        center,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = activated ? 5 : 2
+          ..color = activated
+              ? _glow.withValues(alpha: .62)
+              : Colors.white.withValues(alpha: .10),
+      );
+      canvas.drawCircle(
+        relay,
+        activated ? 24 + motion * 3 : 21,
+        Paint()
+          ..color = activated
+              ? _glow.withValues(alpha: .22)
+              : const Color(0xFF252D27),
+      );
+      canvas.drawCircle(
+        relay,
+        13,
+        Paint()..color = activated ? _glow : const Color(0xFF75664C),
+      );
+      canvas.drawCircle(
+        relay,
+        21,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = activated ? const Color(0xFFD8C17D) : Colors.white24,
+      );
     }
     for (var index = 0; index < leaves.length; index++) {
       final restored = restoredHeartLeaves.contains(index);
@@ -2401,7 +2827,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
     }
     final elapsed = heartHoldStartedAt == null
         ? 0.0
-        : DateTime.now().difference(heartHoldStartedAt!).inMilliseconds / 650;
+        : DateTime.now().difference(heartHoldStartedAt!).inMilliseconds / 950;
     final charge = heartCharged ? 1.0 : elapsed.clamp(0.0, 1.0);
     canvas.drawCircle(
       center,
@@ -2444,7 +2870,7 @@ class _ExplorationMechanicPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..color = const Color(0xFFD2B56E),
     );
-    if (pointer != null && heartHoldStartedAt != null) {
+    if (pointer != null && (heartHoldStartedAt != null || heartCharged)) {
       canvas.drawLine(
         center,
         pointer!,
@@ -2456,10 +2882,14 @@ class _ExplorationMechanicPainter extends CustomPainter {
     }
     _text(
       canvas,
-      '按住中央蓄光，再引向亮起葉脈',
+      activatedHeartRelays.length < relays.length
+          ? '外圍根脈 ${activatedHeartRelays.length} / ${relays.length} · 任意順序喚醒'
+          : heartCharged
+          ? '蓄光穩定 · 避開孢塵，自由修復葉脈'
+          : '根脈已接通 · 按住中央心根完成蓄光',
       Offset(size.width / 2, size.height * .74),
       Colors.white70,
-      14,
+      13,
     );
   }
 
@@ -2567,11 +2997,15 @@ class _ExplorationMechanicPainter extends CustomPainter {
       oldDelegate.latchInputIndex != latchInputIndex ||
       oldDelegate.latchPreviewIndex != latchPreviewIndex ||
       oldDelegate.latchAcceptingInput != latchAcceptingInput ||
+      oldDelegate.sortingLostCount != sortingLostCount ||
       oldDelegate.ringTurns != ringTurns ||
       oldDelegate.selectedCargo.length != selectedCargo.length ||
       !oldDelegate.selectedCargo.containsAll(selectedCargo) ||
       oldDelegate.linkedRootPairs.length != linkedRootPairs.length ||
       oldDelegate.completedRootPaths.length != completedRootPaths.length ||
       oldDelegate.activeRootPath.length != activeRootPath.length ||
-      oldDelegate.heartHoldStartedAt != heartHoldStartedAt;
+      oldDelegate.heartHoldStartedAt != heartHoldStartedAt ||
+      oldDelegate.heartCharged != heartCharged ||
+      oldDelegate.restoredHeartLeaves.length != restoredHeartLeaves.length ||
+      oldDelegate.activatedHeartRelays.length != activatedHeartRelays.length;
 }
