@@ -105,9 +105,6 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
           ? Map<String, dynamic>.from(dailyData['anomaly'] as Map)
           : const <String, dynamic>{};
       final dailyStates = _normalizedDailyStates(anomalyData);
-      final explorationData = dailyData['exploration'] is Map
-          ? Map<String, dynamic>.from(dailyData['exploration'] as Map)
-          : const <String, dynamic>{};
       final events = <Map<String, dynamic>>[];
       final responseStates = <String, dynamic>{};
 
@@ -194,8 +191,6 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
         'brokenSistrumCount': inventory['[material]broken_sistrum'] ?? 0,
         'ownsBastetContract':
             (inventory['[item]guardian_summon_bastet'] ?? 0) > 0,
-        'explorationCompletedCount':
-            (explorationData['completedCount'] as num?)?.toInt() ?? 0,
       };
     });
   }

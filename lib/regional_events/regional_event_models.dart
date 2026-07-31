@@ -268,7 +268,6 @@ class RegionalEventOverview {
   final Map<String, int> inventoryCounts;
   final int brokenSistrumCount;
   final bool ownsBastetContract;
-  final int explorationCompletedCount;
 
   const RegionalEventOverview({
     required this.dateKey,
@@ -281,7 +280,6 @@ class RegionalEventOverview {
     this.inventoryCounts = const {},
     required this.brokenSistrumCount,
     required this.ownsBastetContract,
-    this.explorationCompletedCount = 0,
   });
 
   factory RegionalEventOverview.fromMap(Map<String, dynamic> map) {
@@ -338,8 +336,6 @@ class RegionalEventOverview {
       inventoryCounts: Map.unmodifiable(inventoryCounts),
       brokenSistrumCount: (map['brokenSistrumCount'] as num?)?.toInt() ?? 0,
       ownsBastetContract: map['ownsBastetContract'] == true,
-      explorationCompletedCount:
-          (map['explorationCompletedCount'] as num?)?.toInt().clamp(0, 3) ?? 0,
     );
   }
 
@@ -351,7 +347,6 @@ class RegionalEventOverview {
     Map<String, int>? inventoryCounts,
     int? brokenSistrumCount,
     bool? ownsBastetContract,
-    int? explorationCompletedCount,
   }) {
     return RegionalEventOverview(
       dateKey: dateKey,
@@ -364,8 +359,6 @@ class RegionalEventOverview {
       inventoryCounts: inventoryCounts ?? this.inventoryCounts,
       brokenSistrumCount: brokenSistrumCount ?? this.brokenSistrumCount,
       ownsBastetContract: ownsBastetContract ?? this.ownsBastetContract,
-      explorationCompletedCount:
-          explorationCompletedCount ?? this.explorationCompletedCount,
     );
   }
 
@@ -386,9 +379,6 @@ class RegionalEventOverview {
             RegionalEventParticipationMode.dailyOnce &&
         dailyCompleted;
   }
-
-  int get explorationRemainingCount =>
-      (3 - explorationCompletedCount).clamp(0, 3);
 
   int inventoryCount(String itemId) {
     final count = inventoryCounts[itemId];
