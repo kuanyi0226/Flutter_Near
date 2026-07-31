@@ -529,6 +529,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
     final ritualSkill = widget.run.character.skill(
       CivilizationSkillType.grandRitual,
     );
+
     final specialTotal = specialSkill.cooldown.inMilliseconds / 1000;
     final specialReady = specialTotal <= 0
         ? 1.0
@@ -538,69 +539,87 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
         : (_controller.ritualCharge / ritualSkill.chargeCost)
               .clamp(0.0, 1.0)
               .toDouble();
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 370;
-          final gap = compact ? 5.0 : 9.0;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              compact ? 8 : 12,
-              0,
-              compact ? 8 : 12,
-              16,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _HoldButton(
-                  icon: Icons.chevron_left_rounded,
-                  label: '左',
-                  onStart: () => _controller.setMovement(-1),
-                  onEnd: () => _controller.setMovement(0),
-                  size: compact ? 45 : 54,
+
+    final controlsDisabled =
+        _showBriefing ||
+        _controller.interrupted ||
+        _controller.stageCompletionVisible ||
+        _result != null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxWidth < 380 || constraints.maxHeight < 690;
+
+        final ordinarySize = compact ? 82.0 : 96.0;
+        final specialSize = compact ? 56.0 : 64.0;
+        final ritualSize = compact ? 52.0 : 60.0;
+
+        final right = compact ? 12.0 : 16.0;
+        final bottom = compact ? 14.0 : 18.0;
+
+        return IgnorePointer(
+          ignoring: controlsDisabled,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 左半側為動態搖桿操作區。
+              // 上方保留 HUD 的關閉與背包按鈕，不攔截它們的點擊。
+              Positioned(
+                left: 0,
+                top: compact ? 84 : 92,
+                bottom: 0,
+                width: constraints.maxWidth * .5,
+                child: _DynamicMovementJoystick(
+                  onDirectionChanged: _controller.setMovement,
                 ),
-                SizedBox(width: gap),
-                _HoldButton(
-                  icon: Icons.chevron_right_rounded,
-                  label: '右',
-                  onStart: () => _controller.setMovement(1),
-                  onEnd: () => _controller.setMovement(0),
-                  size: compact ? 45 : 54,
+              ),
+
+              // 普通攻擊：右下角最大按鈕。
+              Positioned(
+                right: right,
+                bottom: bottom,
+                child: _HoldButton(
+                  icon: Icons.spa_rounded,
+                  label: '普通攻擊',
+                  onStart: _controller.beginOrdinaryPurification,
+                  onEnd: _controller.endOrdinaryPurification,
+                  size: ordinarySize,
+                  accent: true,
                 ),
-                const Spacer(),
-                _SkillButton(
+              ),
+
+              // 大儀式：普通攻擊左側。
+              Positioned(
+                right: right + ordinarySize + (compact ? 12 : 15),
+                bottom: bottom + (ordinarySize - ritualSize) * .12,
+                child: _SkillButton(
                   icon: Icons.auto_awesome_rounded,
                   label: ritualSkill.name,
                   progress: ritualProgress,
                   enabled: _controller.ritualReady,
                   onTap: _controller.useGrandRitual,
-                  size: compact ? 45 : 56,
+                  size: ritualSize,
                 ),
-                SizedBox(width: gap),
-                _SkillButton(
+              ),
+
+              // 技能：普通攻擊左上方。
+              Positioned(
+                right: right + ordinarySize + (compact ? 3 : 5),
+                bottom: bottom + ordinarySize - (compact ? 4 : 6),
+                child: _SkillButton(
                   icon: Icons.filter_vintage_rounded,
                   label: specialSkill.name,
                   progress: specialReady.clamp(0.0, 1.0).toDouble(),
                   enabled: _controller.specialCooldown <= 0,
                   onTap: _controller.useSpecial,
-                  size: compact ? 50 : 62,
+                  size: specialSize,
                 ),
-                SizedBox(width: gap),
-                _HoldButton(
-                  icon: Icons.spa_rounded,
-                  label: '按住${ordinarySkill.name}',
-                  onStart: _controller.beginOrdinaryPurification,
-                  onEnd: _controller.endOrdinaryPurification,
-                  size: compact ? 56 : 70,
-                  accent: true,
-                ),
-              ],
-            ),
-          );
-        },
-      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -655,7 +674,7 @@ class _StageBriefing extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  '左右按住移動　·　淨化　·　留意危險前兆',
+                  '按住左半側呼出搖桿　·　使用右下技能　·　留意危險前兆',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.primaryBlue, fontSize: 12),
                 ),
@@ -819,6 +838,167 @@ class _StageCompleteOverlay extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DynamicMovementJoystick extends StatefulWidget {
+  final ValueChanged<double> onDirectionChanged;
+
+  const _DynamicMovementJoystick({required this.onDirectionChanged});
+
+  @override
+  State<_DynamicMovementJoystick> createState() =>
+      _DynamicMovementJoystickState();
+}
+
+class _DynamicMovementJoystickState extends State<_DynamicMovementJoystick> {
+  static const double _baseSize = 112;
+  static const double _knobSize = 48;
+  static const double _maximumKnobDistance = 34;
+  static const double _directionDeadZone = 10;
+
+  int? _activePointer;
+  Offset? _baseCenter;
+  Offset _knobOffset = Offset.zero;
+  double _lastDirection = 0;
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (_activePointer != null) return;
+
+    _activePointer = event.pointer;
+    _baseCenter = event.localPosition;
+    _knobOffset = Offset.zero;
+    _setDirection(0);
+    setState(() {});
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (event.pointer != _activePointer || _baseCenter == null) return;
+
+    final delta = event.localPosition - _baseCenter!;
+    final clampedOffset = delta.distance <= _maximumKnobDistance
+        ? delta
+        : Offset.fromDirection(delta.direction, _maximumKnobDistance);
+
+    // 只判斷左右方向，不使用拖曳距離控制速度。
+    // Controller 收到的永遠是 -1、0、1，因此實際速度固定使用
+    // civilization_echo_characters.dart 中角色的 moveSpeed。
+    final direction = delta.dx.abs() < _directionDeadZone
+        ? 0.0
+        : delta.dx.isNegative
+        ? -1.0
+        : 1.0;
+
+    _knobOffset = clampedOffset;
+    _setDirection(direction);
+    setState(() {});
+  }
+
+  void _handlePointerEnd(PointerEvent event) {
+    if (event.pointer != _activePointer) return;
+
+    _activePointer = null;
+    _baseCenter = null;
+    _knobOffset = Offset.zero;
+    _setDirection(0);
+    setState(() {});
+  }
+
+  void _setDirection(double direction) {
+    if (_lastDirection == direction) return;
+    _lastDirection = direction;
+    widget.onDirectionChanged(direction);
+  }
+
+  @override
+  void dispose() {
+    if (_lastDirection != 0) {
+      widget.onDirectionChanged(0);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _handlePointerDown,
+      onPointerMove: _handlePointerMove,
+      onPointerUp: _handlePointerEnd,
+      onPointerCancel: _handlePointerEnd,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (_baseCenter != null)
+            Positioned(
+              left: _baseCenter!.dx - _baseSize / 2,
+              top: _baseCenter!.dy - _baseSize / 2,
+              child: IgnorePointer(
+                child: SizedBox.square(
+                  dimension: _baseSize,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Container(
+                        width: _baseSize,
+                        height: _baseSize,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.backgroundDark.withValues(
+                            alpha: .28,
+                          ),
+                          border: Border.all(
+                            color: AppColors.primaryBlue.withValues(alpha: .42),
+                            width: 1.5,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: _baseSize * .66,
+                        height: _baseSize * .66,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.titleText.withValues(alpha: .13),
+                          ),
+                        ),
+                      ),
+                      Transform.translate(
+                        offset: _knobOffset,
+                        child: Container(
+                          width: _knobSize,
+                          height: _knobSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppColors.cardBackground.withValues(
+                              alpha: .58,
+                            ),
+                            border: Border.all(
+                              color: AppColors.primaryBlue.withValues(
+                                alpha: .52,
+                              ),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Icon(
+                            _lastDirection < 0
+                                ? Icons.chevron_left_rounded
+                                : _lastDirection > 0
+                                ? Icons.chevron_right_rounded
+                                : Icons.drag_handle_rounded,
+                            color: AppColors.titleText.withValues(alpha: .72),
+                            size: 28,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
