@@ -490,18 +490,18 @@
   },
   {
     "parentId": "NCKU",
-    "id": "NCKU_CK_TRI_DEPARTMENT",
-    "nameZh": "成功大學三系館（材料／資源／資訊舊館）",
-    "nameEn": "NCKU Tri-Department Building",
-    "lat": 22.9976055,
-    "lon": 120.2217349,
+    "id": "NCKU_KUANG_FU_SPORTS_FIELD",
+    "nameZh": "成功大學光復操場",
+    "nameEn": "NCKU Kuang-Fu Sports Field",
+    "lat": 22.99773768627382, 
+    "lon": 120.21443661070086,
     "tags": [
       "university",
-      "academic",
+      "sports-field",
+      "athletics",
+      "running-track",
       "cheng-kung-campus",
-      "materials-science",
-      "resources-engineering",
-      "computer-science"
+      "kuang-fu-campus"
     ]
   },
   {

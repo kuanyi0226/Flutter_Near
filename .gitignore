@@ -49,6 +49,7 @@ app.*.map.json
 ios/build/ 
 
 assets/img/raw/
+test/
 
 # Near cafe local-only files and reproducible Blender artifacts
 /firestore.rules

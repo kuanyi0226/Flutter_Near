@@ -35,4 +35,31 @@ abstract final class RegionalEventLimits {
   static const int explorationTimberBalanceSeconds = 55;
   static const int explorationMyceliumLinksSeconds = 60;
   static const int explorationHeartResonanceSeconds = 65;
+
+  // 文明回響：角色與專屬技能的正式資料來源已移至
+  // civilization_echo_characters.dart。以下舊常數只保留相容性，
+  // 新程式不得再引用，避免破壞既有 Functions 產生器或其他舊頁面。
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoMaxStability = 100;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoMoveSpeed = 270;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoOrdinaryPowerPerSecond = 38;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoOrdinaryRange = 180;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoSpecialPower = 34;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoSpecialRange = 280;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const int civilizationEchoSpecialCooldown = 9;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoRitualPower = 240;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoRitualRange = 560;
+  @Deprecated('請改用 CivilizationEchoCharacterCatalog')
+  static const double civilizationEchoRitualChargeRequired = 100;
+
+  static const double civilizationEchoHazardDamage = 18;
+  static const int civilizationEchoClaimHistoryLimit = 20;
 }
