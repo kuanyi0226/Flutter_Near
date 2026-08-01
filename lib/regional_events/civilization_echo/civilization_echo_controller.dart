@@ -122,6 +122,8 @@ class CivilizationEchoController extends ChangeNotifier {
   double specialCooldown = 0;
   double animationClock = 0;
   double effectAge = 0;
+  double ordinaryWaveAge = 0;
+  double ordinaryWaveOriginX = 0;
   double invulnerability = 0;
   double restorationProgress = 0;
 
@@ -130,10 +132,15 @@ class CivilizationEchoController extends ChangeNotifier {
   double _stageCompletionDelay = 0;
   bool _disposed = false;
   int ritualWavesApplied = 0;
+  int skillPulsesApplied = 0;
+  int ordinaryWaveIndex = 0;
+  final Set<String> _ordinaryWaveHits = <String>{};
 
   bool facingRight = true;
   bool actionFacingRight = true;
   bool ordinaryHeld = false;
+  bool ordinaryWaveActive = false;
+  bool ordinaryWaveFacingRight = true;
   bool paused = true;
   bool interrupted = false;
   bool stageCompleted = false;
@@ -141,6 +148,7 @@ class CivilizationEchoController extends ChangeNotifier {
   bool runCompleted = false;
   CivilizationEchoEffect effect = CivilizationEchoEffect.none;
   CivilizationObjectState? activeTarget;
+  CivilizationObjectState? lockedSkillTarget;
 
   CivilizationEchoController({required this.run, this.onCue})
     : stability = run.character.maxStability {
@@ -155,6 +163,18 @@ class CivilizationEchoController extends ChangeNotifier {
       run.character.skill(CivilizationSkillType.grandRitual);
 
   bool get ritualReady => ritualCharge >= grandRitualSkill.chargeCost;
+
+  CivilizationObjectState? get visualSkillTarget =>
+      lockedSkillTarget ?? activeTarget;
+
+  double get ordinaryWaveProgress {
+    final skill = run.character.skill(CivilizationSkillType.ordinary);
+    if (skill.delivery != CivilizationSkillDelivery.travelingWave) return 0;
+    final duration =
+        skill.travelDuration.inMicroseconds / Duration.microsecondsPerSecond;
+    if (duration <= 0) return 0;
+    return (ordinaryWaveAge / duration).clamp(0.0, 1.0).toDouble();
+  }
 
   bool get canAdvance =>
       stageCompleted && stageCompletionVisible && !runCompleted;
@@ -171,7 +191,14 @@ class CivilizationEchoController extends ChangeNotifier {
   double get walkPhase => (walkDistance / 170.0) % 1.0;
 
   double get currentEffectDuration => switch (effect) {
-    CivilizationEchoEffect.ordinary => double.infinity,
+    CivilizationEchoEffect.ordinary =>
+      ordinaryHeld
+          ? double.infinity
+          : run.character
+                    .skill(CivilizationSkillType.ordinary)
+                    .castDuration
+                    .inMicroseconds /
+                Duration.microsecondsPerSecond,
     CivilizationEchoEffect.special =>
       run.character
               .skill(CivilizationSkillType.special)
@@ -209,9 +236,7 @@ class CivilizationEchoController extends ChangeNotifier {
   void setMovement(double value) {
     if (_disposed) return;
     movement = value.clamp(-1.0, 1.0).toDouble();
-    if (movement.abs() > .01 &&
-        effect != CivilizationEchoEffect.ritual &&
-        effect != CivilizationEchoEffect.hit) {
+    if (movement.abs() > .01 && !_movementLocked) {
       facingRight = movement > 0;
       actionFacingRight = facingRight;
     }
@@ -220,6 +245,11 @@ class CivilizationEchoController extends ChangeNotifier {
 
   void beginOrdinaryPurification() {
     if (paused || interrupted || stageCompleted || _disposed) return;
+    final skill = run.character.skill(CivilizationSkillType.ordinary);
+    if (skill.delivery == CivilizationSkillDelivery.travelingWave) {
+      _launchOrdinaryWave();
+      return;
+    }
     ordinaryHeld = true;
     actionFacingRight = facingRight;
     playerVelocity = 0;
@@ -232,6 +262,8 @@ class CivilizationEchoController extends ChangeNotifier {
 
   void endOrdinaryPurification() {
     if (_disposed) return;
+    final skill = run.character.skill(CivilizationSkillType.ordinary);
+    if (skill.delivery == CivilizationSkillDelivery.travelingWave) return;
     final wasOrdinaryActive =
         ordinaryHeld || effect == CivilizationEchoEffect.ordinary;
     ordinaryHeld = false;
@@ -246,6 +278,42 @@ class CivilizationEchoController extends ChangeNotifier {
     _emitScene();
   }
 
+  /// 單次點擊型普通淨化的明確入口。保留 begin/end API 給神櫻巫女的
+  /// 按住型技能，UI 依 delivery 選擇呼叫方式。
+  void useOrdinaryPurification() => beginOrdinaryPurification();
+
+  void _launchOrdinaryWave() {
+    if (ordinaryWaveActive) return;
+    ordinaryHeld = false;
+    ordinaryWaveActive = true;
+    ordinaryWaveAge = 0;
+    ordinaryWaveIndex += 1;
+    ordinaryWaveOriginX = playerX;
+    ordinaryWaveFacingRight = facingRight;
+    _ordinaryWaveHits.clear();
+    activeTarget = null;
+    actionFacingRight = facingRight;
+    playerVelocity = 0;
+    effect = CivilizationEchoEffect.ordinary;
+    effectAge = 0;
+    onCue?.call(CivilizationEchoCue.ordinary);
+    _emitScene();
+    _emitHud(force: true);
+  }
+
+  void _interruptOrdinaryCast({bool cancelWave = false}) {
+    final castWasActive =
+        ordinaryHeld || effect == CivilizationEchoEffect.ordinary;
+    ordinaryHeld = false;
+    activeTarget = null;
+    if (effect == CivilizationEchoEffect.ordinary) {
+      effect = CivilizationEchoEffect.none;
+      effectAge = 0;
+    }
+    if (cancelWave) _resetOrdinaryWave();
+    if (castWasActive) onCue?.call(CivilizationEchoCue.ordinaryStop);
+  }
+
   void useSpecial() {
     if (paused ||
         interrupted ||
@@ -255,11 +323,19 @@ class CivilizationEchoController extends ChangeNotifier {
       return;
     }
     final skill = run.character.skill(CivilizationSkillType.special);
-    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
-      onCue?.call(CivilizationEchoCue.ordinaryStop);
+    final target = skill.delivery == CivilizationSkillDelivery.multiPulse
+        ? _selectTarget(skill)
+        : null;
+    if (skill.delivery == CivilizationSkillDelivery.multiPulse &&
+        target == null) {
+      return;
     }
-    ordinaryHeld = false;
-    activeTarget = null;
+    _interruptOrdinaryCast();
+    lockedSkillTarget = target;
+    skillPulsesApplied = 0;
+    if (target != null) {
+      facingRight = target.spawn.x >= playerX;
+    }
     actionFacingRight = facingRight;
     playerVelocity = 0;
     specialCooldown = skill.cooldown.inMilliseconds / 1000;
@@ -267,7 +343,12 @@ class CivilizationEchoController extends ChangeNotifier {
     effectAge = 0;
     onCue?.call(CivilizationEchoCue.special);
 
-    _applySkillPulse(skill);
+    if (skill.delivery == CivilizationSkillDelivery.instant) {
+      _applySkillPulse(skill);
+    } else if (skill.delivery == CivilizationSkillDelivery.multiPulse &&
+        skill.firstPulseDelay == Duration.zero) {
+      _applyNextLockedPulse(skill);
+    }
     _emitScene();
     _emitHud(force: true);
   }
@@ -277,24 +358,38 @@ class CivilizationEchoController extends ChangeNotifier {
       return;
     }
     final skill = grandRitualSkill;
-    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
-      onCue?.call(CivilizationEchoCue.ordinaryStop);
+    final target =
+        skill.delivery == CivilizationSkillDelivery.chargedSingleTarget
+        ? _selectTarget(skill)
+        : null;
+    if (skill.delivery == CivilizationSkillDelivery.chargedSingleTarget &&
+        target == null) {
+      return;
     }
-    ordinaryHeld = false;
-    activeTarget = null;
+    _interruptOrdinaryCast();
+    lockedSkillTarget = target;
+    if (target != null) {
+      facingRight = target.spawn.x >= playerX;
+    }
     actionFacingRight = facingRight;
     movement = 0;
     playerVelocity = 0;
     ritualCharge = 0;
     ritualWavesApplied = 0;
+    skillPulsesApplied = 0;
     effect = CivilizationEchoEffect.ritual;
     effectAge = 0;
     onCue?.call(CivilizationEchoCue.ritual);
 
     // 萬櫻歸息不在按下瞬間結算。四波淨化會依技能資料於 update 中
     // 逐波套用，總淨化值平均分配，避免一次造成巨額淨化。
-    if (skill.firstPulseDelay == Duration.zero) {
+    if (skill.delivery == CivilizationSkillDelivery.multiWave &&
+        skill.firstPulseDelay == Duration.zero) {
       _applyNextRitualWave(skill);
+    } else if (skill.delivery ==
+            CivilizationSkillDelivery.chargedSingleTarget &&
+        skill.firstPulseDelay == Duration.zero) {
+      _applyNextLockedPulse(skill, generateRitualCharge: false);
     }
     _emitScene();
     _emitHud(force: true);
@@ -305,23 +400,26 @@ class CivilizationEchoController extends ChangeNotifier {
     double? amountOverride,
     bool generateRitualCharge = true,
   }) {
-    if (skill.targeting == CivilizationSkillTargeting.singleTarget) {
-      CivilizationObjectState? nearest;
-      var nearestDistance = double.infinity;
-      for (final object in objects) {
-        if (object.purified || !isObjectUnlocked(object)) continue;
-        final distance = (object.spawn.x - playerX).abs();
-        if (distance > skill.range || distance >= nearestDistance) continue;
-        nearest = object;
-        nearestDistance = distance;
-      }
-      if (nearest != null) {
+    if (skill.targeting == CivilizationSkillTargeting.singleTarget ||
+        skill.targeting ==
+            CivilizationSkillTargeting.highestPollutionSingleTarget) {
+      final target = _selectTarget(skill);
+      if (target != null) {
         _applyCleanse(
-          nearest,
+          target,
           amountOverride ?? skill.cleansePower,
           generateRitualCharge: generateRitualCharge,
         );
       }
+      return;
+    }
+
+    if (skill.targeting == CivilizationSkillTargeting.directionalArea) {
+      _applyDirectionalCleanse(
+        skill,
+        amountOverride ?? skill.cleansePower,
+        generateRitualCharge: generateRitualCharge,
+      );
       return;
     }
 
@@ -342,8 +440,66 @@ class CivilizationEchoController extends ChangeNotifier {
     }
   }
 
+  CivilizationObjectState? _selectTarget(CivilizationSkillDefinition skill) {
+    CivilizationObjectState? selected;
+    var bestDistance = double.infinity;
+    var highestPollution = -1.0;
+    for (final object in objects) {
+      if (object.purified || !isObjectUnlocked(object)) continue;
+      final distance = (object.spawn.x - playerX).abs();
+      if (distance > skill.range) continue;
+      if (skill.targeting ==
+          CivilizationSkillTargeting.highestPollutionSingleTarget) {
+        final pollution = object.pollutionRemaining;
+        if (pollution < highestPollution ||
+            (pollution == highestPollution && distance >= bestDistance)) {
+          continue;
+        }
+        highestPollution = pollution;
+        bestDistance = distance;
+        selected = object;
+      } else if (distance < bestDistance) {
+        bestDistance = distance;
+        selected = object;
+      }
+    }
+    return selected;
+  }
+
+  void _applyDirectionalCleanse(
+    CivilizationSkillDefinition skill,
+    double amount, {
+    required bool generateRitualCharge,
+  }) {
+    final direction = actionFacingRight ? 1.0 : -1.0;
+    var appliedTargets = 0;
+    for (final object in objects) {
+      if (object.purified || !isObjectUnlocked(object)) continue;
+      final forwardDistance = (object.spawn.x - playerX) * direction;
+      if (forwardDistance < -18 || forwardDistance > skill.range) continue;
+      _applyCleanse(object, amount, generateRitualCharge: generateRitualCharge);
+      appliedTargets += 1;
+      if (skill.maxTargets > 0 && appliedTargets >= skill.maxTargets) break;
+    }
+  }
+
   void _tickGrandRitual() {
     final skill = grandRitualSkill;
+    if (skill.delivery == CivilizationSkillDelivery.chargedSingleTarget) {
+      final target = lockedSkillTarget;
+      if (skillPulsesApplied == 0 &&
+          (target == null || target.purified || !isObjectUnlocked(target))) {
+        _refundChargedRitualIfNeeded();
+        effect = CivilizationEchoEffect.none;
+        effectAge = 0;
+        lockedSkillTarget = null;
+        movement = 0;
+        _emitHud(force: true);
+        return;
+      }
+      _tickLockedPulses(skill, generateRitualCharge: false);
+      return;
+    }
     if (skill.delivery != CivilizationSkillDelivery.multiWave) return;
 
     while (ritualWavesApplied < skill.pulseCount) {
@@ -357,6 +513,50 @@ class CivilizationEchoController extends ChangeNotifier {
       _applyNextRitualWave(skill);
       if (stageCompleted) break;
     }
+  }
+
+  void _tickSpecial() {
+    final skill = run.character.skill(CivilizationSkillType.special);
+    if (skill.delivery != CivilizationSkillDelivery.multiPulse) return;
+    _tickLockedPulses(skill);
+  }
+
+  void _tickLockedPulses(
+    CivilizationSkillDefinition skill, {
+    bool generateRitualCharge = true,
+  }) {
+    final target = lockedSkillTarget;
+    if (target == null || target.purified || !isObjectUnlocked(target)) return;
+    while (skillPulsesApplied < skill.pulseCount) {
+      final triggerSeconds =
+          skill.firstPulseDelay.inMicroseconds /
+              Duration.microsecondsPerSecond +
+          skillPulsesApplied *
+              skill.pulseInterval.inMicroseconds /
+              Duration.microsecondsPerSecond;
+      if (effectAge + .000001 < triggerSeconds) break;
+      _applyNextLockedPulse(skill, generateRitualCharge: generateRitualCharge);
+      if (target.purified || stageCompleted) break;
+    }
+  }
+
+  void _applyNextLockedPulse(
+    CivilizationSkillDefinition skill, {
+    bool generateRitualCharge = true,
+  }) {
+    if (skillPulsesApplied >= skill.pulseCount) return;
+    final target = lockedSkillTarget;
+    if (target == null || target.purified || !isObjectUnlocked(target)) return;
+    _applyCleanse(
+      target,
+      skill.cleansePowerPerPulse,
+      generateRitualCharge: generateRitualCharge,
+    );
+    skillPulsesApplied += 1;
+    if (effect == CivilizationEchoEffect.ritual) {
+      ritualWavesApplied = skillPulsesApplied;
+    }
+    _emitHud(force: true);
   }
 
   void _applyNextRitualWave(CivilizationSkillDefinition skill) {
@@ -388,6 +588,8 @@ class CivilizationEchoController extends ChangeNotifier {
 
     if (effect == CivilizationEchoEffect.ritual && !stageCompleted) {
       _tickGrandRitual();
+    } else if (effect == CivilizationEchoEffect.special && !stageCompleted) {
+      _tickSpecial();
     }
 
     if (interrupted) {
@@ -416,6 +618,12 @@ class CivilizationEchoController extends ChangeNotifier {
 
     _tickMovement(safeDt);
     if (ordinaryHeld) _tickOrdinary(safeDt);
+    if (ordinaryWaveActive) {
+      _tickTravelingOrdinaryWave(
+        run.character.skill(CivilizationSkillType.ordinary),
+        safeDt,
+      );
+    }
     _tickHazards(safeDt);
     _updateRestorationProgress();
     _updateEffectLifetime();
@@ -425,11 +633,7 @@ class CivilizationEchoController extends ChangeNotifier {
   }
 
   void _tickMovement(double dt) {
-    final actionLocksMovement =
-        ordinaryHeld ||
-        effect == CivilizationEchoEffect.ritual ||
-        effect == CivilizationEchoEffect.hit ||
-        (effect == CivilizationEchoEffect.special && effectAge < .34);
+    final actionLocksMovement = _movementLocked;
 
     // 技能鎖定結束後，只要玩家仍按著方向鍵，
     // 就立刻依目前移動方向更新面向。
@@ -472,8 +676,36 @@ class CivilizationEchoController extends ChangeNotifier {
     );
   }
 
+  bool get _movementLocked {
+    if (effect == CivilizationEchoEffect.hit) return true;
+    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
+      return run.character.skill(CivilizationSkillType.ordinary).locksMovement;
+    }
+    if (effect == CivilizationEchoEffect.special) {
+      final skill = run.character.skill(CivilizationSkillType.special);
+      if (!skill.locksMovement) return false;
+      final lock = skill.movementLockDuration == Duration.zero
+          ? skill.castDuration
+          : skill.movementLockDuration;
+      return effectAge < lock.inMicroseconds / Duration.microsecondsPerSecond;
+    }
+    if (effect == CivilizationEchoEffect.ritual) {
+      return grandRitualSkill.locksMovement;
+    }
+    return false;
+  }
+
   void _tickOrdinary(double dt) {
     final skill = run.character.skill(CivilizationSkillType.ordinary);
+    if (skill.targeting == CivilizationSkillTargeting.directionalArea) {
+      activeTarget = null;
+      _applyDirectionalCleanse(
+        skill,
+        skill.cleansePower * dt,
+        generateRitualCharge: true,
+      );
+      return;
+    }
     CivilizationObjectState? nearest;
     var nearestDistance = double.infinity;
 
@@ -491,6 +723,56 @@ class CivilizationEchoController extends ChangeNotifier {
     facingRight = target.spawn.x >= playerX;
     actionFacingRight = facingRight;
     _applyCleanse(target, skill.cleansePower * dt);
+  }
+
+  void _tickTravelingOrdinaryWave(
+    CivilizationSkillDefinition skill,
+    double dt,
+  ) {
+    activeTarget = null;
+    final duration = math.max(
+      .001,
+      skill.travelDuration.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    ordinaryWaveAge = math.min(duration, ordinaryWaveAge + dt);
+    final frontDistance = skill.range * ordinaryWaveProgress;
+    final direction = ordinaryWaveFacingRight ? 1.0 : -1.0;
+
+    final candidates =
+        objects
+            .where((object) {
+              if (object.purified || !isObjectUnlocked(object)) return false;
+              final forwardDistance =
+                  (object.spawn.x - ordinaryWaveOriginX) * direction;
+              return forwardDistance >= -18 && forwardDistance <= frontDistance;
+            })
+            .toList(growable: false)
+          ..sort((a, b) {
+            final aDistance = (a.spawn.x - ordinaryWaveOriginX) * direction;
+            final bDistance = (b.spawn.x - ordinaryWaveOriginX) * direction;
+            return aDistance.compareTo(bDistance);
+          });
+
+    for (final object in candidates) {
+      if (!_ordinaryWaveHits.add(object.spawn.spawnId)) continue;
+      _applyCleanse(object, skill.cleansePower);
+      if (stageCompleted) return;
+    }
+
+    // 單次點擊只生成一道光波；光波完成前不接受下一次點擊。
+    if (ordinaryWaveAge >= duration) {
+      ordinaryWaveActive = false;
+      _ordinaryWaveHits.clear();
+      onCue?.call(CivilizationEchoCue.ordinaryStop);
+    }
+  }
+
+  void _resetOrdinaryWave() {
+    ordinaryWaveAge = 0;
+    ordinaryWaveActive = false;
+    ordinaryWaveOriginX = playerX;
+    ordinaryWaveFacingRight = facingRight;
+    _ordinaryWaveHits.clear();
   }
 
   void _applyCleanse(
@@ -529,7 +811,7 @@ class CivilizationEchoController extends ChangeNotifier {
         _stableHash('${stage.id}|${object.spawn.spawnId}|${table.id}');
     run.temporaryInventory.addAll(table.roll(seed));
     onCue?.call(CivilizationEchoCue.objectRestored);
-    activeTarget = null;
+    if (identical(activeTarget, object)) activeTarget = null;
     _spawnNatureEvents(object);
     _triggerSunbeamsIfNeeded();
 
@@ -550,14 +832,7 @@ class CivilizationEchoController extends ChangeNotifier {
     stageCompletionVisible = false;
     movement = 0;
     playerVelocity = 0;
-    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
-      onCue?.call(CivilizationEchoCue.ordinaryStop);
-    }
-    ordinaryHeld = false;
-    if (effect == CivilizationEchoEffect.ordinary) {
-      effect = CivilizationEchoEffect.none;
-      effectAge = 0;
-    }
+    _interruptOrdinaryCast(cancelWave: true);
     if (stage.finalStage) {
       run.completed = true;
       runCompleted = true;
@@ -745,11 +1020,12 @@ class CivilizationEchoController extends ChangeNotifier {
       0.0,
       stability - RegionalEventLimits.civilizationEchoHazardDamage,
     );
-    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
-      onCue?.call(CivilizationEchoCue.ordinaryStop);
+    if (effect == CivilizationEchoEffect.ritual) {
+      _refundChargedRitualIfNeeded();
     }
-    ordinaryHeld = false;
-    activeTarget = null;
+    // 受擊只打斷祭司當下姿勢；已離杖的光波仍依原起點與方向完成。
+    _interruptOrdinaryCast();
+    lockedSkillTarget = null;
     movement = 0;
     playerVelocity = 0;
     effect = CivilizationEchoEffect.hit;
@@ -786,6 +1062,8 @@ class CivilizationEchoController extends ChangeNotifier {
     effect = CivilizationEchoEffect.none;
     effectAge = 0;
     ritualWavesApplied = 0;
+    skillPulsesApplied = 0;
+    lockedSkillTarget = null;
     actionFacingRight = facingRight;
     _emitState();
   }
@@ -804,15 +1082,8 @@ class CivilizationEchoController extends ChangeNotifier {
     paused = true;
     movement = 0;
     playerVelocity = 0;
-    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
-      onCue?.call(CivilizationEchoCue.ordinaryStop);
-    }
-    ordinaryHeld = false;
-    activeTarget = null;
-    if (effect == CivilizationEchoEffect.ordinary) {
-      effect = CivilizationEchoEffect.none;
-      effectAge = 0;
-    }
+    // 生命週期暫停會凍結 update；恢復後讓已生成的光波接續前進。
+    _interruptOrdinaryCast();
     _emitState();
   }
 
@@ -871,9 +1142,7 @@ class CivilizationEchoController extends ChangeNotifier {
   }
 
   void _loadStage() {
-    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
-      onCue?.call(CivilizationEchoCue.ordinaryStop);
-    }
+    _interruptOrdinaryCast(cancelWave: true);
     final definition = run.stage;
     final spawns = _resolveStageSpawns(definition);
     objects = spawns
@@ -890,10 +1159,11 @@ class CivilizationEchoController extends ChangeNotifier {
     movementBlend = 0;
     walkDistance = 0;
     activeTarget = null;
-    ordinaryHeld = false;
+    lockedSkillTarget = null;
     effect = CivilizationEchoEffect.none;
     effectAge = 0;
     ritualWavesApplied = 0;
+    skillPulsesApplied = 0;
     facingRight = true;
     actionFacingRight = true;
     hazards.clear();
@@ -926,14 +1196,26 @@ class CivilizationEchoController extends ChangeNotifier {
   }
 
   void _updateEffectLifetime() {
-    if (effect == CivilizationEchoEffect.none ||
-        effect == CivilizationEchoEffect.ordinary) {
+    if (effect == CivilizationEchoEffect.none || ordinaryHeld) {
       return;
     }
-    if (effectAge >= currentEffectDuration) {
+    final duration = currentEffectDuration;
+    if (duration <= 0 || effectAge >= duration) {
       effect = CivilizationEchoEffect.none;
       effectAge = 0;
+      lockedSkillTarget = null;
+      skillPulsesApplied = 0;
     }
+  }
+
+  void _refundChargedRitualIfNeeded() {
+    final skill = grandRitualSkill;
+    if (skill.delivery != CivilizationSkillDelivery.chargedSingleTarget ||
+        !skill.refundChargeIfTargetLost ||
+        skillPulsesApplied > 0) {
+      return;
+    }
+    ritualCharge = math.max(ritualCharge, skill.chargeCost);
   }
 
   void _emitScene() {
@@ -978,7 +1260,9 @@ class CivilizationEchoController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed) return;
-    if (ordinaryHeld || effect == CivilizationEchoEffect.ordinary) {
+    if (ordinaryHeld ||
+        ordinaryWaveActive ||
+        effect == CivilizationEchoEffect.ordinary) {
       onCue?.call(CivilizationEchoCue.ordinaryStop);
     }
     _disposed = true;

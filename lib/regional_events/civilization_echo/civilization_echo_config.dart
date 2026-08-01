@@ -3,8 +3,6 @@ import 'civilization_echo_models.dart';
 
 abstract final class CivilizationEchoAssets {
   static const String _forestRoot = 'assets/img/civilization_echo/map/forest';
-  static const String _sakuraRoot =
-      'assets/img/civilization_echo/character/sakura';
 
   static const String forestPanorama =
       '$_forestRoot/forest_after_storm_panorama.webp';
@@ -24,23 +22,6 @@ abstract final class CivilizationEchoAssets {
     '$_forestRoot/objects/ancient_core.webp',
   ];
 
-  /// 神櫻巫女各動作獨立一張圖：待機、行走、普通、特殊、儀式、受擊。
-  static const List<String> sakuraSprites = [
-    '$_sakuraRoot/idle.webp',
-    '$_sakuraRoot/walk.webp',
-    '$_sakuraRoot/ordinary.webp',
-    '$_sakuraRoot/special.webp',
-    '$_sakuraRoot/ritual.webp',
-    '$_sakuraRoot/hit.webp',
-  ];
-
-  /// 神櫻巫女三種淨化特效各自一張四格動畫。
-  static const List<String> sakuraEffects = [
-    '$_sakuraRoot/ordinary_vfx.webp',
-    '$_sakuraRoot/special_vfx.webp',
-    '$_sakuraRoot/ritual_vfx.webp',
-  ];
-
   /// 森林自然事件動物。順序必須與 EchoNatureEventType.values 一致。
   static const List<String> forestAnimalSprites = [
     '$_forestRoot/animals/butterfly.webp',
@@ -55,13 +36,6 @@ abstract final class CivilizationEchoAssets {
 
   /// 最後一關 BGM。
   static const String forestBgm1 = 'bgm/civilization_echo/forest_bgm_1.mp3';
-
-  /// 神櫻巫女三種技能音效。
-  static const String sakuraNormal =
-      'bgm/civilization_echo/sakura_normal_1.mp3';
-  static const String sakuraSkill = 'bgm/civilization_echo/sakura_skill_1.mp3';
-  static const String sakuraCeremony =
-      'bgm/civilization_echo/sakura_ceremony_1.mp3';
 
   /// 場景事件音效。
   static const String hazardWarning =

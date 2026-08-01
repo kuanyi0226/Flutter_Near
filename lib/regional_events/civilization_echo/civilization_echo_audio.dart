@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../materials/app_data.dart';
 import 'civilization_echo_config.dart';
 import 'civilization_echo_controller.dart';
+import 'civilization_echo_models.dart';
 
 /// 文明回響音效管理器。
 ///
@@ -16,13 +17,14 @@ import 'civilization_echo_controller.dart';
 /// - 櫻祓只在按下當下播放一次，放開技能不會停止音效。
 /// - 所有聲音統一由 `AppData.stationUser?.settings['bgmMuted']` 控制。
 class CivilizationEchoAudio {
+  final CivilizationCharacterDefinition character;
   final Set<_ActivePlayback> _activePlaybacks = <_ActivePlayback>{};
 
   Timer? _muteWatcher;
   bool _disposed = false;
   bool _lastMuted = false;
 
-  CivilizationEchoAudio() {
+  CivilizationEchoAudio({required this.character}) {
     _lastMuted = _muted;
     _muteWatcher = Timer.periodic(
       const Duration(milliseconds: 250),
@@ -44,7 +46,7 @@ class CivilizationEchoAudio {
       case CivilizationEchoCue.ordinary:
         await _playOneShot(
           cue: cue,
-          assetPath: CivilizationEchoAssets.sakuraNormal,
+          assetPath: _skillAudio(CivilizationSkillType.ordinary),
           volume: .56,
         );
         return;
@@ -57,7 +59,7 @@ class CivilizationEchoAudio {
       case CivilizationEchoCue.special:
         await _playOneShot(
           cue: cue,
-          assetPath: CivilizationEchoAssets.sakuraSkill,
+          assetPath: _skillAudio(CivilizationSkillType.special),
           volume: .60,
         );
         return;
@@ -65,7 +67,7 @@ class CivilizationEchoAudio {
       case CivilizationEchoCue.ritual:
         await _playOneShot(
           cue: cue,
-          assetPath: CivilizationEchoAssets.sakuraCeremony,
+          assetPath: _skillAudio(CivilizationSkillType.grandRitual),
           volume: .70,
         );
         return;
@@ -99,6 +101,12 @@ class CivilizationEchoAudio {
         // 為避免把 hazard_warning 重複播放兩次，這裡不另外播放。
         return;
     }
+  }
+
+  String _skillAudio(CivilizationSkillType type) {
+    final audioId = character.skill(type).audioId;
+    return character.audioAsset(audioId) ??
+        (throw StateError('角色 ${character.id} 缺少技能音效：$audioId'));
   }
 
   Future<void> _playOneShot({

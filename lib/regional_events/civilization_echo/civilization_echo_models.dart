@@ -6,9 +6,23 @@ enum CivilizationSkillType { ordinary, special, grandRitual }
 
 /// 技能的作用方式。所有角色的技能數值與設計集中在
 /// `civilization_echo_characters.dart`，Controller 只依這些資料執行。
-enum CivilizationSkillDelivery { continuous, instant, multiWave }
+enum CivilizationSkillDelivery {
+  continuous,
+  instant,
+  multiWave,
+  multiPulse,
+  travelingWave,
+  chargedSingleTarget,
+}
 
-enum CivilizationSkillTargeting { singleTarget, radialArea }
+enum CivilizationSkillTargeting {
+  singleTarget,
+  radialArea,
+  directionalArea,
+  highestPollutionSingleTarget,
+}
+
+enum CivilizationCharacterAction { idle, walk, ordinary, special, ritual, hit }
 
 enum PurifiableObjectType {
   leafPile,
@@ -47,8 +61,13 @@ class CivilizationSkillDefinition {
   final Duration firstPulseDelay;
   final Duration pulseInterval;
 
+  /// travelingWave 從祭杖傳遞到最遠判定點所需時間。
+  final Duration travelDuration;
+
   final double chargeCost;
   final bool locksMovement;
+  final Duration movementLockDuration;
+  final bool refundChargeIfTargetLost;
   final String visualId;
   final String audioId;
 
@@ -69,8 +88,11 @@ class CivilizationSkillDefinition {
     this.pulseCount = 1,
     this.firstPulseDelay = Duration.zero,
     this.pulseInterval = Duration.zero,
+    this.travelDuration = Duration.zero,
     this.chargeCost = 0,
     this.locksMovement = true,
+    this.movementLockDuration = Duration.zero,
+    this.refundChargeIfTargetLost = false,
   }) : assert(cleansePower >= 0),
        assert(range >= 0),
        assert(maxTargets >= 0),
@@ -80,40 +102,29 @@ class CivilizationSkillDefinition {
   double get cleansePowerPerPulse => cleansePower / pulseCount;
 }
 
-class CivilizationCharacterAnimationDefinition {
+class CivilizationCharacterActionDefinition {
+  final String assetPath;
   final int columns;
   final int rows;
-  final int idleFrame;
-  final List<int> walkFrames;
-  final int ordinaryFrame;
-  final int specialFrame;
-  final int ritualFrame;
-  final int hitFrame;
+  final List<int> frameSequence;
+  final Duration frameDuration;
   final List<double> anchorXByFrame;
   final List<double> anchorYByFrame;
   final List<bool> sourceFacesRightByFrame;
   final Set<int> neutralFacingFrames;
 
-  const CivilizationCharacterAnimationDefinition({
+  const CivilizationCharacterActionDefinition({
+    required this.assetPath,
     required this.columns,
     required this.rows,
-    required this.idleFrame,
-    required this.walkFrames,
-    required this.ordinaryFrame,
-    required this.specialFrame,
-    required this.ritualFrame,
-    required this.hitFrame,
+    required this.frameSequence,
+    required this.frameDuration,
     required this.anchorXByFrame,
     required this.anchorYByFrame,
     required this.sourceFacesRightByFrame,
     this.neutralFacingFrames = const {},
   }) : assert(columns > 0),
-       assert(rows > 0),
-       assert(idleFrame >= 0),
-       assert(ordinaryFrame >= 0),
-       assert(specialFrame >= 0),
-       assert(ritualFrame >= 0),
-       assert(hitFrame >= 0);
+       assert(rows > 0);
 
   int get frameCount => columns * rows;
 
@@ -131,33 +142,73 @@ class CivilizationCharacterAnimationDefinition {
   bool isNeutralFacingFrame(int frame) => neutralFacingFrames.contains(frame);
 }
 
+class CivilizationSkillVisualDefinition {
+  final String visualId;
+  final String assetPath;
+  final int columns;
+  final int rows;
+  final Duration frameDuration;
+
+  const CivilizationSkillVisualDefinition({
+    required this.visualId,
+    required this.assetPath,
+    required this.columns,
+    required this.rows,
+    required this.frameDuration,
+  }) : assert(columns > 0),
+       assert(rows > 0);
+
+  int get frameCount => columns * rows;
+}
+
 class CivilizationCharacterDefinition {
   final String id;
+  final String visualId;
+  final String restorationVisualId;
   final String name;
   final String subtitle;
   final String description;
-  final String spriteAtlasAsset;
-  final String effectAtlasAsset;
-  final CivilizationCharacterAnimationDefinition animation;
+  final Map<CivilizationCharacterAction, CivilizationCharacterActionDefinition>
+  actions;
+  final Map<String, CivilizationSkillVisualDefinition> skillVisuals;
+  final Map<String, String> audioAssets;
   final double moveSpeed;
   final double maxStability;
+  final double renderWidthFactor;
+  final double minRenderWidth;
+  final double maxRenderWidth;
+  final CivilizationCharacterAction previewAction;
   final List<CivilizationSkillDefinition> skills;
 
   const CivilizationCharacterDefinition({
     required this.id,
+    required this.visualId,
+    required this.restorationVisualId,
     required this.name,
     required this.subtitle,
     required this.description,
-    required this.spriteAtlasAsset,
-    required this.effectAtlasAsset,
-    required this.animation,
+    required this.actions,
+    required this.skillVisuals,
+    required this.audioAssets,
     required this.moveSpeed,
     required this.maxStability,
+    required this.renderWidthFactor,
+    required this.minRenderWidth,
+    required this.maxRenderWidth,
     required this.skills,
+    this.previewAction = CivilizationCharacterAction.ritual,
   });
 
   CivilizationSkillDefinition skill(CivilizationSkillType type) =>
       skills.firstWhere((skill) => skill.type == type);
+
+  CivilizationCharacterActionDefinition action(
+    CivilizationCharacterAction action,
+  ) => actions[action] ?? (throw StateError('角色 $id 缺少 ${action.name} 動作定義'));
+
+  CivilizationSkillVisualDefinition? visual(String id) => skillVisuals[id];
+
+  String? audioAsset(String audioId) => audioAssets[audioId];
 }
 
 class CivilizationDropEntry {

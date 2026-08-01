@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../materials/regional_event_limits.dart';
+import '../../materials/app_data.dart';
 import '../regional_event_service.dart';
 import 'civilization_echo_characters.dart';
 import 'civilization_echo_config.dart';
@@ -81,6 +82,7 @@ class CivilizationEchoService {
   CivilizationEchoRun createRun({
     required String dateKey,
     required CivilizationEchoDailyStatus dailyStatus,
+    required String selectedCharacterId,
     CivilizationDungeonDefinition? dungeon,
   }) {
     if (!dailyStatus.canStart) {
@@ -96,6 +98,12 @@ class CivilizationEchoService {
     if (selectedDungeon.id != assignedDungeon.id) {
       throw const RegionalEventException('這個站點沒有偵測到該文明回響副本。');
     }
+    final character = CivilizationEchoCharacterCatalog.tryById(
+      selectedCharacterId,
+    );
+    if (character == null) {
+      throw const RegionalEventException('已選文明角色資料無效，請重新登入後再試。');
+    }
     final nonce =
         '${DateTime.now().microsecondsSinceEpoch}_${_random.nextInt(1 << 30)}';
     final runId =
@@ -106,8 +114,46 @@ class CivilizationEchoService {
       dateKey: dateKey,
       stationId: stationId,
       dungeon: selectedDungeon,
-      character: CivilizationEchoCharacterCatalog.sakuraMiko,
+      character: character,
     );
+  }
+
+  /// 第一次選定角色時只執行一次 users/{uid} update。一般進入副本只讀
+  /// AppData，不會因此增加 Firestore read 或 listener。
+  Future<void> saveCharacterSelection(String characterId) async {
+    final character = CivilizationEchoCharacterCatalog.tryById(characterId);
+    if (character == null) {
+      throw const RegionalEventException('無法辨識這個文明角色。');
+    }
+    final firebaseUid = _auth.currentUser?.uid;
+    final localUser = AppData.stationUser;
+    if (firebaseUid == null ||
+        localUser == null ||
+        localUser.uid != firebaseUid) {
+      throw const RegionalEventException('請重新登入後再選擇文明角色。');
+    }
+    if (localUser.civilizationEchoCharacter != null) {
+      if (localUser.civilizationEchoCharacter == characterId) return;
+      throw const RegionalEventException('文明角色選定後無法更換。');
+    }
+
+    try {
+      await _firestore.collection('users').doc(firebaseUid).update({
+        'civilization_echo_character': characterId,
+      });
+      final currentUser = AppData.stationUser;
+      if (currentUser != null && currentUser.uid == firebaseUid) {
+        AppData.stationUser = currentUser.copyWith(
+          civilizationEchoCharacter: characterId,
+        );
+      }
+    } on FirebaseException catch (error) {
+      throw RegionalEventException(
+        error.code == 'permission-denied'
+            ? '角色可能已在其他裝置選定，請重新登入確認。'
+            : '角色資料儲存失敗，請檢查網路後再試。',
+      );
+    }
   }
 
   Future<CivilizationEchoResult> settle(CivilizationEchoRun run) async {
@@ -132,6 +178,10 @@ class CivilizationEchoService {
         final dailySnapshot = await transaction.get(dailyRef);
         if (!userSnapshot.exists) {
           throw const RegionalEventException('找不到使用者資料。');
+        }
+        final userData = userSnapshot.data()!;
+        if (userData['civilization_echo_character'] != run.character.id) {
+          throw const RegionalEventException('本次副本角色與已選文明角色不一致。');
         }
 
         final daily = dailySnapshot.data() ?? const <String, dynamic>{};
@@ -165,7 +215,6 @@ class CivilizationEchoService {
           throw const RegionalEventException('今天的三次文明回響都已完成，明天再回應新的文明訊號。');
         }
 
-        final userData = userSnapshot.data()!;
         final inventory = _inventoryFrom(userData['inventory']);
         for (final entry in run.temporaryInventory.quantities.entries) {
           inventory[entry.key] = (inventory[entry.key] ?? 0) + entry.value;
@@ -240,9 +289,13 @@ class CivilizationEchoService {
   }
 
   void _validateRun(CivilizationEchoRun run) {
+    final catalogCharacter = CivilizationEchoCharacterCatalog.tryById(
+      run.character.id,
+    );
     if (run.runId.isEmpty ||
         run.runId.length > 180 ||
         run.stationId != stationId ||
+        !identical(catalogCharacter, run.character) ||
         run.experience < 0 ||
         run.experience > 5000) {
       throw const RegionalEventException('文明回響結算資料不完整。');

@@ -6,6 +6,7 @@ class StationUser {
   final int old_world_gold;
   final Map<String, dynamic> settings;
   final Map<String, dynamic> energy;
+  final String? civilizationEchoCharacter;
 
   StationUser({
     required this.uid,
@@ -15,6 +16,7 @@ class StationUser {
     this.old_world_gold = 0,
     this.settings = const {'mail_notification': false, 'bgmMuted': false},
     this.energy = const {'current': 100, 'lastUpdated': ''},
+    this.civilizationEchoCharacter,
   });
 
   factory StationUser.fromJson(Map<String, dynamic> json) {
@@ -22,14 +24,39 @@ class StationUser {
       uid: json['uid'] ?? '',
       userName: json['userName'] ?? '匿名用戶',
       imgUrl: json['imgUrl'],
-      coin: json['coin'] ?? 0,
-      old_world_gold: json['old_world_gold'] ?? 0,
+      coin: (json['coin'] as num?)?.toInt() ?? 0,
+      old_world_gold: (json['old_world_gold'] as num?)?.toInt() ?? 0,
       settings: json['settings'] != null
           ? Map<String, dynamic>.from(json['settings'])
           : {'mail_notification': false, 'bgmMuted': false},
       energy: json['energy'] != null
           ? Map<String, dynamic>.from(json['energy'])
           : {'current': 100, 'lastUpdated': ''},
+      civilizationEchoCharacter: json['civilization_echo_character'] is String
+          ? json['civilization_echo_character'] as String
+          : null,
+    );
+  }
+
+  StationUser copyWith({
+    String? userName,
+    String? imgUrl,
+    int? coin,
+    int? oldWorldGold,
+    Map<String, dynamic>? settings,
+    Map<String, dynamic>? energy,
+    String? civilizationEchoCharacter,
+  }) {
+    return StationUser(
+      uid: uid,
+      userName: userName ?? this.userName,
+      imgUrl: imgUrl ?? this.imgUrl,
+      coin: coin ?? this.coin,
+      old_world_gold: oldWorldGold ?? old_world_gold,
+      settings: settings ?? this.settings,
+      energy: energy ?? this.energy,
+      civilizationEchoCharacter:
+          civilizationEchoCharacter ?? this.civilizationEchoCharacter,
     );
   }
 
@@ -39,8 +66,11 @@ class StationUser {
       'userName': userName,
       'imgUrl': imgUrl,
       'coin': coin,
+      'old_world_gold': old_world_gold,
       'settings': settings,
       'energy': energy,
+      if (civilizationEchoCharacter != null)
+        'civilization_echo_character': civilizationEchoCharacter,
     };
   }
 }

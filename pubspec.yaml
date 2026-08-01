@@ -108,6 +108,7 @@ flutter:
     - assets/img/civilization_echo/map/forest/objects/
     - assets/img/civilization_echo/map/forest/animals/
     - assets/img/civilization_echo/character/sakura/
+    - assets/img/civilization_echo/character/dawn_priest/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

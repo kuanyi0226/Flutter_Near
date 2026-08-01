@@ -192,12 +192,7 @@ class AuthService {
     await _userCol.doc(user.uid).update({'userName': newName});
 
     // 2. 更新本地 AppData
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: newName,
-      imgUrl: user.imgUrl,
-      coin: user.coin,
-    );
+    AppData.stationUser = user.copyWith(userName: newName);
   }
 
   /// 上傳並更新使用者大頭貼
@@ -218,12 +213,7 @@ class AuthService {
 
     await _userCol.doc(user.uid).update({'imgUrl': downloadUrl});
 
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: downloadUrl,
-      coin: user.coin,
-    );
+    AppData.stationUser = user.copyWith(imgUrl: downloadUrl);
   }
 
   /// Increments the user's station coin balance in Firestore and local AppData
@@ -236,12 +226,7 @@ class AuthService {
         'coin': FieldValue.increment(amount),
       });
 
-      AppData.stationUser = StationUser(
-        uid: user.uid,
-        userName: user.userName,
-        imgUrl: user.imgUrl,
-        coin: user.coin + amount,
-      );
+      AppData.stationUser = user.copyWith(coin: user.coin + amount);
       return AppData.stationUser!.coin;
     } catch (e) {
       print('Error incrementing coin: $e');

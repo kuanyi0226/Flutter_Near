@@ -71,7 +71,7 @@ class CivilizationEchoPainter extends CustomPainter {
     _paintObjects(canvas, size, projection);
     _paintNatureEvents(canvas, size, projection);
     _paintHazards(canvas, size, projection);
-    _paintMiko(canvas, size, projection);
+    _paintCharacter(canvas, size, projection);
     _paintOrdinaryPurification(canvas, size, projection);
     _paintForegroundEffects(canvas, size, projection);
     _paintVignette(canvas, size);
@@ -371,6 +371,15 @@ class CivilizationEchoPainter extends CustomPainter {
 
     if (effect == CivilizationEchoEffect.special &&
         _spriteAt(effectSprites, 1) != null) {
+      final skill = controller.run.character.skill(
+        CivilizationSkillType.special,
+      );
+      final targeted = skill.delivery == CivilizationSkillDelivery.multiPulse;
+      final target = controller.visualSkillTarget;
+      if (targeted && target != null) {
+        _paintTargetedSpecial(canvas, size, projection, skill, target);
+        return;
+      }
       final progress = _easeOutCubic(controller.effectProgress);
       final fade = _oneShotOpacity(
         controller.effectProgress,
@@ -379,21 +388,24 @@ class CivilizationEchoPainter extends CustomPainter {
       final width = (size.width * (.42 + progress * .16))
           .clamp(180.0, 286.0)
           .toDouble();
+      final centerX = playerX;
+      final targetGround = Offset(centerX, groundY);
+      final centerY = groundY - 4;
       final rect = Rect.fromCenter(
-        center: Offset(playerX, groundY - 4),
+        center: Offset(centerX, centerY),
         width: width,
         height: width * .37,
       );
       _drawEffectSequence(
         canvas,
         row: 1,
-        framePosition: progress * 3,
+        progress: progress,
         destination: rect,
         opacity: .82 * fade,
       );
       _drawGroundRings(
         canvas,
-        center: rect.center,
+        center: targetGround,
         width: width,
         progress: progress,
         opacity: fade,
@@ -402,6 +414,11 @@ class CivilizationEchoPainter extends CustomPainter {
 
     if (effect == CivilizationEchoEffect.ritual &&
         _spriteAt(effectSprites, 2) != null) {
+      final skill = controller.grandRitualSkill;
+      if (skill.delivery == CivilizationSkillDelivery.chargedSingleTarget) {
+        _paintChargedRitual(canvas, size, projection, skill);
+        return;
+      }
       final progress = controller.effectProgress;
       final entrance = _smoothStep(0, .2, progress);
       final exit = 1 - _smoothStep(.78, 1, progress);
@@ -435,7 +452,7 @@ class CivilizationEchoPainter extends CustomPainter {
       _drawEffectSequence(
         canvas,
         row: 2,
-        framePosition: _easeInOutCubic(progress) * 3,
+        progress: _easeInOutCubic(progress),
         destination: rect,
         opacity: .88 * opacity,
       );
@@ -468,6 +485,649 @@ class CivilizationEchoPainter extends CustomPainter {
         ],
       ).createShader(columnRect);
       canvas.drawRect(columnRect, Paint()..shader = columnShader);
+    }
+  }
+
+  void _paintTargetedSpecial(
+    Canvas canvas,
+    Size size,
+    _SceneProjection projection,
+    CivilizationSkillDefinition skill,
+    CivilizationObjectState target,
+  ) {
+    final progress = controller.effectProgress;
+    final entrance = _smoothStep(0, .13, progress);
+    final fade = entrance * (1 - _smoothStep(.82, 1, progress));
+    final targetGround = Offset(
+      projection.worldToScreenX(target.spawn.x),
+      projection.groundY + target.spawn.groundOffsetY,
+    );
+    final visualHeight = (size.height * .47).clamp(320.0, 500.0).toDouble();
+    final visualWidth = (visualHeight * .75)
+        .clamp(size.width * .68, size.width * .88)
+        .toDouble();
+    final rect = Rect.fromLTWH(
+      targetGround.dx - visualWidth * .5,
+      // special_vfx 可見像素底線約在 cell 高度的 79%；以可見法陣
+      // 對齊目標腳底，避免透明畫布留白讓法陣看似浮在半空。
+      targetGround.dy - visualHeight * .79,
+      visualWidth,
+      visualHeight,
+    );
+    final eye = Offset(targetGround.dx, rect.top + visualHeight * .22);
+
+    final auraRect = Rect.fromCenter(
+      center: eye,
+      width: visualWidth * 1.12,
+      height: visualWidth * .78,
+    );
+    canvas.drawOval(
+      auraRect,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFFF2C0).withValues(alpha: .18 * fade),
+            const Color(0xFF63CFCB).withValues(alpha: .06 * fade),
+            Colors.transparent,
+          ],
+        ).createShader(auraRect)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+    );
+
+    final beamRect = Rect.fromLTRB(
+      targetGround.dx - visualWidth * .105,
+      eye.dy + visualHeight * .07,
+      targetGround.dx + visualWidth * .105,
+      targetGround.dy + 2,
+    );
+    canvas.drawRect(
+      beamRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFFFFFAE8).withValues(alpha: .36 * fade),
+            const Color(0xFFFFDE84).withValues(alpha: .18 * fade),
+            const Color(0xFF73D7D2).withValues(alpha: .07 * fade),
+            Colors.transparent,
+          ],
+          stops: const [0, .45, .78, 1],
+        ).createShader(beamRect)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 11),
+    );
+
+    final groundGlow = Rect.fromCenter(
+      center: targetGround,
+      width: visualWidth * .92,
+      height: visualWidth * .21,
+    );
+    canvas.drawOval(
+      groundGlow,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFFF2C2).withValues(alpha: .28 * fade),
+            const Color(0xFF5AC6C4).withValues(alpha: .09 * fade),
+            Colors.transparent,
+          ],
+        ).createShader(groundGlow),
+    );
+
+    _drawEffectSequence(
+      canvas,
+      row: 1,
+      progress: _easeInOutCubic(progress),
+      destination: rect,
+      opacity: .96 * fade,
+    );
+    _drawGroundRings(
+      canvas,
+      center: targetGround,
+      width: visualWidth * .94,
+      progress: progress * 1.18,
+      opacity: .9 * fade,
+      ritual: true,
+    );
+
+    final interval = math.max(
+      .001,
+      skill.pulseInterval.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    final pulsePhase = ((controller.effectAge / interval) % 1).toDouble();
+    final pulseGlow = math.sin(pulsePhase * math.pi).clamp(0.0, 1.0);
+    canvas.drawCircle(
+      eye,
+      visualWidth * (.07 + pulseGlow * .06),
+      Paint()
+        ..shader = ui.Gradient.radial(
+          eye,
+          visualWidth * .13,
+          [
+            const Color(0xFFFFFAE6).withValues(alpha: .36 * pulseGlow * fade),
+            const Color(0xFFFFC95C).withValues(alpha: .08 * fade),
+            Colors.transparent,
+          ],
+          const [0, .46, 1],
+        ),
+    );
+  }
+
+  void _paintChargedRitual(
+    Canvas canvas,
+    Size size,
+    _SceneProjection projection,
+    CivilizationSkillDefinition skill,
+  ) {
+    final progress = controller.effectProgress;
+    final totalSeconds = math.max(
+      .001,
+      skill.castDuration.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    final chargeSeconds = math.max(
+      .001,
+      skill.firstPulseDelay.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    final chargeProgress = (controller.effectAge / chargeSeconds)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    // 整段固定三秒；最後 0.22 秒才柔和收尾，避免提早消失。
+    final fade = 1 - _smoothStep(.925, 1, progress);
+    final playerCenter = Offset(
+      projection.worldToScreenX(controller.playerX),
+      projection.groundY,
+    );
+    final impactAge = math.max(0.0, controller.effectAge - chargeSeconds);
+    final impactDuration = math.max(.001, totalSeconds - chargeSeconds);
+    final impactProgress = (impactAge / impactDuration)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final impact = controller.skillPulsesApplied > 0
+        ? _smoothStep(0, .08, impactProgress) *
+              (1 - _smoothStep(.84, 1, impactProgress))
+        : 0.0;
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..color = const Color(
+          0xFF0C1220,
+        ).withValues(alpha: (.08 * chargeProgress + .22 * impact) * fade),
+    );
+
+    final altarWidth = (size.width * .90).clamp(320.0, 520.0).toDouble();
+    _drawGroundRings(
+      canvas,
+      center: playerCenter,
+      width: altarWidth,
+      progress: controller.effectAge * .28,
+      opacity: .86 * fade,
+      ritual: true,
+    );
+    final altarGlowRect = Rect.fromCenter(
+      center: playerCenter - const Offset(0, 3),
+      width: altarWidth * .92,
+      height: altarWidth * .25,
+    );
+    canvas.drawOval(
+      altarGlowRect,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [
+            Color.fromRGBO(255, 226, 151, .24),
+            Color.fromRGBO(55, 175, 174, .07),
+            Colors.transparent,
+          ],
+        ).createShader(altarGlowRect),
+    );
+    for (var step = 0; step < 3; step++) {
+      final stepRect = Rect.fromCenter(
+        center: playerCenter - Offset(0, step * 4.0),
+        width: altarWidth * (.48 - step * .07),
+        height: 10 + step * 2,
+      );
+      canvas.drawOval(
+        stepRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.3
+          ..color = const Color(
+            0xFFD9B564,
+          ).withValues(alpha: (.42 - step * .08) * fade),
+      );
+    }
+    for (var index = 0; index < 22; index++) {
+      final phase = (controller.animationClock * .13 + index / 22) % 1;
+      final angle = index * 2.399 + controller.animationClock * .12;
+      final radius = altarWidth * (.12 + (index % 5) * .055);
+      final sand = Offset(
+        playerCenter.dx + math.cos(angle) * radius,
+        playerCenter.dy - phase * 218 + math.sin(angle) * 14,
+      );
+      canvas.drawCircle(
+        sand,
+        1 + index % 3 * .45,
+        Paint()
+          ..color = const Color(
+            0xFFD7AD5E,
+          ).withValues(alpha: (.16 + phase * .3) * fade),
+      );
+    }
+
+    final target = controller.visualSkillTarget;
+    if (target == null) return;
+    final targetGround = Offset(
+      projection.worldToScreenX(target.spawn.x),
+      projection.groundY + target.spawn.groundOffsetY,
+    );
+    final width = (size.width * .94).clamp(340.0, 540.0).toDouble();
+    final visualHeight = math.min(size.height * .61, width / .75);
+
+    // 從儀式開始到結束，目標周圍持續向外揚起咖啡色沙塵。
+    // 這層不依賴命中 pulse，因此蓄力階段也清楚可見。
+    _paintContinuousRitualSand(
+      canvas,
+      center: targetGround,
+      width: width,
+      elapsed: controller.effectAge,
+      totalSeconds: totalSeconds,
+      opacity: fade,
+      impactBoost: impact,
+    );
+
+    const sunOffsets = <Offset>[
+      Offset(-.27, -.72),
+      Offset(-.07, -.96),
+      Offset(.21, -.8),
+      Offset(.06, -.61),
+    ];
+    const sunScales = <double>[.09, .13, .075, .095];
+    for (var index = 0; index < sunOffsets.length; index++) {
+      final reveal =
+          _smoothStep(.08 + index * .11, .3 + index * .1, chargeProgress) *
+          fade;
+      if (reveal <= .001) continue;
+      final sun =
+          targetGround +
+          Offset(width * sunOffsets[index].dx, width * sunOffsets[index].dy);
+      final radius = width * sunScales[index] * (.82 + reveal * .18);
+      _drawDawnSunDisc(canvas, sun, radius, reveal);
+      if (controller.skillPulsesApplied == 0) {
+        final focusEnd = targetGround - const Offset(0, 6);
+        final focusPath = Path()
+          ..moveTo(sun.dx, sun.dy + radius * .65)
+          ..lineTo(focusEnd.dx, focusEnd.dy);
+        canvas.drawPath(
+          focusPath,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = .8 + index * .16
+            ..color = const Color(0xFFFFE6A2).withValues(alpha: .28 * reveal)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.4),
+        );
+      }
+    }
+
+    if (controller.skillPulsesApplied > 0) {
+      for (var index = 0; index < 4; index++) {
+        final xOffset = (index - 1.5) * width * .075;
+        final top = Offset(
+          targetGround.dx + xOffset,
+          targetGround.dy - visualHeight * (.94 + index * .018),
+        );
+        // 所有光束都精準收束在目標腳底中心；只有上端分散。
+        final bottom = targetGround - const Offset(0, 4);
+        final beamHalfWidth = width * (.045 + index % 2 * .013) * impact;
+        final beam = Path()
+          ..moveTo(top.dx - beamHalfWidth * .38, top.dy)
+          ..lineTo(bottom.dx - beamHalfWidth, bottom.dy)
+          ..lineTo(bottom.dx + beamHalfWidth, bottom.dy)
+          ..lineTo(top.dx + beamHalfWidth * .38, top.dy)
+          ..close();
+        final beamShader = ui.Gradient.linear(
+          top,
+          bottom,
+          [
+            const Color(0xFFFFF8DD).withValues(alpha: .48 * impact * fade),
+            const Color(0xFFFFE5A0).withValues(alpha: .22 * impact * fade),
+            const Color(0xFFBCEDE6).withValues(alpha: .08 * impact * fade),
+          ],
+          const [0, .62, 1],
+        );
+        canvas.drawPath(
+          beam,
+          Paint()
+            ..shader = beamShader
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
+        );
+        canvas.drawPath(beam, Paint()..shader = beamShader);
+      }
+      final impactRect = Rect.fromCenter(
+        center: targetGround,
+        width: width * (.38 + (1 - impact) * .4),
+        height: width * (.09 + (1 - impact) * .12),
+      );
+      canvas.drawOval(
+        impactRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2 * impact
+          ..color = const Color(
+            0xFFFFE08F,
+          ).withValues(alpha: .58 * impact * fade)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4),
+      );
+      _paintRitualImpactSand(
+        canvas,
+        center: targetGround,
+        width: width,
+        progress: impactProgress,
+        opacity: fade,
+      );
+    }
+    // 八格 WebP 依完整三秒時間軸連續播放，不在命中瞬間跳格。
+    final visualProgress = _easeInOutCubic(progress);
+    _drawEffectSequence(
+      canvas,
+      row: 2,
+      progress: visualProgress.clamp(0.0, 1.0).toDouble(),
+      destination: Rect.fromCenter(
+        // ritual_vfx 的祭壇底線約在 cell 高度 82%；對齊可見底線，
+        // 不使用透明畫布的實際底部作為地面錨點。
+        center: targetGround + Offset(0, visualHeight * (.5 - .82)),
+        width: width,
+        height: visualHeight,
+      ),
+      opacity: .92 * fade,
+    );
+    _drawGroundRings(
+      canvas,
+      center: targetGround,
+      width: width * .90,
+      progress: chargeProgress + controller.skillPulsesApplied * .3,
+      opacity: fade,
+      ritual: true,
+    );
+  }
+
+  void _drawDawnSunDisc(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    double opacity,
+  ) {
+    canvas.drawCircle(
+      center,
+      radius * 1.8,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          center,
+          radius * 1.8,
+          [
+            const Color(0xFFFFF1BB).withValues(alpha: .22 * opacity),
+            const Color(0xFFD1A047).withValues(alpha: .07 * opacity),
+            Colors.transparent,
+          ],
+          const [0, .52, 1],
+        ),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = const Color(0xFFFFDF89).withValues(alpha: .72 * opacity),
+    );
+    canvas.drawCircle(
+      center,
+      radius * .48,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          center,
+          radius * .48,
+          [
+            const Color(0xFFFFF9E8).withValues(alpha: .78 * opacity),
+            const Color(0xFFFFD77B).withValues(alpha: .32 * opacity),
+            Colors.transparent,
+          ],
+          const [0, .56, 1],
+        ),
+    );
+    canvas.drawCircle(
+      center,
+      radius * .58,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .8
+        ..color = const Color(0xFF78D4D0).withValues(alpha: .3 * opacity),
+    );
+    for (var ray = 0; ray < 8; ray++) {
+      final angle = ray * math.pi / 4 + controller.animationClock * .11;
+      canvas.drawLine(
+        center + Offset(math.cos(angle), math.sin(angle)) * radius * 1.08,
+        center + Offset(math.cos(angle), math.sin(angle)) * radius * 1.34,
+        Paint()
+          ..strokeWidth = 1
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(0xFFFFE19A).withValues(alpha: .48 * opacity),
+      );
+    }
+  }
+
+  void _paintContinuousRitualSand(
+    Canvas canvas, {
+    required Offset center,
+    required double width,
+    required double elapsed,
+    required double totalSeconds,
+    required double opacity,
+    required double impactBoost,
+  }) {
+    final life = (elapsed / totalSeconds).clamp(0.0, 1.0).toDouble();
+    final entrance = _smoothStep(0, .10, life);
+    final exit = 1 - _smoothStep(.91, 1, life);
+    final baseOpacity = entrance * exit * opacity;
+    if (baseOpacity <= .001) return;
+
+    // 連續循環的四波沙浪；每一波都從中心往左右外翻，
+    // 以柔霧與曲線沙帶形成體積，不依賴廉價的大量圓點。
+    for (var wave = 0; wave < 4; wave++) {
+      final cycle = (elapsed * (.72 + wave * .055) + wave * .23) % 1;
+      final eased = _easeOutCubic(cycle);
+      final waveOpacity =
+          math.sin(cycle * math.pi) *
+          baseOpacity *
+          (.26 + impactBoost * .30) *
+          (1 - wave * .09);
+
+      final spread = width * (.10 + eased * (.28 + wave * .035));
+      final lift = math.sin(cycle * math.pi) * (14 + wave * 5);
+      final mistRect = Rect.fromCenter(
+        center: center - Offset(0, 3 + lift * .38),
+        width: spread * 2,
+        height: width * (.045 + .045 * math.sin(cycle * math.pi)),
+      );
+      canvas.drawOval(
+        mistRect,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              const Color(0xFF8A5526).withValues(alpha: .32 * waveOpacity),
+              const Color(0xFFB97835).withValues(alpha: .20 * waveOpacity),
+              const Color(0xFFD3A15D).withValues(alpha: .08 * waveOpacity),
+              Colors.transparent,
+            ],
+            stops: const [0, .36, .7, 1],
+          ).createShader(mistRect)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+      );
+
+      for (final side in const [-1.0, 1.0]) {
+        final start = center + Offset(side * width * .025, -3);
+        final end = center + Offset(side * spread, -lift * .72);
+        final control = Offset(
+          center.dx + side * spread * .48,
+          center.dy - 12 - lift,
+        );
+        final ribbon = Path()
+          ..moveTo(start.dx, start.dy)
+          ..quadraticBezierTo(control.dx, control.dy, end.dx, end.dy);
+
+        canvas.drawPath(
+          ribbon,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 8 + wave * 2.2
+            ..strokeCap = StrokeCap.round
+            ..color = const Color(
+              0xFF875126,
+            ).withValues(alpha: .12 * waveOpacity)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
+        );
+        canvas.drawPath(
+          ribbon,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4 + wave * .28
+            ..strokeCap = StrokeCap.round
+            ..color = const Color(
+              0xFFC58B49,
+            ).withValues(alpha: .34 * waveOpacity),
+        );
+      }
+    }
+
+    // 細砂只作紋理，不作主要體積；固定公式確保每幀連續而不抖動。
+    for (var index = 0; index < 30; index++) {
+      final lane = index % 6;
+      final cycle = (elapsed * (.58 + lane * .035) + index * .071) % 1;
+      final side = index.isEven ? -1.0 : 1.0;
+      final eased = _easeOutCubic(cycle);
+      final distance = width * (.035 + eased * (.21 + lane * .018));
+      final rise = math.sin(cycle * math.pi) * (10 + lane * 4.5);
+      final drift = math.sin(elapsed * 2.1 + index * 1.37) * (3 + lane);
+      final point = Offset(
+        center.dx + side * distance + drift,
+        center.dy - 3 - rise + cycle * cycle * 5,
+      );
+      final particleOpacity =
+          math.sin(cycle * math.pi) * baseOpacity * (.24 + impactBoost * .28);
+
+      canvas.save();
+      canvas.translate(point.dx, point.dy);
+      canvas.rotate(side * (.2 + cycle * .72) + index * .13);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: 2.2 + lane * .42,
+          height: .85 + (index % 3) * .34,
+        ),
+        Paint()
+          ..color = Color.lerp(
+            const Color(0xFF70421E),
+            const Color(0xFFD2A066),
+            lane / 5,
+          )!.withValues(alpha: particleOpacity),
+      );
+      canvas.restore();
+    }
+  }
+
+  void _paintRitualImpactSand(
+    Canvas canvas, {
+    required Offset center,
+    required double width,
+    required double progress,
+    required double opacity,
+  }) {
+    final fade = (1 - _smoothStep(.62, 1, progress)) * opacity;
+    if (fade <= .001) return;
+
+    // 三波錯開的貼地沙塵霧，讓日光轟擊不是單一圈瞬間消失。
+    for (var wave = 0; wave < 3; wave++) {
+      final local = ((progress - wave * .11) / (1 - wave * .11))
+          .clamp(0.0, 1.0)
+          .toDouble();
+      if (local <= 0) continue;
+      final eased = _easeOutCubic(local);
+      final waveFade =
+          (1 - _smoothStep(.48, 1, local)) * fade * (1 - wave * .18);
+      final mistRect = Rect.fromCenter(
+        center: center - Offset(0, 5 + math.sin(local * math.pi) * 13),
+        width: width * (.16 + eased * (.48 + wave * .08)),
+        height: width * (.055 + eased * .10),
+      );
+      canvas.drawOval(
+        mistRect,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              const Color(0xFFD19A48).withValues(alpha: .24 * waveFade),
+              const Color(0xFF8D5B24).withValues(alpha: .11 * waveFade),
+              Colors.transparent,
+            ],
+          ).createShader(mistRect)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9),
+      );
+    }
+
+    for (var index = 0; index < 34; index++) {
+      final delay = (index % 3) * .07;
+      final local = ((progress - delay) / (1 - delay))
+          .clamp(0.0, 1.0)
+          .toDouble();
+      if (local <= 0) continue;
+      final side = index.isEven ? -1.0 : 1.0;
+      final lane = index ~/ 2;
+      final speed = .72 + (index % 5) * .075;
+      final eased = _easeOutCubic(local);
+      final horizontal = width * (.055 + lane * .012) * eased * speed;
+      final rise = math.sin(local * math.pi) * (22 + lane % 7 * 5);
+      final fall = local * local * (7 + lane % 4 * 2);
+      final particle = Offset(
+        center.dx + side * horizontal,
+        center.dy - rise + fall,
+      );
+      final particleFade =
+          (1 - _smoothStep(.48, 1, local)) * fade * (.38 + index % 4 * .08);
+      canvas.save();
+      canvas.translate(particle.dx, particle.dy);
+      canvas.rotate(side * (.25 + local * 1.1) + index * .17);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: 3.0 + index % 4 * 1.2,
+          height: 1.2 + index % 3 * .5,
+        ),
+        Paint()
+          ..color = Color.lerp(
+            const Color(0xFF9B6428),
+            const Color(0xFFFFE5A1),
+            (index % 7) / 7,
+          )!.withValues(alpha: particleFade)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .55),
+      );
+      canvas.restore();
+    }
+
+    // 少量被日光照亮的粉塵停留更久，補上前景層。
+    for (var index = 0; index < 12; index++) {
+      final phase = (progress * .82 + index / 12).clamp(0.0, 1.0);
+      final angle = index * 2.399;
+      final radius = width * (.08 + phase * (.12 + index % 3 * .035));
+      final point = Offset(
+        center.dx + math.cos(angle) * radius,
+        center.dy - math.sin(phase * math.pi) * (30 + index % 5 * 7),
+      );
+      canvas.drawCircle(
+        point,
+        .8 + index % 3 * .45,
+        Paint()
+          ..color = const Color(
+            0xFFFFEDB8,
+          ).withValues(alpha: fade * math.sin(phase * math.pi) * .42)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .7),
+      );
     }
   }
 
@@ -729,13 +1389,24 @@ class CivilizationEchoPainter extends CustomPainter {
     }
 
     if (object.restorationAge.isFinite && object.restorationAge < 1.35) {
-      _paintRestorationBurst(
-        canvas,
-        center: ground - Offset(0, width * .34),
-        width: width,
-        age: object.restorationAge,
-        seed: object.spawn.spawnId.hashCode,
-      );
+      final restorationVisualId = controller.run.character.restorationVisualId;
+      if (restorationVisualId == 'dawn_sand') {
+        _paintRestorationSandBurst(
+          canvas,
+          ground: ground,
+          width: width,
+          age: object.restorationAge,
+          seed: object.spawn.spawnId.hashCode,
+        );
+      } else {
+        _paintRestorationBurst(
+          canvas,
+          center: ground - Offset(0, width * .34),
+          width: width,
+          age: object.restorationAge,
+          seed: object.spawn.spawnId.hashCode,
+        );
+      }
     }
 
     if (controller.activeTarget == object) {
@@ -801,12 +1472,15 @@ class CivilizationEchoPainter extends CustomPainter {
     }
   }
 
-  void _paintMiko(Canvas canvas, Size size, _SceneProjection projection) {
+  void _paintCharacter(Canvas canvas, Size size, _SceneProjection projection) {
     final foot = Offset(
       projection.worldToScreenX(controller.playerX),
       projection.groundY + 2,
     );
-    final width = (size.width * .292).clamp(106.0, 142.0).toDouble();
+    final character = controller.run.character;
+    final width = (size.width * character.renderWidthFactor)
+        .clamp(character.minRenderWidth, character.maxRenderWidth)
+        .toDouble();
 
     final motion = controller.movementBlend.clamp(0.0, 1.0).toDouble();
     final walkPhase = controller.walkPhase;
@@ -824,33 +1498,20 @@ class CivilizationEchoPainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
     );
 
-    final animation = controller.run.character.animation;
-    var spriteIndex = 0;
-    var sourceColumn = 0;
-    var sourceColumns = 1;
-    var originalFrame = animation.idleFrame;
+    var action = CivilizationCharacterAction.idle;
     if (controller.effect == CivilizationEchoEffect.hit) {
-      spriteIndex = 5;
-      originalFrame = animation.hitFrame;
+      action = CivilizationCharacterAction.hit;
     } else if (controller.effect == CivilizationEchoEffect.ritual) {
-      spriteIndex = 4;
-      originalFrame = animation.ritualFrame;
+      action = CivilizationCharacterAction.ritual;
     } else if (controller.effect == CivilizationEchoEffect.special) {
-      spriteIndex = 3;
-      originalFrame = animation.specialFrame;
-    } else if (controller.ordinaryHeld) {
-      spriteIndex = 2;
-      originalFrame = animation.ordinaryFrame;
+      action = CivilizationCharacterAction.special;
+    } else if (controller.effect == CivilizationEchoEffect.ordinary) {
+      action = CivilizationCharacterAction.ordinary;
     } else if (controller.isVisuallyMoving) {
-      spriteIndex = 1;
-      sourceColumns = animation.walkFrames.length;
-      sourceColumn = (controller.walkPhase * sourceColumns)
-          .floor()
-          .clamp(0, sourceColumns - 1)
-          .toInt();
-      originalFrame = animation.walkFrames[sourceColumn];
+      action = CivilizationCharacterAction.walk;
     }
-    final sprite = _spriteAt(characterSprites, spriteIndex);
+    final animation = character.action(action);
+    final sprite = _spriteAt(characterSprites, action.index);
 
     if (sprite == null) {
       canvas.drawCircle(
@@ -864,20 +1525,43 @@ class CivilizationEchoPainter extends CustomPainter {
           width: width * .54,
           height: width,
         ),
-        Paint()..color = AppColors.accentPink.withValues(alpha: .72),
+        Paint()..color = AppColors.primaryBlue.withValues(alpha: .72),
       );
       return;
     }
 
+    final frameDuration = math.max(
+      .001,
+      animation.frameDuration.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    final rawPosition = action == CivilizationCharacterAction.walk
+        ? controller.walkPhase * animation.frameSequence.length
+        : (action == CivilizationCharacterAction.idle ||
+                  action == CivilizationCharacterAction.ordinary
+              ? controller.animationClock / frameDuration
+              : controller.effectAge / frameDuration);
+    final sequenceIndex =
+        action == CivilizationCharacterAction.idle ||
+            action == CivilizationCharacterAction.walk ||
+            action == CivilizationCharacterAction.ordinary
+        ? rawPosition.floor() % animation.frameSequence.length
+        : rawPosition
+              .floor()
+              .clamp(0, animation.frameSequence.length - 1)
+              .toInt();
+    final sourceFrame = animation.frameSequence[sequenceIndex];
+    final sourceColumn = sourceFrame % animation.columns;
+    final sourceRow = sourceFrame ~/ animation.columns;
     final source = _atlasCell(
       sprite,
-      columns: sourceColumns,
-      rows: 1,
+      columns: animation.columns,
+      rows: animation.rows,
       column: sourceColumn,
-      row: 0,
+      row: sourceRow,
       inset: 1.0,
     );
-    final cellAspect = sprite.height / (sprite.width / sourceColumns);
+    final cellAspect =
+        (sprite.height / animation.rows) / (sprite.width / animation.columns);
     final height = width * cellAspect;
     final breathing = math.sin(controller.animationClock * 1.8) * .0025;
     final visualHeight = height * (1 + breathing);
@@ -885,8 +1569,8 @@ class CivilizationEchoPainter extends CustomPainter {
       ground: foot + Offset(0, bob),
       width: width,
       height: visualHeight,
-      anchorX: animation.anchorXFor(originalFrame),
-      anchorY: animation.anchorYFor(originalFrame),
+      anchorX: animation.anchorXFor(sourceFrame),
+      anchorY: animation.anchorYFor(sourceFrame),
     );
 
     final renderedFacingRight =
@@ -894,9 +1578,9 @@ class CivilizationEchoPainter extends CustomPainter {
             controller.effect == CivilizationEchoEffect.ritual
         ? controller.actionFacingRight
         : controller.facingRight;
-    final sourceFacesRight = animation.sourceFacesRightFor(originalFrame);
+    final sourceFacesRight = animation.sourceFacesRightFor(sourceFrame);
     final shouldMirror =
-        !animation.isNeutralFacingFrame(originalFrame) &&
+        !animation.isNeutralFacingFrame(sourceFrame) &&
         sourceFacesRight != renderedFacingRight;
     final sway = controller.isVisuallyMoving
         ? math.sin(walkPhase * math.pi * 2) * .006 * motion
@@ -953,10 +1637,18 @@ class CivilizationEchoPainter extends CustomPainter {
     Size size,
     _SceneProjection projection,
   ) {
-    if (controller.effect != CivilizationEchoEffect.ordinary ||
-        _spriteAt(effectSprites, 0) == null) {
+    if (controller.effect != CivilizationEchoEffect.ordinary &&
+        !controller.ordinaryWaveActive) {
       return;
     }
+    final skill = controller.run.character.skill(
+      CivilizationSkillType.ordinary,
+    );
+    if (skill.targeting == CivilizationSkillTargeting.directionalArea) {
+      _paintDirectionalOrdinary(canvas, size, projection, skill);
+      return;
+    }
+    if (_spriteAt(effectSprites, 0) == null) return;
     final target = controller.activeTarget;
     if (target == null) return;
 
@@ -1037,7 +1729,7 @@ class CivilizationEchoPainter extends CustomPainter {
     _drawEffectSequence(
       canvas,
       row: 0,
-      framePosition: loop * 3,
+      progress: loop,
       destination: Rect.fromCenter(
         center: end + const Offset(0, 12),
         width: targetWidth,
@@ -1046,6 +1738,242 @@ class CivilizationEchoPainter extends CustomPainter {
       opacity: .76,
       loopLastToFirst: true,
     );
+  }
+
+  void _paintDirectionalOrdinary(
+    Canvas canvas,
+    Size size,
+    _SceneProjection projection,
+    CivilizationSkillDefinition skill,
+  ) {
+    final traveling = skill.delivery == CivilizationSkillDelivery.travelingWave;
+    if (traveling && !controller.ordinaryWaveActive) return;
+    final direction = traveling
+        ? (controller.ordinaryWaveFacingRight ? 1.0 : -1.0)
+        : (controller.actionFacingRight ? 1.0 : -1.0);
+    final foot = Offset(
+      projection.worldToScreenX(
+        traveling ? controller.ordinaryWaveOriginX : controller.playerX,
+      ),
+      projection.groundY,
+    );
+    final character = controller.run.character;
+    final characterWidth = (size.width * character.renderWidthFactor)
+        .clamp(character.minRenderWidth, character.maxRenderWidth)
+        .toDouble();
+    final ordinarySprite = _spriteAt(
+      characterSprites,
+      CivilizationCharacterAction.ordinary.index,
+    );
+    final ordinaryAnimation = character.action(
+      CivilizationCharacterAction.ordinary,
+    );
+    final characterHeight = ordinarySprite == null
+        ? characterWidth * 1.55
+        : characterWidth *
+              ((ordinarySprite.height / ordinaryAnimation.rows) /
+                  (ordinarySprite.width / ordinaryAnimation.columns));
+    // 曙光祭司的光波以角色實際繪製高度推算膝蓋位置，避免不同螢幕
+    // 或角色縮放時重新跑回胸口／頸部。
+    final kneeHeight = characterHeight * .285;
+    final start = foot + Offset(direction * 24, -kneeHeight);
+    final maximumLength = (skill.range * projection.worldScale * .75)
+        .clamp(110.0, size.width * .62)
+        .toDouble();
+    final waveProgress = traveling
+        ? controller.ordinaryWaveProgress
+        : (controller.effectAge * .78) % 1;
+    final eased = _easeInOutCubic(waveProgress);
+    final front = start + Offset(direction * maximumLength * eased, 9 * eased);
+    final visibleLength = traveling
+        ? math.min(maximumLength * eased + 32, maximumLength * .52 + 54)
+        : maximumLength;
+    final tail = front - Offset(direction * visibleLength, 8 * eased);
+    final halfTail = 11.0 + 6 * math.sin(waveProgress * math.pi);
+    final halfFront = 34.0 + 13 * math.sin(waveProgress * math.pi);
+    final flow = Path()
+      ..moveTo(tail.dx, tail.dy - halfTail)
+      ..quadraticBezierTo(
+        ui.lerpDouble(tail.dx, front.dx, .62)!,
+        tail.dy - halfFront * .72,
+        front.dx,
+        front.dy - halfFront,
+      )
+      ..quadraticBezierTo(
+        front.dx + direction * 10,
+        front.dy,
+        front.dx,
+        front.dy + halfFront,
+      )
+      ..quadraticBezierTo(
+        ui.lerpDouble(tail.dx, front.dx, .62)!,
+        tail.dy + halfFront * .72,
+        tail.dx,
+        tail.dy + halfTail,
+      )
+      ..close();
+    final shader = ui.Gradient.linear(
+      tail,
+      front,
+      [
+        const Color(0xFFFFE9A8).withValues(alpha: .03),
+        const Color(0xFFFFE8A3).withValues(alpha: .34),
+        const Color(0xFFFFFAE7).withValues(alpha: .68),
+      ],
+      const [0, .56, 1],
+    );
+    final underGlow = Path()
+      ..moveTo(tail.dx, tail.dy - halfTail * 1.35)
+      ..quadraticBezierTo(
+        ui.lerpDouble(tail.dx, front.dx, .58)!,
+        tail.dy - halfFront,
+        front.dx,
+        front.dy - halfFront * 1.18,
+      )
+      ..quadraticBezierTo(
+        front.dx + direction * 16,
+        front.dy,
+        front.dx,
+        front.dy + halfFront * 1.18,
+      )
+      ..quadraticBezierTo(
+        ui.lerpDouble(tail.dx, front.dx, .58)!,
+        tail.dy + halfFront,
+        tail.dx,
+        tail.dy + halfTail * 1.35,
+      )
+      ..close();
+    canvas.drawPath(
+      underGlow,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          tail,
+          front,
+          [
+            Colors.transparent,
+            const Color(0xFFFFD77B).withValues(alpha: .12),
+            const Color(0xFFFFF4C7).withValues(alpha: .28),
+          ],
+          const [0, .58, 1],
+        )
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20),
+    );
+    canvas.drawPath(
+      flow,
+      Paint()
+        ..shader = shader
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 13),
+    );
+    canvas.drawPath(
+      flow,
+      Paint()
+        ..shader = shader
+        ..color = Colors.white.withValues(alpha: .78),
+    );
+
+    final launchFade = traveling
+        ? (1 - _smoothStep(.12, .38, waveProgress))
+        : 1.0;
+    final sunRadius = 12.0 + 3 * math.sin(controller.animationClock * 2.4);
+    canvas.drawCircle(
+      start,
+      sunRadius * 1.9,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          start,
+          sunRadius * 1.9,
+          [
+            const Color(0xFFFFF5CF).withValues(alpha: .52 * launchFade),
+            const Color(0xFFD6A94F).withValues(alpha: .16 * launchFade),
+            Colors.transparent,
+          ],
+          const [0, .48, 1],
+        ),
+    );
+    canvas.drawCircle(
+      start,
+      sunRadius,
+      Paint()
+        ..color = const Color(0xFFFFE8A0).withValues(alpha: .76 * launchFade),
+    );
+
+    for (var index = 0; index < 3; index++) {
+      final phase = (waveProgress - index * .07).clamp(0.0, 1.0);
+      final y =
+          ui.lerpDouble(start.dy, front.dy, phase)! +
+          math.sin(controller.animationClock * 2.2 + index) * 5;
+      final x = ui.lerpDouble(start.dx, front.dx, phase)!;
+      final tail = Offset(x - direction * 34, y - 2);
+      canvas.drawLine(
+        tail,
+        Offset(x, y),
+        Paint()
+          ..strokeWidth = 1.2
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(0xFF71D7D4).withValues(alpha: .48),
+      );
+    }
+
+    for (var index = 0; index < 7; index++) {
+      final phase = (waveProgress * 1.08 + index / 7) % 1;
+      final drift = math.sin(controller.animationClock * 2.7 + index * 1.31);
+      final point = Offset(
+        ui.lerpDouble(tail.dx, front.dx, phase)!,
+        ui.lerpDouble(tail.dy, front.dy, phase)! + drift * (5 + index % 3 * 2),
+      );
+      final streakLength = 15.0 + index % 4 * 5;
+      canvas.drawLine(
+        point - Offset(direction * streakLength, drift * 2),
+        point,
+        Paint()
+          ..strokeWidth = index.isEven ? 1.5 : .85
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(
+            0xFFFFF0B2,
+          ).withValues(alpha: .18 + .24 * math.sin(phase * math.pi))
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .8),
+      );
+    }
+    for (var index = 0; index < 12; index++) {
+      final phase = (waveProgress * 1.22 + index / 12) % 1;
+      final spread = ((index * 37) % 11 - 5) * 1.35;
+      final point = Offset(
+        ui.lerpDouble(tail.dx, front.dx, phase)!,
+        ui.lerpDouble(tail.dy, front.dy, phase)! + spread,
+      );
+      canvas.drawCircle(
+        point,
+        .7 + index % 3 * .42,
+        Paint()
+          ..color = const Color(
+            0xFFD6A34A,
+          ).withValues(alpha: .12 + .28 * math.sin(phase * math.pi)),
+      );
+    }
+
+    if (_spriteAt(effectSprites, 0) == null) return;
+    final vfxWidth = (size.width * .48).clamp(164.0, 228.0).toDouble();
+    final rect = Rect.fromCenter(
+      center: front - Offset(direction * vfxWidth * .24, 0),
+      width: vfxWidth,
+      height: vfxWidth * (256 / 192),
+    );
+    canvas.save();
+    if (direction < 0) {
+      canvas.translate(rect.center.dx * 2, 0);
+      canvas.scale(-1, 1);
+    }
+    _drawEffectSequence(
+      canvas,
+      row: 0,
+      progress: waveProgress,
+      destination: rect,
+      opacity:
+          .92 *
+          math.sin((waveProgress * math.pi).clamp(.18, math.pi)).clamp(.0, 1.0),
+      loopLastToFirst: false,
+    );
+    canvas.restore();
   }
 
   void _paintForegroundEffects(
@@ -1057,7 +1985,9 @@ class CivilizationEchoPainter extends CustomPainter {
     final playerX = projection.worldToScreenX(controller.playerX);
     final groundY = projection.groundY;
 
-    if (effect == CivilizationEchoEffect.ritual) {
+    if (effect == CivilizationEchoEffect.ritual &&
+        controller.grandRitualSkill.delivery ==
+            CivilizationSkillDelivery.multiWave) {
       final progress = controller.effectProgress;
       final entrance = _smoothStep(0, .18, progress);
       final exit = 1 - _smoothStep(.82, 1, progress);
@@ -1097,7 +2027,11 @@ class CivilizationEchoPainter extends CustomPainter {
       }
     }
 
-    if (effect == CivilizationEchoEffect.special) {
+    if (effect == CivilizationEchoEffect.special &&
+        controller.run.character
+                .skill(CivilizationSkillType.special)
+                .targeting ==
+            CivilizationSkillTargeting.radialArea) {
       final progress = controller.effectProgress;
       final fade = _oneShotOpacity(progress, fadeOutStart: .7);
       for (var index = 0; index < 14; index++) {
@@ -1117,6 +2051,43 @@ class CivilizationEchoPainter extends CustomPainter {
       }
     }
 
+    if (effect == CivilizationEchoEffect.special &&
+        controller.run.character
+                .skill(CivilizationSkillType.special)
+                .delivery ==
+            CivilizationSkillDelivery.multiPulse) {
+      final target = controller.visualSkillTarget;
+      if (target != null) {
+        _paintDawnTargetForeground(
+          canvas,
+          size,
+          Offset(
+            projection.worldToScreenX(target.spawn.x),
+            groundY + target.spawn.groundOffsetY,
+          ),
+          ritual: false,
+        );
+      }
+    }
+
+    if (effect == CivilizationEchoEffect.ritual &&
+        controller.grandRitualSkill.delivery ==
+            CivilizationSkillDelivery.chargedSingleTarget) {
+      _paintDawnRitualCasterForeground(canvas, size, Offset(playerX, groundY));
+      final target = controller.visualSkillTarget;
+      if (target != null) {
+        _paintDawnTargetForeground(
+          canvas,
+          size,
+          Offset(
+            projection.worldToScreenX(target.spawn.x),
+            groundY + target.spawn.groundOffsetY,
+          ),
+          ritual: true,
+        );
+      }
+    }
+
     if (effect == CivilizationEchoEffect.hit) {
       final progress = controller.effectProgress;
       final radius = 34 + progress * 44;
@@ -1131,6 +2102,248 @@ class CivilizationEchoPainter extends CustomPainter {
           ),
       );
     }
+  }
+
+  void _paintDawnRitualCasterForeground(
+    Canvas canvas,
+    Size size,
+    Offset ground,
+  ) {
+    final skill = controller.grandRitualSkill;
+    final chargeSeconds = math.max(
+      .001,
+      skill.firstPulseDelay.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    final charge = (controller.effectAge / chargeSeconds)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final progress = controller.effectProgress;
+    final fade =
+        _smoothStep(0, .12, progress) * (1 - _smoothStep(.84, 1, progress));
+    final width = (size.width * .82).clamp(300.0, 500.0).toDouble();
+    final clock = controller.animationClock;
+
+    // 前景埃及符文弧，和角色下方的祭壇底盤分層繪製。
+    for (var ring = 0; ring < 3; ring++) {
+      final radiusX = width * (.18 + ring * .085);
+      final radiusY = radiusX * .20;
+      final rotation = clock * (ring.isEven ? .28 : -.22) + ring * .7;
+      final alpha = fade * (.22 + charge * (.16 + ring * .05));
+      for (var mark = 0; mark < 18 + ring * 6; mark++) {
+        final angle = rotation + mark * math.pi * 2 / (18 + ring * 6);
+        // 只畫靠近鏡頭的半圈，形成經過角色前方的層次。
+        if (math.sin(angle) < -.05) continue;
+        final center = Offset(
+          ground.dx + math.cos(angle) * radiusX,
+          ground.dy + math.sin(angle) * radiusY - 2,
+        );
+        final tangent = angle + math.pi * .5;
+        final length = 4.0 + ring * 1.7 + (mark % 3) * .8;
+        canvas.drawLine(
+          center - Offset(math.cos(tangent), math.sin(tangent)) * length,
+          center + Offset(math.cos(tangent), math.sin(tangent)) * length,
+          Paint()
+            ..strokeWidth = ring == 1 ? 1.45 : .9
+            ..strokeCap = StrokeCap.round
+            ..color =
+                (ring == 1 ? const Color(0xFF75D1CE) : const Color(0xFFFFD77C))
+                    .withValues(alpha: alpha)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .45),
+        );
+      }
+    }
+
+    // 黃沙以數條不同半徑的螺旋由腳邊盤升，避免只有零散亮點。
+    for (var index = 0; index < 36; index++) {
+      final lane = index % 6;
+      final phase = (clock * (.16 + lane * .012) + index / 36) % 1;
+      final angle = index * 2.19 + clock * (.62 + lane * .03);
+      final radius = width * (.055 + lane * .018) * (1 - phase * .38);
+      final center = Offset(
+        ground.dx + math.cos(angle) * radius,
+        ground.dy - 8 - phase * (155 + lane * 10) + math.sin(angle) * 8,
+      );
+      final particleFade =
+          fade * math.sin(phase * math.pi) * (.22 + charge * .44);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: center,
+          width: 2.4 + lane % 3 * 1.1,
+          height: 1.1 + lane % 2 * .55,
+        ),
+        Paint()
+          ..color = Color.lerp(
+            const Color(0xFFA96E27),
+            const Color(0xFFFFE8A2),
+            lane / 6,
+          )!.withValues(alpha: particleFade)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .55),
+      );
+    }
+
+    final nearMist = Rect.fromCenter(
+      center: ground + const Offset(0, 4),
+      width: width * (.54 + charge * .22),
+      height: width * .095,
+    );
+    canvas.drawOval(
+      nearMist,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFD39A45).withValues(alpha: .16 * fade),
+            const Color(0xFFFFE3A0).withValues(alpha: .07 * fade),
+            Colors.transparent,
+          ],
+        ).createShader(nearMist)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+  }
+
+  void _paintDawnTargetForeground(
+    Canvas canvas,
+    Size size,
+    Offset ground, {
+    required bool ritual,
+  }) {
+    final progress = controller.effectProgress;
+    final entrance = _smoothStep(0, ritual ? .16 : .1, progress);
+    final fade = entrance * (1 - _smoothStep(.84, 1, progress));
+    final width = size.width * (ritual ? .92 : .72);
+    final impact = ritual && controller.skillPulsesApplied == 0
+        ? 0.0
+        : ritual
+        ? (1 - _smoothStep(.18, .86, math.max(0.0, controller.effectAge - 1)))
+        : .55 + .45 * math.sin(controller.animationClock * 8.4).abs();
+
+    final glyphCount = ritual ? 12 : 8;
+    for (var index = 0; index < glyphCount; index++) {
+      final phase =
+          (controller.animationClock * (ritual ? .13 : .18) +
+              index / glyphCount) %
+          1;
+      final side = index.isEven ? -1.0 : 1.0;
+      final lane = index ~/ 2;
+      final x =
+          ground.dx +
+          side * width * (.12 + lane * .055) +
+          math.sin(controller.animationClock * .7 + index) * 5;
+      final y = ground.dy - 18 - phase * (ritual ? 230 : 165);
+      final glyphFade = fade * math.sin(phase * math.pi) * (.48 + impact * .42);
+      _drawDawnGlyph(
+        canvas,
+        Offset(x, y),
+        6.5 + index % 3 * 1.4,
+        glyphFade,
+        index,
+      );
+    }
+
+    final sandCount = ritual ? 28 : 16;
+    for (var index = 0; index < sandCount; index++) {
+      final lane = index % 7;
+      final phase =
+          (controller.animationClock * (.16 + lane * .008) +
+              index / sandCount) %
+          1;
+      final side = index.isEven ? -1.0 : 1.0;
+      final spread = width * (.08 + lane * .045) * (ritual ? 1 : .72);
+      final center = Offset(
+        ground.dx + side * spread + math.sin(index * 1.7 + phase * 5) * 7,
+        ground.dy - 5 - phase * (ritual ? 185 : 104),
+      );
+      final rect = Rect.fromCenter(
+        center: center,
+        width: 3.2 + lane % 3 * 1.1,
+        height: 1.2 + lane % 2 * .5,
+      );
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(index * .71 + phase * 1.2);
+      canvas.translate(-center.dx, -center.dy);
+      canvas.drawOval(
+        rect,
+        Paint()
+          ..color =
+              Color.lerp(
+                const Color(0xFFFFEDBD),
+                const Color(0xFFAE7930),
+                lane / 8,
+              )!.withValues(
+                alpha: fade * math.sin(phase * math.pi) * (.28 + impact * .3),
+              )
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .7),
+      );
+      canvas.restore();
+    }
+
+    if (impact > .01) {
+      final impactRect = Rect.fromCenter(
+        center: ground,
+        width: width * (.32 + (1 - impact) * .52),
+        height: width * (.075 + (1 - impact) * .08),
+      );
+      canvas.drawOval(
+        impactRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = ritual ? 3.2 : 2.1
+          ..shader = LinearGradient(
+            colors: [
+              Colors.transparent,
+              const Color(0xFFFFF0BF).withValues(alpha: .72 * impact * fade),
+              const Color(0xFF75D1CE).withValues(alpha: .22 * impact * fade),
+              Colors.transparent,
+            ],
+          ).createShader(impactRect)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
+      );
+    }
+  }
+
+  void _drawDawnGlyph(
+    Canvas canvas,
+    Offset center,
+    double size,
+    double opacity,
+    int variant,
+  ) {
+    if (opacity <= .001) return;
+    final glyph = Path();
+    if (variant.isEven) {
+      glyph
+        ..moveTo(center.dx - size * .55, center.dy)
+        ..quadraticBezierTo(
+          center.dx,
+          center.dy - size * .62,
+          center.dx + size * .55,
+          center.dy,
+        )
+        ..quadraticBezierTo(
+          center.dx,
+          center.dy + size * .48,
+          center.dx - size * .55,
+          center.dy,
+        )
+        ..moveTo(center.dx, center.dy - size * .55)
+        ..lineTo(center.dx, center.dy + size * .65);
+    } else {
+      glyph
+        ..moveTo(center.dx - size * .5, center.dy - size * .45)
+        ..lineTo(center.dx + size * .36, center.dy - size * .45)
+        ..lineTo(center.dx - size * .18, center.dy + size * .5)
+        ..lineTo(center.dx + size * .5, center.dy + size * .5);
+    }
+    canvas.drawPath(
+      glyph,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.15
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = const Color(0xFFFFE6A0).withValues(alpha: opacity)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .45),
+    );
   }
 
   void _paintHazards(Canvas canvas, Size size, _SceneProjection projection) {
@@ -1288,7 +2501,7 @@ class CivilizationEchoPainter extends CustomPainter {
   void _drawEffectSequence(
     Canvas canvas, {
     required int row,
-    required double framePosition,
+    required double progress,
     required Rect destination,
     required double opacity,
     bool loopLastToFirst = false,
@@ -1296,20 +2509,38 @@ class CivilizationEchoPainter extends CustomPainter {
     final sprite = _spriteAt(effectSprites, row);
     if (sprite == null || opacity <= .001) return;
 
-    final clamped = framePosition.clamp(0.0, 3.0).toDouble();
+    final skillType = CivilizationSkillType.values[row];
+    final skill = controller.run.character.skill(skillType);
+    final visual = controller.run.character.visual(skill.visualId);
+    if (visual == null) return;
+    final lastFrame = visual.frameCount - 1;
+
+    final clamped = (progress * lastFrame)
+        .clamp(0.0, lastFrame.toDouble())
+        .toDouble();
     final first = clamped.floor();
     var second = first + 1;
-    if (second > 3) second = loopLastToFirst ? 0 : 3;
+    if (second > lastFrame) second = loopLastToFirst ? 0 : lastFrame;
     final blend = _smoothStep(0, 1, clamped - first);
 
     final firstSource = _atlasCell(
       sprite,
-      columns: 4,
-      rows: 1,
-      column: first,
-      row: 0,
+      columns: visual.columns,
+      rows: visual.rows,
+      column: first % visual.columns,
+      row: first ~/ visual.columns,
       inset: 1.0,
     );
+    final isDawnVisual = visual.visualId.startsWith('dawn_');
+    final easedBlend = isDawnVisual
+        ? .5 - math.cos(blend * math.pi) * .5
+        : blend;
+    final firstOpacity = isDawnVisual
+        ? math.cos(easedBlend * math.pi * .5)
+        : 1 - easedBlend * .72;
+    final secondOpacity = isDawnVisual
+        ? math.sin(easedBlend * math.pi * .5)
+        : easedBlend;
     canvas.drawImageRect(
       sprite,
       firstSource,
@@ -1317,16 +2548,16 @@ class CivilizationEchoPainter extends CustomPainter {
       Paint()
         ..filterQuality = FilterQuality.high
         ..isAntiAlias = true
-        ..color = Colors.white.withValues(alpha: opacity * (1 - blend * .72)),
+        ..color = Colors.white.withValues(alpha: opacity * firstOpacity),
     );
 
-    if (second == first || blend <= .001) return;
+    if (second == first || easedBlend <= .001) return;
     final secondSource = _atlasCell(
       sprite,
-      columns: 4,
-      rows: 1,
-      column: second,
-      row: 0,
+      columns: visual.columns,
+      rows: visual.rows,
+      column: second % visual.columns,
+      row: second ~/ visual.columns,
       inset: 1.0,
     );
     canvas.drawImageRect(
@@ -1336,7 +2567,7 @@ class CivilizationEchoPainter extends CustomPainter {
       Paint()
         ..filterQuality = FilterQuality.high
         ..isAntiAlias = true
-        ..color = Colors.white.withValues(alpha: opacity * blend),
+        ..color = Colors.white.withValues(alpha: opacity * secondOpacity),
     );
   }
 
@@ -1402,6 +2633,104 @@ class CivilizationEchoPainter extends CustomPainter {
         length: 6 + index % 4,
         angle: angle + progress * 1.2,
         opacity: .5 * opacity,
+      );
+    }
+  }
+
+  void _paintRestorationSandBurst(
+    Canvas canvas, {
+    required Offset ground,
+    required double width,
+    required double age,
+    required int seed,
+  }) {
+    final progress = (age / 1.35).clamp(0.0, 1.0).toDouble();
+    final expansion = _easeOutCubic(progress);
+    final fade = (1 - _smoothStep(.48, 1, progress)).clamp(0.0, 1.0).toDouble();
+    if (fade <= .001) return;
+
+    // 沙塵貼著地面向外展開；後層先走、較明亮的前層稍晚追上，
+    // 讓它看起來像被溫暖氣流推開，而不是一圈均勻的圓點。
+    for (var layer = 0; layer < 3; layer++) {
+      final layerProgress = (progress - layer * .045).clamp(0.0, 1.0);
+      final radius =
+          width * (.22 + _easeOutCubic(layerProgress) * (.5 + layer * .09));
+      final ringRect = Rect.fromCenter(
+        center: ground - Offset(0, 2 + layer * 1.5),
+        width: radius * 2,
+        height: radius * (.28 + layer * .025),
+      );
+      final ringShader = ui.Gradient.radial(
+        ringRect.center,
+        radius,
+        [
+          Colors.transparent,
+          const Color(0xFFFFE3A1).withValues(alpha: .05 * fade),
+          const Color(0xFFD5A754).withValues(alpha: (.2 - layer * .035) * fade),
+          Colors.transparent,
+        ],
+        const [.42, .66, .86, 1],
+      );
+      canvas.drawOval(
+        ringRect,
+        Paint()
+          ..shader = ringShader
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.2 + layer),
+      );
+    }
+
+    for (var index = 0; index < 22; index++) {
+      final signed = index.isEven ? -1.0 : 1.0;
+      final lane = index ~/ 2;
+      final speed = .7 + (lane % 5) * .055;
+      final local = (progress * speed).clamp(0.0, 1.0);
+      final radial = width * (.18 + _easeOutCubic(local) * (.34 + lane * .027));
+      final seededPhase = (seed & 0xFF) * .013 + index * 1.73;
+      final x = ground.dx + signed * radial;
+      final lift = math.sin(local * math.pi) * (9 + lane % 4 * 2.4);
+      final y = ground.dy - 3 - lift + math.sin(seededPhase) * 2.2;
+      final particleFade = fade * math.sin(local * math.pi).clamp(0.0, 1.0);
+      final particleRect = Rect.fromCenter(
+        center: Offset(x, y),
+        width: 3.4 + lane % 3 * 1.1,
+        height: 1.3 + lane % 2 * .55,
+      );
+      canvas.drawOval(
+        particleRect,
+        Paint()
+          ..color = Color.lerp(
+            const Color(0xFFFFEBC1),
+            const Color(0xFFB9873B),
+            (lane % 5) / 5,
+          )!.withValues(alpha: .48 * particleFade)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .65),
+      );
+    }
+
+    // 少量象形文字光片沿著沙環散開，數量克制，避免變成廉價亮片。
+    for (var index = 0; index < 5; index++) {
+      final angle = -math.pi + index * math.pi / 4 + seed * .00007;
+      final radius = width * (.25 + expansion * (.34 + index * .025));
+      final center = Offset(
+        ground.dx + math.cos(angle) * radius,
+        ground.dy - 7 + math.sin(angle).abs() * -9,
+      );
+      final glyphOpacity = fade * math.sin(progress * math.pi).clamp(0.0, 1.0);
+      final glyph = Path()
+        ..moveTo(center.dx - 3, center.dy)
+        ..quadraticBezierTo(center.dx, center.dy - 4, center.dx + 3, center.dy)
+        ..moveTo(center.dx, center.dy - 4)
+        ..lineTo(center.dx, center.dy + 3);
+      canvas.drawPath(
+        glyph,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.1
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(
+            0xFFFFE2A0,
+          ).withValues(alpha: .42 * glyphOpacity)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, .5),
       );
     }
   }

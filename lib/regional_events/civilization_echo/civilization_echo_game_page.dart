@@ -60,7 +60,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _audio = CivilizationEchoAudio();
+    _audio = CivilizationEchoAudio(character: widget.run.character);
     unawaited(_audio.initialize());
     _controller = CivilizationEchoController(
       run: widget.run,
@@ -74,11 +74,20 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   }
 
   Future<void> _loadAssets() async {
+    final actionAssets = CivilizationCharacterAction.values
+        .map(widget.run.character.action)
+        .map((action) => action.assetPath)
+        .toList(growable: false);
+    final effectAssets = CivilizationSkillType.values
+        .map(widget.run.character.skill)
+        .map((skill) => widget.run.character.visual(skill.visualId)?.assetPath)
+        .whereType<String>()
+        .toList(growable: false);
     final assetPaths = <String>[
       CivilizationEchoAssets.forestPanorama,
-      ...CivilizationEchoAssets.sakuraSprites,
+      ...actionAssets,
       ...CivilizationEchoAssets.forestObjectSprites,
-      ...CivilizationEchoAssets.sakuraEffects,
+      ...effectAssets,
       ...CivilizationEchoAssets.forestAnimalSprites,
     ];
     final images = await Future.wait(assetPaths.map(_loadImage));
@@ -93,9 +102,9 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       _background = images[offset++];
       _characterSprites = images
           .skip(offset)
-          .take(CivilizationEchoAssets.sakuraSprites.length)
+          .take(actionAssets.length)
           .toList(growable: false);
-      offset += CivilizationEchoAssets.sakuraSprites.length;
+      offset += actionAssets.length;
       _objectSprites = images
           .skip(offset)
           .take(CivilizationEchoAssets.forestObjectSprites.length)
@@ -103,9 +112,9 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       offset += CivilizationEchoAssets.forestObjectSprites.length;
       _effectSprites = images
           .skip(offset)
-          .take(CivilizationEchoAssets.sakuraEffects.length)
+          .take(effectAssets.length)
           .toList(growable: false);
-      offset += CivilizationEchoAssets.sakuraEffects.length;
+      offset += effectAssets.length;
       _animalSprites = images
           .skip(offset)
           .take(CivilizationEchoAssets.forestAnimalSprites.length)
@@ -549,6 +558,8 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
     final ordinarySkill = widget.run.character.skill(
       CivilizationSkillType.ordinary,
     );
+    final ordinaryUsesTap =
+        ordinarySkill.delivery == CivilizationSkillDelivery.travelingWave;
     final specialSkill = widget.run.character.skill(
       CivilizationSkillType.special,
     );
@@ -608,8 +619,16 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
                 child: _HoldButton(
                   icon: Icons.spa_rounded,
                   label: '普通攻擊',
-                  onStart: _controller.beginOrdinaryPurification,
-                  onEnd: _controller.endOrdinaryPurification,
+                  onStart: ordinaryUsesTap
+                      ? null
+                      : _controller.beginOrdinaryPurification,
+                  onEnd: ordinaryUsesTap
+                      ? null
+                      : _controller.endOrdinaryPurification,
+                  onTap: ordinaryUsesTap
+                      ? _controller.useOrdinaryPurification
+                      : null,
+                  enabled: !ordinaryUsesTap || !_controller.ordinaryWaveActive,
                   size: ordinarySize,
                   accent: true,
                 ),
@@ -1033,63 +1052,78 @@ class _DynamicMovementJoystickState extends State<_DynamicMovementJoystick> {
 class _HoldButton extends StatelessWidget {
   final IconData icon;
   final String label;
-  final VoidCallback onStart;
-  final VoidCallback onEnd;
+  final VoidCallback? onStart;
+  final VoidCallback? onEnd;
+  final VoidCallback? onTap;
   final double size;
   final bool accent;
+  final bool enabled;
 
   const _HoldButton({
     required this.icon,
     required this.label,
-    required this.onStart,
-    required this.onEnd,
+    this.onStart,
+    this.onEnd,
+    this.onTap,
     this.size = 54,
     this.accent = false,
-  });
+    this.enabled = true,
+  }) : assert(
+         (onTap != null && onStart == null && onEnd == null) ||
+             (onTap == null && onStart != null && onEnd != null),
+       );
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (_) => onStart(),
-      onPointerUp: (_) => onEnd(),
-      onPointerCancel: (_) => onEnd(),
-      child: Semantics(
-        button: true,
-        label: label,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: AppColors.backgroundDark.withValues(alpha: .84),
-            border: Border.all(
-              color: accent
-                  ? AppColors.accentPink
-                  : AppColors.primaryBlue.withValues(alpha: .66),
-              width: accent ? 2.5 : 1.5,
-            ),
-            boxShadow: const [
-              BoxShadow(color: AppColors.softShadow, blurRadius: 10),
-            ],
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                color: accent ? AppColors.accentPink : AppColors.titleText,
-                size: size * .38,
-              ),
-              if (size >= 60)
-                Text(
-                  label,
-                  maxLines: 1,
-                  style: const TextStyle(
-                    color: AppColors.bodyText,
-                    fontSize: 8,
-                  ),
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Listener(
+        onPointerDown: enabled && onStart != null ? (_) => onStart!() : null,
+        onPointerUp: enabled && onEnd != null ? (_) => onEnd!() : null,
+        onPointerCancel: enabled && onEnd != null ? (_) => onEnd!() : null,
+        child: Semantics(
+          button: true,
+          label: label,
+          enabled: enabled,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 140),
+            opacity: enabled ? 1 : .58,
+            child: Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.backgroundDark.withValues(alpha: .84),
+                border: Border.all(
+                  color: accent
+                      ? AppColors.accentPink
+                      : AppColors.primaryBlue.withValues(alpha: .66),
+                  width: accent ? 2.5 : 1.5,
                 ),
-            ],
+                boxShadow: const [
+                  BoxShadow(color: AppColors.softShadow, blurRadius: 10),
+                ],
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    color: accent ? AppColors.accentPink : AppColors.titleText,
+                    size: size * .38,
+                  ),
+                  if (size >= 60)
+                    Text(
+                      label,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        color: AppColors.bodyText,
+                        fontSize: 8,
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

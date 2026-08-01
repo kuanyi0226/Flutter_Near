@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
-import 'civilization_echo/civilization_echo_config.dart';
+import 'civilization_echo/civilization_echo_characters.dart';
 import 'civilization_echo/civilization_echo_game_page.dart';
 import 'civilization_echo/civilization_echo_models.dart';
 import 'civilization_echo/civilization_echo_service.dart';
 import '../classes/station.dart';
 import '../materials/app_colors.dart';
+import '../materials/app_data.dart';
 import '../materials/guardian_info.dart';
 import '../materials/inventory_dictionary.dart';
 import 'regional_event_game_page.dart';
@@ -219,8 +220,27 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
       return;
     }
 
+    var selectedCharacterId = AppData.stationUser?.civilizationEchoCharacter;
+    if (selectedCharacterId == null) {
+      selectedCharacterId = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _CivilizationCharacterSelectionDialog(
+          service: _civilizationEchoService,
+        ),
+      );
+      if (selectedCharacterId == null || !mounted) return;
+    }
+    final character = CivilizationEchoCharacterCatalog.tryById(
+      selectedCharacterId,
+    );
+    if (character == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已保存的文明角色資料無效，請重新登入後再試。')));
+      return;
+    }
     final dungeon = _civilizationEchoService.assignedDungeon;
-    final character = CivilizationEchoCatalog.sakuraMiko;
     final materialNames = dungeon.dropTables.values
         .expand((table) => table.entries)
         .map((entry) => InventoryDictionary.get(entry.itemId).nameZh)
@@ -268,6 +288,13 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
                 ),
               ),
               const SizedBox(height: 4),
+              Text(
+                '${character.name} · ${character.subtitle}',
+                style: const TextStyle(
+                  color: Color(0xFFD4B56A),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
               const SizedBox(height: 12),
               Text(
                 dungeon.entryDescription,
@@ -323,6 +350,7 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
       final run = _civilizationEchoService.createRun(
         dateKey: overview.dateKey,
         dailyStatus: _civilizationStatus,
+        selectedCharacterId: character.id,
         dungeon: dungeon,
       );
       final result = await Navigator.of(context).push<CivilizationEchoResult>(
@@ -450,6 +478,317 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _CivilizationCharacterSelectionDialog extends StatefulWidget {
+  final CivilizationEchoService service;
+
+  const _CivilizationCharacterSelectionDialog({required this.service});
+
+  @override
+  State<_CivilizationCharacterSelectionDialog> createState() =>
+      _CivilizationCharacterSelectionDialogState();
+}
+
+class _CivilizationCharacterSelectionDialogState
+    extends State<_CivilizationCharacterSelectionDialog> {
+  String? _selectedId;
+  String? _error;
+  bool _saving = false;
+
+  Future<void> _confirm() async {
+    final selectedId = _selectedId;
+    if (selectedId == null || _saving) return;
+    final character = CivilizationEchoCharacterCatalog.byId(selectedId);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.cardBackground,
+        title: Text('永久選擇「${character.name}」？'),
+        content: const Text(
+          '角色選定後無法更換。請確認這就是你要映射的文明英靈。',
+          style: TextStyle(color: AppColors.bodyText, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('再想一下'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('確認永久選定'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.service.saveCharacterSelection(selectedId);
+      if (!mounted) return;
+      Navigator.pop(context, selectedId);
+    } on RegionalEventException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = '角色資料儲存失敗，請檢查網路後再試。';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final characters = CivilizationEchoCharacterCatalog.all.values.toList(
+      growable: false,
+    );
+    final screen = MediaQuery.sizeOf(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+      backgroundColor: const Color(0xFF171922),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 820,
+          maxHeight: screen.height * .9,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '選擇文明英靈投影',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFFF2E7CF),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '暫不選擇',
+                    onPressed: _saving ? null : () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const Text(
+                '光精靈正在召募能淨化站點周圍、修復星塵風暴影響地區的人。'
+                '它依循不同文明世代傳承的淨化技藝，製作特殊的英靈投影，並映射在玩家身上。',
+                style: TextStyle(
+                  color: AppColors.bodyText,
+                  height: 1.55,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 16),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cardWidth = constraints.maxWidth >= 620
+                      ? (constraints.maxWidth - 12) / 2
+                      : constraints.maxWidth;
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      for (final character in characters)
+                        SizedBox(
+                          width: cardWidth,
+                          child: _CivilizationCharacterChoiceCard(
+                            character: character,
+                            selected: character.id == _selectedId,
+                            onTap: _saving
+                                ? null
+                                : () => setState(
+                                    () => _selectedId = character.id,
+                                  ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFFFF8D82)),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _selectedId == null || _saving ? null : _confirm,
+                icon: _saving
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_awesome_rounded),
+                label: Text(_saving ? '正在保存角色…' : '確認選擇'),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '未選擇時無法確認；寫入成功前不會進入關卡。',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.bodyText, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CivilizationCharacterChoiceCard extends StatelessWidget {
+  final CivilizationCharacterDefinition character;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  const _CivilizationCharacterChoiceCard({
+    required this.character,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ritual = character.action(character.previewAction);
+    return Material(
+      color: selected ? const Color(0xFF25283A) : const Color(0xFF1D202A),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected
+                  ? const Color(0xFFD8B75F)
+                  : const Color(0xFF414553),
+              width: selected ? 2.2 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: 245,
+                child: _CharacterSpritePreview(
+                  assetPath: ritual.assetPath,
+                  columns: ritual.columns,
+                  fallbackColor: character.visualId == 'dawn_priest'
+                      ? const Color(0xFFD8B75F)
+                      : AppColors.accentPink,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      character.name,
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    const Icon(
+                      Icons.check_circle_rounded,
+                      color: Color(0xFFD8B75F),
+                    ),
+                ],
+              ),
+              Text(
+                character.subtitle,
+                style: const TextStyle(
+                  color: Color(0xFF83C9C6),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final skill in character.skills)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    '${skill.name}｜${skill.description}',
+                    style: const TextStyle(
+                      color: AppColors.bodyText,
+                      height: 1.35,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CharacterSpritePreview extends StatelessWidget {
+  final String assetPath;
+  final int columns;
+  final Color fallbackColor;
+
+  const _CharacterSpritePreview({
+    required this.assetPath,
+    required this.columns,
+    required this.fallbackColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.centerLeft,
+          minWidth: constraints.maxWidth * columns,
+          maxWidth: constraints.maxWidth * columns,
+          minHeight: constraints.maxHeight,
+          maxHeight: constraints.maxHeight,
+          child: Image.asset(
+            assetPath,
+            width: constraints.maxWidth * columns,
+            height: constraints.maxHeight,
+            fit: BoxFit.fill,
+            alignment: Alignment.centerLeft,
+            errorBuilder: (_, _, _) => ColoredBox(
+              color: const Color(0xFF11131A),
+              child: Center(
+                child: Icon(
+                  Icons.person_rounded,
+                  size: 96,
+                  color: fallbackColor.withValues(alpha: .72),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
