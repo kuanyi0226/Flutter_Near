@@ -2,17 +2,53 @@ import 'civilization_echo_characters.dart';
 import 'civilization_echo_models.dart';
 
 abstract final class CivilizationEchoAssets {
+  static const String _forestRoot = 'assets/img/civilization_echo/map/forest';
+  static const String _sakuraRoot =
+      'assets/img/civilization_echo/character/sakura';
+
   static const String forestPanorama =
-      'assets/img/regional_events/civilization_echo/'
-      'forest_after_storm_panorama.webp';
-  static const String mikoAtlas =
-      'assets/img/regional_events/civilization_echo/sakura_miko_atlas.webp';
-  static const String objectAtlas =
-      'assets/img/regional_events/civilization_echo/'
-      'forest_objects_atlas.webp';
-  static const String purificationAtlas =
-      'assets/img/regional_events/civilization_echo/'
-      'sakura_purification_vfx.webp';
+      '$_forestRoot/forest_after_storm_panorama.webp';
+
+  /// 各可淨化物件各自一張兩格圖：淨化前、淨化後。
+  /// 順序必須與 [PurifiableObjectType.values] 一致。
+  static const List<String> forestObjectSprites = [
+    '$_forestRoot/objects/leaf_pile.webp',
+    '$_forestRoot/objects/flower_bush.webp',
+    '$_forestRoot/objects/muddy_stone.webp',
+    '$_forestRoot/objects/twig_pile.webp',
+    '$_forestRoot/objects/frost_shrub.webp',
+    '$_forestRoot/objects/tree_stump.webp',
+    '$_forestRoot/objects/fallen_log.webp',
+    '$_forestRoot/objects/small_pond.webp',
+    '$_forestRoot/objects/ancient_root.webp',
+    '$_forestRoot/objects/ancient_core.webp',
+  ];
+
+  /// 神櫻巫女各動作獨立一張圖：待機、行走、普通、特殊、儀式、受擊。
+  static const List<String> sakuraSprites = [
+    '$_sakuraRoot/idle.webp',
+    '$_sakuraRoot/walk.webp',
+    '$_sakuraRoot/ordinary.webp',
+    '$_sakuraRoot/special.webp',
+    '$_sakuraRoot/ritual.webp',
+    '$_sakuraRoot/hit.webp',
+  ];
+
+  /// 神櫻巫女三種淨化特效各自一張四格動畫。
+  static const List<String> sakuraEffects = [
+    '$_sakuraRoot/ordinary_vfx.webp',
+    '$_sakuraRoot/special_vfx.webp',
+    '$_sakuraRoot/ritual_vfx.webp',
+  ];
+
+  /// 森林自然事件動物。順序必須與 EchoNatureEventType.values 一致。
+  static const List<String> forestAnimalSprites = [
+    '$_forestRoot/animals/butterfly.webp',
+    '$_forestRoot/animals/blue_bird.webp',
+    '$_forestRoot/animals/pinecone_squirrel.webp',
+    '$_forestRoot/animals/fox.webp',
+    '$_forestRoot/animals/stag.webp',
+  ];
 
   /// 一般關卡 BGM。
   static const String forestBgm2 = 'bgm/civilization_echo/forest_bgm_2.mp3';

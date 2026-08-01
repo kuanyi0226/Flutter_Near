@@ -10,16 +10,22 @@ import 'civilization_echo_models.dart';
 class CivilizationEchoPainter extends CustomPainter {
   final CivilizationEchoController controller;
   final ui.Image? background;
-  final ui.Image? characterAtlas;
-  final ui.Image? objectAtlas;
-  final ui.Image? effectAtlas;
+  final List<ui.Image?> characterSprites;
+  final List<ui.Image?> objectSprites;
+  final List<ui.Image?> effectSprites;
+  final List<ui.Image?> animalSprites;
+  static final Expando<_SunbeamVisibility> _sunbeamVisibility = Expando();
+  final Map<EchoSunbeamState, _SunbeamGeometry> _sunbeamGeometryCache = {};
+  final Paint _sunbeamMeshPaint = Paint()..isAntiAlias = true;
+  final Paint _sunbeamLandingPaint = Paint()..isAntiAlias = true;
 
   CivilizationEchoPainter({
     required this.controller,
     required this.background,
-    required this.characterAtlas,
-    required this.objectAtlas,
-    required this.effectAtlas,
+    required this.characterSprites,
+    required this.objectSprites,
+    required this.effectSprites,
+    required this.animalSprites,
     required Listenable repaint,
   }) : super(repaint: repaint);
 
@@ -60,8 +66,10 @@ class CivilizationEchoPainter extends CustomPainter {
 
     _paintBackground(canvas, size, projection);
     _paintFarAtmosphere(canvas, size);
+    _paintSunbeams(canvas, size, projection);
     _paintGroundEffects(canvas, size, projection);
     _paintObjects(canvas, size, projection);
+    _paintNatureEvents(canvas, size, projection);
     _paintHazards(canvas, size, projection);
     _paintMiko(canvas, size, projection);
     _paintOrdinaryPurification(canvas, size, projection);
@@ -165,18 +173,204 @@ class CivilizationEchoPainter extends CustomPainter {
     }
   }
 
+  void _paintSunbeams(Canvas canvas, Size size, _SceneProjection projection) {
+    if (_sunbeamGeometryCache.length > controller.sunbeams.length) {
+      final activeSunbeams = controller.sunbeams.toSet();
+      _sunbeamGeometryCache.removeWhere(
+        (sunbeam, _) => !activeSunbeams.contains(sunbeam),
+      );
+    }
+
+    for (final sunbeam in controller.sunbeams) {
+      final groundX = projection.worldToScreenX(sunbeam.x);
+      final beamWidth = (size.width * .15).clamp(54.0, 82.0).toDouble();
+      var geometry = _sunbeamGeometryCache[sunbeam];
+      if (geometry == null ||
+          !geometry.matches(size: size, worldScale: projection.worldScale)) {
+        geometry = _buildSunbeamGeometry(
+          size: size,
+          projection: projection,
+          sunbeam: sunbeam,
+          beamWidth: beamWidth,
+        );
+        _sunbeamGeometryCache[sunbeam] = geometry;
+      }
+
+      final visibility = _sunbeamVisibility[sunbeam] ??= _SunbeamVisibility(
+        lastClock: controller.animationClock,
+      );
+      final frameDelta = (controller.animationClock - visibility.lastClock)
+          .clamp(0.0, 1 / 20)
+          .toDouble();
+      visibility.lastClock = controller.animationClock;
+
+      final fullyOutsideViewport =
+          groundX + geometry.bounds.right < -2 ||
+          groundX + geometry.bounds.left > size.width + 2;
+      if (fullyOutsideViewport) {
+        visibility.reveal = 0;
+        continue;
+      }
+
+      visibility.reveal = math.min(1.0, visibility.reveal + frameDelta / 2.1);
+      final initialReveal = _smoothStep(0, 3.15, sunbeam.elapsed);
+      final reveal = math.min(initialReveal, visibility.reveal);
+      if (reveal <= .001) continue;
+
+      final opacity = _smoothStep(0, .58, reveal);
+      final fadeFilter = opacity >= .999
+          ? null
+          : ColorFilter.mode(
+              Colors.white.withValues(alpha: opacity),
+              BlendMode.modulate,
+            );
+      _sunbeamMeshPaint.colorFilter = fadeFilter;
+      _sunbeamLandingPaint
+        ..shader = geometry.landingShader
+        ..colorFilter = fadeFilter;
+
+      canvas.save();
+      canvas.translate(groundX, 0);
+      final revealBottom = ui.lerpDouble(
+        geometry.topY,
+        geometry.bottomY,
+        _easeOutCubic(reveal),
+      )!;
+      canvas.clipRect(
+        Rect.fromLTRB(
+          geometry.bounds.left - 2,
+          geometry.topY - 2,
+          geometry.bounds.right + 2,
+          revealBottom + 2,
+        ),
+      );
+      canvas.drawVertices(
+        geometry.vertices,
+        BlendMode.srcOver,
+        _sunbeamMeshPaint,
+      );
+      canvas.drawOval(geometry.landingRect, _sunbeamLandingPaint);
+      canvas.restore();
+    }
+  }
+
+  _SunbeamGeometry _buildSunbeamGeometry({
+    required Size size,
+    required _SceneProjection projection,
+    required EchoSunbeamState sunbeam,
+    required double beamWidth,
+  }) {
+    final topY = -size.height * .1;
+    final bottom = Offset(0, projection.groundY + 12);
+    final verticalDistance = bottom.dy - topY;
+    final sourceDelta = (sunbeam.sourceX - sunbeam.x) * projection.worldScale;
+    final top = Offset(
+      sourceDelta - math.tan(sunbeam.fallAngle) * verticalDistance,
+      topY,
+    );
+    final centerMidX =
+        ui.lerpDouble(top.dx, bottom.dx, .5)! +
+        math.sin(sunbeam.phaseOffset) * beamWidth * .06;
+
+    const lateralPositions = <double>[-1, -.72, -.38, 0, .38, .72, 1];
+    const lateralOpacities = <double>[0, .08, .42, 1, .42, .08, 0];
+    const verticalPositions = <double>[0, .16, .42, .7, .9, 1];
+    const verticalOpacities = <double>[.12, .58, 1, .78, .38, 0];
+    final positions = <Offset>[];
+    final colors = <Color>[];
+
+    for (var row = 0; row < verticalPositions.length; row++) {
+      final t = verticalPositions[row];
+      final inverse = 1 - t;
+      final centerX =
+          inverse * inverse * top.dx +
+          2 * inverse * t * centerMidX +
+          t * t * bottom.dx;
+      final y = ui.lerpDouble(top.dy, bottom.dy, t)!;
+      final easedWidth = _smoothStep(0, 1, t);
+      final halfWidth = ui.lerpDouble(
+        beamWidth * .16,
+        beamWidth * .52,
+        easedWidth,
+      )!;
+      for (var column = 0; column < lateralPositions.length; column++) {
+        final alpha = .19 * lateralOpacities[column] * verticalOpacities[row];
+        positions.add(
+          Offset(centerX + lateralPositions[column] * halfWidth, y),
+        );
+        colors.add(const Color(0xFFFFECAA).withValues(alpha: alpha));
+      }
+    }
+
+    final indices = <int>[];
+    final columns = lateralPositions.length;
+    for (var row = 0; row < verticalPositions.length - 1; row++) {
+      for (var column = 0; column < columns - 1; column++) {
+        final topLeft = row * columns + column;
+        final bottomLeft = topLeft + columns;
+        indices.addAll([
+          topLeft,
+          bottomLeft,
+          topLeft + 1,
+          topLeft + 1,
+          bottomLeft,
+          bottomLeft + 1,
+        ]);
+      }
+    }
+
+    final meshLeft = positions.fold<double>(
+      double.infinity,
+      (value, point) => math.min(value, point.dx),
+    );
+    final meshRight = positions.fold<double>(
+      double.negativeInfinity,
+      (value, point) => math.max(value, point.dx),
+    );
+
+    final landingRect = Rect.fromCenter(
+      center: bottom,
+      width: beamWidth * 1.35,
+      height: beamWidth * .28,
+    );
+    final left = math.min(meshLeft, landingRect.left);
+    final right = math.max(meshRight, landingRect.right);
+    return _SunbeamGeometry(
+      size: size,
+      worldScale: projection.worldScale,
+      vertices: ui.Vertices(
+        VertexMode.triangles,
+        positions,
+        colors: colors,
+        indices: indices,
+      ),
+      bounds: Rect.fromLTRB(left, topY, right, bottom.dy),
+      topY: topY,
+      bottomY: bottom.dy,
+      landingRect: landingRect,
+      landingShader: const RadialGradient(
+        colors: [
+          Color.fromRGBO(255, 237, 178, .2),
+          Color.fromRGBO(255, 237, 178, .05),
+          Colors.transparent,
+        ],
+        stops: [0, .48, 1],
+      ).createShader(landingRect),
+    );
+  }
+
   void _paintGroundEffects(
     Canvas canvas,
     Size size,
     _SceneProjection projection,
   ) {
     final effect = controller.effect;
-    if (effectAtlas == null) return;
 
     final playerX = projection.worldToScreenX(controller.playerX);
     final groundY = projection.groundY;
 
-    if (effect == CivilizationEchoEffect.special) {
+    if (effect == CivilizationEchoEffect.special &&
+        _spriteAt(effectSprites, 1) != null) {
       final progress = _easeOutCubic(controller.effectProgress);
       final fade = _oneShotOpacity(
         controller.effectProgress,
@@ -206,7 +400,8 @@ class CivilizationEchoPainter extends CustomPainter {
       );
     }
 
-    if (effect == CivilizationEchoEffect.ritual) {
+    if (effect == CivilizationEchoEffect.ritual &&
+        _spriteAt(effectSprites, 2) != null) {
       final progress = controller.effectProgress;
       final entrance = _smoothStep(0, .2, progress);
       final exit = 1 - _smoothStep(.78, 1, progress);
@@ -294,14 +489,110 @@ class CivilizationEchoPainter extends CustomPainter {
     }
   }
 
+  void _paintNatureEvents(
+    Canvas canvas,
+    Size size,
+    _SceneProjection projection,
+  ) {
+    for (final event in controller.natureEvents) {
+      final sprite = _spriteAt(animalSprites, event.type.index);
+      if (sprite == null) continue;
+      final x = projection.worldToScreenX(event.x);
+      final width = switch (event.type) {
+        EchoNatureEventType.butterfly => 18.0,
+        EchoNatureEventType.blueBird => 25.0,
+        EchoNatureEventType.pineconeSquirrel => 53.0,
+        EchoNatureEventType.fox => 90.0,
+        EchoNatureEventType.stag => 128.0,
+      };
+      if (x < -width * 1.3 || x > size.width + width * 1.3) continue;
+
+      final speed = switch (event.type) {
+        EchoNatureEventType.butterfly => 7.0,
+        EchoNatureEventType.blueBird => 9.0,
+        EchoNatureEventType.pineconeSquirrel => 10.0,
+        EchoNatureEventType.fox => 5.0,
+        EchoNatureEventType.stag => 4.2,
+      };
+      final frame = ((event.elapsed * speed + event.phaseOffset) % 4).floor();
+      final source = _atlasCell(
+        sprite,
+        columns: 4,
+        rows: 1,
+        column: frame,
+        row: 0,
+        inset: .75,
+      );
+
+      final entrance = _smoothStep(0, .22, event.elapsed);
+      final fadeOut = switch (event.type) {
+        EchoNatureEventType.butterfly || EchoNatureEventType.blueBird => 1.0,
+        EchoNatureEventType.pineconeSquirrel =>
+          1 - _smoothStep(4.55, 5.2, event.elapsed),
+        EchoNatureEventType.fox || EchoNatureEventType.stag => 1.0,
+      };
+      final flutter = event.isFlying
+          ? math.sin(event.elapsed * 4.1 + event.phaseOffset) * 5
+          : 0.0;
+
+      final bottom = projection.groundY - event.heightAboveGround + flutter;
+
+      /// 飛行動物靠近畫面頂部時逐漸淡出。
+      ///
+      /// bottom >= 120：完全顯示
+      /// bottom 介於 24～120：逐漸淡出
+      /// bottom <= 24：完全透明
+      final topFade = event.isFlying ? _smoothStep(24, 120, bottom) : 1.0;
+
+      final opacity = entrance * fadeOut * topFade;
+      final destination = event.isFlying
+          ? Rect.fromCenter(
+              center: Offset(x, bottom),
+              width: width,
+              height: width,
+            )
+          : Rect.fromLTWH(x - width * .5, bottom - width, width, width);
+
+      if (!event.isFlying) {
+        final shadow = Rect.fromCenter(
+          center: Offset(x, projection.groundY + 2),
+          width: width * .48,
+          height: width * .075,
+        );
+        canvas.drawOval(
+          shadow,
+          Paint()
+            ..color = Colors.black.withValues(alpha: .16 * opacity)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+        );
+      }
+
+      canvas.save();
+      if (event.direction < 0) {
+        canvas.translate(x * 2, 0);
+        canvas.scale(-1, 1);
+      }
+      canvas.drawImageRect(
+        sprite,
+        source,
+        destination,
+        Paint()
+          ..filterQuality = FilterQuality.high
+          ..isAntiAlias = true
+          ..color = Colors.white.withValues(alpha: opacity),
+      );
+      canvas.restore();
+    }
+  }
+
   void _paintObject(
     Canvas canvas,
     CivilizationObjectState object,
     Offset ground,
     double width,
   ) {
-    final atlas = objectAtlas;
     final index = object.definition.type.index;
+    final sprite = _spriteAt(objectSprites, index);
     final rawProgress = object.progress.clamp(0.0, 1.0).toDouble();
 
     // 物件外觀轉場保留柔順曲線；血條使用真實線性進度。
@@ -321,7 +612,7 @@ class CivilizationEchoPainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
     );
 
-    if (atlas == null) {
+    if (sprite == null) {
       final color = Color.lerp(
         AppColors.bodyText,
         AppColors.accentPink,
@@ -338,24 +629,20 @@ class CivilizationEchoPainter extends CustomPainter {
       return;
     }
 
-    final column = index % 5;
-    final groupRow = index ~/ 5;
-    final beforeRow = groupRow * 2;
-    final afterRow = beforeRow + 1;
     final beforeSource = _atlasCell(
-      atlas,
-      columns: 5,
-      rows: 4,
-      column: column,
-      row: beforeRow,
+      sprite,
+      columns: 2,
+      rows: 1,
+      column: 0,
+      row: 0,
       inset: 1.25,
     );
     final afterSource = _atlasCell(
-      atlas,
-      columns: 5,
-      rows: 4,
-      column: column,
-      row: afterRow,
+      sprite,
+      columns: 2,
+      rows: 1,
+      column: 1,
+      row: 0,
       inset: 1.25,
     );
 
@@ -375,7 +662,7 @@ class CivilizationEchoPainter extends CustomPainter {
 
     if (visualProgress < .999) {
       canvas.drawImageRect(
-        atlas,
+        sprite,
         beforeSource,
         beforeDestination,
         Paint()
@@ -401,7 +688,7 @@ class CivilizationEchoPainter extends CustomPainter {
         ),
       );
       canvas.drawImageRect(
-        atlas,
+        sprite,
         afterSource,
         afterDestination,
         Paint()
@@ -515,7 +802,6 @@ class CivilizationEchoPainter extends CustomPainter {
   }
 
   void _paintMiko(Canvas canvas, Size size, _SceneProjection projection) {
-    final atlas = characterAtlas;
     final foot = Offset(
       projection.worldToScreenX(controller.playerX),
       projection.groundY + 2,
@@ -538,7 +824,35 @@ class CivilizationEchoPainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
     );
 
-    if (atlas == null) {
+    final animation = controller.run.character.animation;
+    var spriteIndex = 0;
+    var sourceColumn = 0;
+    var sourceColumns = 1;
+    var originalFrame = animation.idleFrame;
+    if (controller.effect == CivilizationEchoEffect.hit) {
+      spriteIndex = 5;
+      originalFrame = animation.hitFrame;
+    } else if (controller.effect == CivilizationEchoEffect.ritual) {
+      spriteIndex = 4;
+      originalFrame = animation.ritualFrame;
+    } else if (controller.effect == CivilizationEchoEffect.special) {
+      spriteIndex = 3;
+      originalFrame = animation.specialFrame;
+    } else if (controller.ordinaryHeld) {
+      spriteIndex = 2;
+      originalFrame = animation.ordinaryFrame;
+    } else if (controller.isVisuallyMoving) {
+      spriteIndex = 1;
+      sourceColumns = animation.walkFrames.length;
+      sourceColumn = (controller.walkPhase * sourceColumns)
+          .floor()
+          .clamp(0, sourceColumns - 1)
+          .toInt();
+      originalFrame = animation.walkFrames[sourceColumn];
+    }
+    final sprite = _spriteAt(characterSprites, spriteIndex);
+
+    if (sprite == null) {
       canvas.drawCircle(
         foot - Offset(0, width * 1.06),
         width * .18,
@@ -555,18 +869,15 @@ class CivilizationEchoPainter extends CustomPainter {
       return;
     }
 
-    final animation = controller.run.character.animation;
-    final frame = _characterFrame(animation);
     final source = _atlasCell(
-      atlas,
-      columns: animation.columns,
-      rows: animation.rows,
-      column: frame % animation.columns,
-      row: frame ~/ animation.columns,
+      sprite,
+      columns: sourceColumns,
+      rows: 1,
+      column: sourceColumn,
+      row: 0,
       inset: 1.0,
     );
-    final cellAspect =
-        (atlas.height / animation.rows) / (atlas.width / animation.columns);
+    final cellAspect = sprite.height / (sprite.width / sourceColumns);
     final height = width * cellAspect;
     final breathing = math.sin(controller.animationClock * 1.8) * .0025;
     final visualHeight = height * (1 + breathing);
@@ -574,8 +885,8 @@ class CivilizationEchoPainter extends CustomPainter {
       ground: foot + Offset(0, bob),
       width: width,
       height: visualHeight,
-      anchorX: animation.anchorXFor(frame),
-      anchorY: animation.anchorYFor(frame),
+      anchorX: animation.anchorXFor(originalFrame),
+      anchorY: animation.anchorYFor(originalFrame),
     );
 
     final renderedFacingRight =
@@ -583,9 +894,9 @@ class CivilizationEchoPainter extends CustomPainter {
             controller.effect == CivilizationEchoEffect.ritual
         ? controller.actionFacingRight
         : controller.facingRight;
-    final sourceFacesRight = animation.sourceFacesRightFor(frame);
+    final sourceFacesRight = animation.sourceFacesRightFor(originalFrame);
     final shouldMirror =
-        !animation.isNeutralFacingFrame(frame) &&
+        !animation.isNeutralFacingFrame(originalFrame) &&
         sourceFacesRight != renderedFacingRight;
     final sway = controller.isVisuallyMoving
         ? math.sin(walkPhase * math.pi * 2) * .006 * motion
@@ -604,7 +915,7 @@ class CivilizationEchoPainter extends CustomPainter {
         ? .58 + .42 * math.sin(controller.effectAge * 34).abs()
         : 1.0;
     canvas.drawImageRect(
-      atlas,
+      sprite,
       source,
       destination,
       Paint()
@@ -637,31 +948,13 @@ class CivilizationEchoPainter extends CustomPainter {
     }
   }
 
-  int _characterFrame(CivilizationCharacterAnimationDefinition animation) {
-    if (controller.effect == CivilizationEchoEffect.hit) {
-      return animation.hitFrame;
-    }
-    if (controller.effect == CivilizationEchoEffect.ritual) {
-      return animation.ritualFrame;
-    }
-    if (controller.effect == CivilizationEchoEffect.special) {
-      return animation.specialFrame;
-    }
-    if (controller.ordinaryHeld) return animation.ordinaryFrame;
-    if (!controller.isVisuallyMoving) return animation.idleFrame;
-
-    final sequence = animation.walkFrames;
-    final phase = (controller.walkPhase * sequence.length).floor();
-    return sequence[phase.clamp(0, sequence.length - 1).toInt()];
-  }
-
   void _paintOrdinaryPurification(
     Canvas canvas,
     Size size,
     _SceneProjection projection,
   ) {
     if (controller.effect != CivilizationEchoEffect.ordinary ||
-        effectAtlas == null) {
+        _spriteAt(effectSprites, 0) == null) {
       return;
     }
     final target = controller.activeTarget;
@@ -1000,8 +1293,8 @@ class CivilizationEchoPainter extends CustomPainter {
     required double opacity,
     bool loopLastToFirst = false,
   }) {
-    final atlas = effectAtlas;
-    if (atlas == null || opacity <= .001) return;
+    final sprite = _spriteAt(effectSprites, row);
+    if (sprite == null || opacity <= .001) return;
 
     final clamped = framePosition.clamp(0.0, 3.0).toDouble();
     final first = clamped.floor();
@@ -1010,15 +1303,15 @@ class CivilizationEchoPainter extends CustomPainter {
     final blend = _smoothStep(0, 1, clamped - first);
 
     final firstSource = _atlasCell(
-      atlas,
+      sprite,
       columns: 4,
-      rows: 3,
+      rows: 1,
       column: first,
-      row: row,
+      row: 0,
       inset: 1.0,
     );
     canvas.drawImageRect(
-      atlas,
+      sprite,
       firstSource,
       destination,
       Paint()
@@ -1029,15 +1322,15 @@ class CivilizationEchoPainter extends CustomPainter {
 
     if (second == first || blend <= .001) return;
     final secondSource = _atlasCell(
-      atlas,
+      sprite,
       columns: 4,
-      rows: 3,
+      rows: 1,
       column: second,
-      row: row,
+      row: 0,
       inset: 1.0,
     );
     canvas.drawImageRect(
-      atlas,
+      sprite,
       secondSource,
       destination,
       Paint()
@@ -1195,6 +1488,11 @@ class CivilizationEchoPainter extends CustomPainter {
     );
   }
 
+  static ui.Image? _spriteAt(List<ui.Image?> sprites, int index) {
+    if (index < 0 || index >= sprites.length) return null;
+    return sprites[index];
+  }
+
   static double _objectWorldWidth(PurifiableObjectType type) {
     return switch (type) {
       PurifiableObjectType.leafPile => 43,
@@ -1277,10 +1575,44 @@ class CivilizationEchoPainter extends CustomPainter {
   bool shouldRepaint(covariant CivilizationEchoPainter oldDelegate) {
     return oldDelegate.controller != controller ||
         oldDelegate.background != background ||
-        oldDelegate.characterAtlas != characterAtlas ||
-        oldDelegate.objectAtlas != objectAtlas ||
-        oldDelegate.effectAtlas != effectAtlas;
+        oldDelegate.characterSprites != characterSprites ||
+        oldDelegate.objectSprites != objectSprites ||
+        oldDelegate.effectSprites != effectSprites ||
+        oldDelegate.animalSprites != animalSprites;
   }
+}
+
+class _SunbeamGeometry {
+  final Size size;
+  final double worldScale;
+  final ui.Vertices vertices;
+  final Rect bounds;
+  final double topY;
+  final double bottomY;
+  final Rect landingRect;
+  final ui.Shader landingShader;
+
+  const _SunbeamGeometry({
+    required this.size,
+    required this.worldScale,
+    required this.vertices,
+    required this.bounds,
+    required this.topY,
+    required this.bottomY,
+    required this.landingRect,
+    required this.landingShader,
+  });
+
+  bool matches({required Size size, required double worldScale}) {
+    return this.size == size && (this.worldScale - worldScale).abs() < .0001;
+  }
+}
+
+class _SunbeamVisibility {
+  double reveal = 0;
+  double lastClock;
+
+  _SunbeamVisibility({required this.lastClock});
 }
 
 class _SceneProjection {

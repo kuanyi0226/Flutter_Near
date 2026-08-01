@@ -36,10 +36,59 @@ class EchoHazardState {
   });
 
   EchoHazardPhase get phase {
-    if (elapsed < 1.35) return EchoHazardPhase.warning;
-    if (elapsed < 2.05) return EchoHazardPhase.active;
+    if (elapsed < 2.2) return EchoHazardPhase.warning;
+    if (elapsed < 2.9) return EchoHazardPhase.active;
     return EchoHazardPhase.finished;
   }
+}
+
+enum EchoNatureEventType { butterfly, blueBird, pineconeSquirrel, fox, stag }
+
+class EchoNatureEventState {
+  final EchoNatureEventType type;
+  final double phaseOffset;
+  double x;
+  double heightAboveGround;
+  double direction;
+  double speed;
+  double elapsed;
+  double directionChangeIn;
+
+  EchoNatureEventState({
+    required this.type,
+    required this.x,
+    required this.heightAboveGround,
+    required this.direction,
+    required this.speed,
+    required this.phaseOffset,
+    this.elapsed = 0,
+    this.directionChangeIn = 0,
+  });
+
+  bool get isRare =>
+      type == EchoNatureEventType.fox || type == EchoNatureEventType.stag;
+
+  bool get isFlying =>
+      type == EchoNatureEventType.butterfly ||
+      type == EchoNatureEventType.blueBird;
+}
+
+class EchoSunbeamState {
+  final int milestone;
+  final double sourceX;
+  final double x;
+  final double fallAngle;
+  final double phaseOffset;
+  double elapsed;
+
+  EchoSunbeamState({
+    required this.milestone,
+    required this.sourceX,
+    required this.x,
+    required this.fallAngle,
+    required this.phaseOffset,
+    this.elapsed = 0,
+  });
 }
 
 /// 文明回響的本機遊戲狀態。
@@ -58,6 +107,9 @@ class CivilizationEchoController extends ChangeNotifier {
 
   late math.Random _random;
   final List<EchoHazardState> hazards = [];
+  final List<EchoNatureEventState> natureEvents = [];
+  final List<EchoSunbeamState> sunbeams = [];
+  final Set<int> _triggeredSunbeamMilestones = {};
   List<CivilizationObjectState> objects = [];
 
   double playerX = 120;
@@ -327,6 +379,12 @@ class CivilizationEchoController extends ChangeNotifier {
     specialCooldown = math.max(0.0, specialCooldown - safeDt);
     invulnerability = math.max(0.0, invulnerability - safeDt);
     _ageRestoredObjects(safeDt);
+    _tickNatureEvents(safeDt);
+    for (final sunbeam in sunbeams) {
+      if (sunbeam.elapsed < 3.15) {
+        sunbeam.elapsed = math.min(3.15, sunbeam.elapsed + safeDt);
+      }
+    }
 
     if (effect == CivilizationEchoEffect.ritual && !stageCompleted) {
       _tickGrandRitual();
@@ -349,7 +407,8 @@ class CivilizationEchoController extends ChangeNotifier {
           objects.any(
             (object) =>
                 object.restorationAge.isFinite && object.restorationAge < 1.35,
-          );
+          ) ||
+          natureEvents.any((event) => !event.isRare);
       if (!stageCompletionVisible || hasVisualTail) _emitScene();
       _emitHud(dt: safeDt);
       return;
@@ -471,6 +530,8 @@ class CivilizationEchoController extends ChangeNotifier {
     run.temporaryInventory.addAll(table.roll(seed));
     onCue?.call(CivilizationEchoCue.objectRestored);
     activeTarget = null;
+    _spawnNatureEvents(object);
+    _triggerSunbeamsIfNeeded();
 
     final allRequiredPurified = objects
         .where((value) => value.spawn.required)
@@ -549,6 +610,136 @@ class CivilizationEchoController extends ChangeNotifier {
     hazards.removeWhere((hazard) => hazard.phase == EchoHazardPhase.finished);
   }
 
+  void _spawnNatureEvents(CivilizationObjectState object) {
+    if (_random.nextDouble() < .10) {
+      final type = EchoNatureEventType.values[_random.nextInt(3)];
+      final direction = _random.nextBool() ? 1.0 : -1.0;
+      final speed = switch (type) {
+        EchoNatureEventType.butterfly => 30.0 + _random.nextDouble() * 16,
+        EchoNatureEventType.blueBird => 72.0 + _random.nextDouble() * 28,
+        EchoNatureEventType.pineconeSquirrel =>
+          155.0 + _random.nextDouble() * 38,
+        EchoNatureEventType.fox || EchoNatureEventType.stag => 0.0,
+      };
+      natureEvents.add(
+        EchoNatureEventState(
+          type: type,
+          x: object.spawn.x,
+          heightAboveGround: type == EchoNatureEventType.pineconeSquirrel
+              ? 0
+              : 38 * object.spawn.scale,
+          direction: direction,
+          speed: speed,
+          phaseOffset: _random.nextDouble() * math.pi * 2,
+        ),
+      );
+    }
+
+    if (_random.nextDouble() < .005) {
+      final type = _random.nextBool()
+          ? EchoNatureEventType.fox
+          : EchoNatureEventType.stag;
+      natureEvents.add(
+        EchoNatureEventState(
+          type: type,
+          x: object.spawn.x,
+          heightAboveGround: 0,
+          direction: _random.nextBool() ? 1 : -1,
+          speed: type == EchoNatureEventType.fox
+              ? 34 + _random.nextDouble() * 18
+              : 25 + _random.nextDouble() * 13,
+          phaseOffset: _random.nextDouble() * math.pi * 2,
+          directionChangeIn: 2.4 + _random.nextDouble() * 4.2,
+        ),
+      );
+    }
+  }
+
+  void _tickNatureEvents(double dt) {
+    for (final event in natureEvents) {
+      event.elapsed += dt;
+      switch (event.type) {
+        case EchoNatureEventType.butterfly:
+          event.x +=
+              event.direction * event.speed * dt +
+              math.sin(event.elapsed * 3.1 + event.phaseOffset) * 10 * dt;
+          event.heightAboveGround += (48 + event.elapsed * 8) * dt;
+        case EchoNatureEventType.blueBird:
+          event.x += event.direction * event.speed * dt;
+          event.heightAboveGround += (76 + event.elapsed * 12) * dt;
+        case EchoNatureEventType.pineconeSquirrel:
+          event.x += event.direction * event.speed * dt;
+        case EchoNatureEventType.fox:
+        case EchoNatureEventType.stag:
+          event.directionChangeIn -= dt;
+          if (event.directionChangeIn <= 0) {
+            event.direction = _random.nextBool() ? 1 : -1;
+            event.directionChangeIn = 2.2 + _random.nextDouble() * 4.8;
+          }
+          event.x += event.direction * event.speed * dt;
+          if (event.x <= stage.minPlayerX || event.x >= stage.maxPlayerX) {
+            event.x = event.x
+                .clamp(stage.minPlayerX, stage.maxPlayerX)
+                .toDouble();
+            event.direction *= -1;
+            event.directionChangeIn = 2.4 + _random.nextDouble() * 3.4;
+          }
+      }
+    }
+
+    natureEvents.removeWhere((event) {
+      final outsideHorizontalViewport =
+          event.x < playerX - stage.horizontalPadding - 60 ||
+          event.x > playerX + stage.horizontalPadding + 60;
+      return switch (event.type) {
+        EchoNatureEventType.butterfly || EchoNatureEventType.blueBird =>
+          outsideHorizontalViewport || event.heightAboveGround > 500,
+        EchoNatureEventType.pineconeSquirrel =>
+          event.elapsed >= 5.2 ||
+              event.x < stage.minPlayerX - 180 ||
+              event.x > stage.maxPlayerX + 180,
+        EchoNatureEventType.fox || EchoNatureEventType.stag => false,
+      };
+    });
+  }
+
+  void _triggerSunbeamsIfNeeded() {
+    final requiredObjects = objects
+        .where((object) => object.spawn.required)
+        .toList(growable: false);
+    if (requiredObjects.isEmpty) return;
+    final purifiedCount = requiredObjects
+        .where((object) => object.purified)
+        .length;
+
+    for (var milestone = 1; milestone <= 3; milestone++) {
+      final threshold = (requiredObjects.length * milestone / 4).ceil();
+      if (purifiedCount < threshold ||
+          _triggeredSunbeamMilestones.contains(milestone)) {
+        continue;
+      }
+      _triggeredSunbeamMilestones.add(milestone);
+      const landingRatios = <double>[2.5 / 7, 4 / 7, 5.5 / 7];
+      final centerX = stage.worldWidth * landingRatios[milestone - 1];
+      final rayCount = 2 + _random.nextInt(3);
+      final spacing = math.min(82.0, stage.worldWidth * .03);
+      final fallAngle = -math.pi / 6 + _random.nextDouble() * math.pi / 3;
+      for (var ray = 0; ray < rayCount; ray++) {
+        final offset = (ray - (rayCount - 1) / 2) * spacing;
+        sunbeams.add(
+          EchoSunbeamState(
+            milestone: milestone,
+            sourceX: centerX + offset * .16,
+            x: centerX + offset,
+            fallAngle: fallAngle,
+            phaseOffset: _random.nextDouble() * math.pi * 2,
+            elapsed: -ray * .16,
+          ),
+        );
+      }
+    }
+  }
+
   void _applyHazard(EchoHazardState hazard) {
     stability = math.max(
       0.0,
@@ -565,13 +756,14 @@ class CivilizationEchoController extends ChangeNotifier {
     effectAge = 0;
     invulnerability = 1.2;
 
-    if (hazard.type == EchoHazardType.windGust ||
-        hazard.type == EchoHazardType.leafWhirl) {
-      final direction = playerX < hazard.x ? -1.0 : 1.0;
-      playerX = (playerX + direction * 105)
-          .clamp(stage.minPlayerX, stage.maxPlayerX)
-          .toDouble();
-    }
+    // 不再因危險事件流而擊退角色。
+    // if (hazard.type == EchoHazardType.windGust ||
+    //     hazard.type == EchoHazardType.leafWhirl) {
+    //   final direction = playerX < hazard.x ? -1.0 : 1.0;
+    //   playerX = (playerX + direction * 105)
+    //       .clamp(stage.minPlayerX, stage.maxPlayerX)
+    //       .toDouble();
+    // }
 
     if (stability <= 0) {
       interrupted = true;
@@ -705,6 +897,9 @@ class CivilizationEchoController extends ChangeNotifier {
     facingRight = true;
     actionFacingRight = true;
     hazards.clear();
+    natureEvents.clear();
+    sunbeams.clear();
+    _triggeredSunbeamMilestones.clear();
     stageCompleted = false;
     stageCompletionVisible = false;
     runCompleted = false;

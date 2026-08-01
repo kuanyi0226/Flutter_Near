@@ -37,9 +37,10 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   late final CivilizationEchoAudio _audio;
   Duration _lastElapsed = Duration.zero;
   ui.Image? _background;
-  ui.Image? _characterAtlas;
-  ui.Image? _objectAtlas;
-  ui.Image? _effectAtlas;
+  List<ui.Image?> _characterSprites = const [];
+  List<ui.Image?> _objectSprites = const [];
+  List<ui.Image?> _effectSprites = const [];
+  List<ui.Image?> _animalSprites = const [];
   bool _assetsReady = false;
   bool _showBriefing = true;
   bool _settling = false;
@@ -73,12 +74,14 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   }
 
   Future<void> _loadAssets() async {
-    final images = await Future.wait([
-      _loadImage(CivilizationEchoAssets.forestPanorama),
-      _loadImage(widget.run.character.spriteAtlasAsset),
-      _loadImage(CivilizationEchoAssets.objectAtlas),
-      _loadImage(widget.run.character.effectAtlasAsset),
-    ]);
+    final assetPaths = <String>[
+      CivilizationEchoAssets.forestPanorama,
+      ...CivilizationEchoAssets.sakuraSprites,
+      ...CivilizationEchoAssets.forestObjectSprites,
+      ...CivilizationEchoAssets.sakuraEffects,
+      ...CivilizationEchoAssets.forestAnimalSprites,
+    ];
+    final images = await Future.wait(assetPaths.map(_loadImage));
     if (!mounted) {
       for (final image in images) {
         image?.dispose();
@@ -86,10 +89,27 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       return;
     }
     setState(() {
-      _background = images[0];
-      _characterAtlas = images[1];
-      _objectAtlas = images[2];
-      _effectAtlas = images[3];
+      var offset = 0;
+      _background = images[offset++];
+      _characterSprites = images
+          .skip(offset)
+          .take(CivilizationEchoAssets.sakuraSprites.length)
+          .toList(growable: false);
+      offset += CivilizationEchoAssets.sakuraSprites.length;
+      _objectSprites = images
+          .skip(offset)
+          .take(CivilizationEchoAssets.forestObjectSprites.length)
+          .toList(growable: false);
+      offset += CivilizationEchoAssets.forestObjectSprites.length;
+      _effectSprites = images
+          .skip(offset)
+          .take(CivilizationEchoAssets.sakuraEffects.length)
+          .toList(growable: false);
+      offset += CivilizationEchoAssets.sakuraEffects.length;
+      _animalSprites = images
+          .skip(offset)
+          .take(CivilizationEchoAssets.forestAnimalSprites.length)
+          .toList(growable: false);
       _assetsReady = true;
     });
   }
@@ -142,9 +162,14 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
     _controller.dispose();
     unawaited(_audio.dispose());
     _background?.dispose();
-    _characterAtlas?.dispose();
-    _objectAtlas?.dispose();
-    _effectAtlas?.dispose();
+    for (final image in [
+      ..._characterSprites,
+      ..._objectSprites,
+      ..._effectSprites,
+      ..._animalSprites,
+    ]) {
+      image?.dispose();
+    }
     if (_result == null) widget.run.temporaryInventory.clear();
     super.dispose();
   }
@@ -365,9 +390,10 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
                     painter: CivilizationEchoPainter(
                       controller: _controller,
                       background: _background,
-                      characterAtlas: _characterAtlas,
-                      objectAtlas: _objectAtlas,
-                      effectAtlas: _effectAtlas,
+                      characterSprites: _characterSprites,
+                      objectSprites: _objectSprites,
+                      effectSprites: _effectSprites,
+                      animalSprites: _animalSprites,
                       repaint: _controller.sceneRepaint,
                     ),
                   ),
