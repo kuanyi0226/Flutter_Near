@@ -21,9 +21,11 @@ enum CivilizationEchoEffect { none, ordinary, special, ritual, hit }
 enum EchoHazardPhase { warning, active, finished }
 
 class EchoHazardState {
-  final EchoHazardType type;
+  final EchoHazardType? type;
+  final CivilizationHazardDefinition? definition;
   final double x;
   final double radius;
+  final double direction;
   double elapsed;
   bool applied;
 
@@ -31,15 +33,75 @@ class EchoHazardState {
     required this.type,
     required this.x,
     required this.radius,
+    this.definition,
+    this.direction = 1,
     this.elapsed = 0,
     this.applied = false,
   });
 
+  EchoHazardState.factoryHazard({
+    required CivilizationHazardDefinition definition,
+    required this.x,
+    required this.direction,
+  }) : type = null,
+       definition = definition,
+       radius = definition.radius,
+       elapsed = 0,
+       applied = false;
+
+  double get warningSeconds =>
+      (definition?.warningDuration.inMicroseconds ?? 2200000) /
+      Duration.microsecondsPerSecond;
+
+  double get activeSeconds =>
+      (definition?.activeDuration.inMicroseconds ?? 700000) /
+      Duration.microsecondsPerSecond;
+
+  double get effectiveX {
+    final hazard = definition;
+    if (hazard == null ||
+        hazard.shape != CivilizationHazardShape.movingRectangle ||
+        elapsed <= warningSeconds) {
+      return x;
+    }
+    return x + direction * hazard.movementSpeed * (elapsed - warningSeconds);
+  }
+
   EchoHazardPhase get phase {
-    if (elapsed < 2.2) return EchoHazardPhase.warning;
-    if (elapsed < 2.9) return EchoHazardPhase.active;
+    if (elapsed < warningSeconds) return EchoHazardPhase.warning;
+    if (elapsed < warningSeconds + activeSeconds) {
+      return EchoHazardPhase.active;
+    }
     return EchoHazardPhase.finished;
   }
+}
+
+class CivilizationRecoveryEventState {
+  final CivilizationRecoveryEventDefinition definition;
+  final String? sourceSpawnId;
+  final double phaseOffset;
+  double worldX;
+  double direction;
+  double elapsed;
+  double movementTargetX;
+  double movementSpeed;
+  double movementPauseRemaining;
+
+  CivilizationRecoveryEventState({
+    required this.definition,
+    required this.worldX,
+    required this.sourceSpawnId,
+    required this.direction,
+    required this.phaseOffset,
+    double? movementTargetX,
+    this.movementSpeed = 0,
+    this.movementPauseRemaining = 0,
+    this.elapsed = 0,
+  }) : movementTargetX = movementTargetX ?? worldX;
+
+  bool get finished =>
+      !definition.persistent &&
+      elapsed >= definition.duration.inMilliseconds / 1000;
 }
 
 enum EchoNatureEventType { butterfly, blueBird, pineconeSquirrel, fox, stag }
@@ -109,7 +171,10 @@ class CivilizationEchoController extends ChangeNotifier {
   final List<EchoHazardState> hazards = [];
   final List<EchoNatureEventState> natureEvents = [];
   final List<EchoSunbeamState> sunbeams = [];
+  final List<CivilizationRecoveryEventState> recoveryEventStates = [];
   final Set<int> _triggeredSunbeamMilestones = {};
+  final Set<String> _triggeredRecoveryEventIds = {};
+  final Set<int> triggeredBossPhases = {};
   List<CivilizationObjectState> objects = [];
 
   double playerX = 120;
@@ -130,6 +195,8 @@ class CivilizationEchoController extends ChangeNotifier {
   double _hazardCountdown = 4.8;
   double _hudAccumulator = 0;
   double _stageCompletionDelay = 0;
+  double _recoveryMessageRemaining = 0;
+  String? _recoveryMessage;
   bool _disposed = false;
   int ritualWavesApplied = 0;
   int skillPulsesApplied = 0;
@@ -158,6 +225,13 @@ class CivilizationEchoController extends ChangeNotifier {
 
   CivilizationStageDefinition get stage => run.stage;
   double get worldWidth => stage.worldWidth;
+  bool get isFactory => run.dungeon.sceneKind == CivilizationSceneKind.factory;
+  String? get recoveryMessage =>
+      _recoveryMessageRemaining > 0 ? _recoveryMessage : null;
+
+  bool hasSceneEffect(String id) => recoveryEventStates.any(
+    (state) => state.definition.sceneEffectId == id && !state.finished,
+  );
 
   CivilizationSkillDefinition get grandRitualSkill =>
       run.character.skill(CivilizationSkillType.grandRitual);
@@ -220,6 +294,17 @@ class CivilizationEchoController extends ChangeNotifier {
 
   bool isObjectUnlocked(CivilizationObjectState target) {
     if (!stage.finalStage) return true;
+    final bossSpawnId = stage.bossSpawnId;
+    if (bossSpawnId != null) {
+      if (target.spawn.spawnId != bossSpawnId) return true;
+      return objects
+          .where(
+            (object) =>
+                object.spawn.required && object.spawn.spawnId != bossSpawnId,
+          )
+          .every((object) => object.purified);
+    }
+    if (!stage.sequentialUnlock) return true;
     for (final object in objects) {
       if (identical(object, target)) return true;
       if (object.spawn.required && !object.purified) return false;
@@ -580,6 +665,7 @@ class CivilizationEchoController extends ChangeNotifier {
     invulnerability = math.max(0.0, invulnerability - safeDt);
     _ageRestoredObjects(safeDt);
     _tickNatureEvents(safeDt);
+    _tickRecoveryEvents(safeDt);
     for (final sunbeam in sunbeams) {
       if (sunbeam.elapsed < 3.15) {
         sunbeam.elapsed = math.min(3.15, sunbeam.elapsed + safeDt);
@@ -647,7 +733,7 @@ class CivilizationEchoController extends ChangeNotifier {
 
     final targetVelocity = actionLocksMovement
         ? 0.0
-        : movement * run.character.moveSpeed;
+        : movement * run.character.moveSpeed * _temporaryMoveMultiplier;
     final changingDirection =
         targetVelocity.abs() > .01 &&
         playerVelocity.abs() > .01 &&
@@ -674,6 +760,21 @@ class CivilizationEchoController extends ChangeNotifier {
       targetVelocity.abs() < .01 ? 12 : 8,
       dt,
     );
+  }
+
+  double get _temporaryMoveMultiplier {
+    var multiplier = 1.0;
+    for (final hazard in hazards) {
+      final definition = hazard.definition;
+      if (definition == null ||
+          definition.temporaryMoveMultiplier >= 1 ||
+          hazard.phase != EchoHazardPhase.active ||
+          !_hazardContainsPlayer(hazard)) {
+        continue;
+      }
+      multiplier = math.min(multiplier, definition.temporaryMoveMultiplier);
+    }
+    return multiplier;
   }
 
   bool get _movementLocked {
@@ -787,6 +888,7 @@ class CivilizationEchoController extends ChangeNotifier {
       0.0,
       object.pollutionRemaining - amount,
     );
+    _checkBossPhases(object);
 
     final cleaned = previous - object.pollutionRemaining;
     if (cleaned > 0 && generateRitualCharge) {
@@ -812,8 +914,12 @@ class CivilizationEchoController extends ChangeNotifier {
     run.temporaryInventory.addAll(table.roll(seed));
     onCue?.call(CivilizationEchoCue.objectRestored);
     if (identical(activeTarget, object)) activeTarget = null;
-    _spawnNatureEvents(object);
-    _triggerSunbeamsIfNeeded();
+    if (isFactory) {
+      _triggerFactoryRecoveryEvents(object);
+    } else {
+      _spawnNatureEvents(object);
+      _triggerSunbeamsIfNeeded();
+    }
 
     final allRequiredPurified = objects
         .where((value) => value.spawn.required)
@@ -832,6 +938,7 @@ class CivilizationEchoController extends ChangeNotifier {
     stageCompletionVisible = false;
     movement = 0;
     playerVelocity = 0;
+    hazards.clear();
     _interruptOrdinaryCast(cancelWave: true);
     if (stage.finalStage) {
       run.completed = true;
@@ -858,6 +965,10 @@ class CivilizationEchoController extends ChangeNotifier {
 
   void _tickHazards(double dt) {
     _hazardCountdown -= dt;
+    if (isFactory) {
+      _tickFactoryHazards(dt);
+      return;
+    }
     if (_hazardCountdown <= 0 && stage.hazards.isNotEmpty) {
       final type = stage.hazards[_random.nextInt(stage.hazards.length)];
       final offset = (_random.nextDouble() * 420) - 210;
@@ -883,6 +994,290 @@ class CivilizationEchoController extends ChangeNotifier {
       }
     }
     hazards.removeWhere((hazard) => hazard.phase == EchoHazardPhase.finished);
+  }
+
+  void _tickFactoryHazards(double dt) {
+    final bossSpawnId = stage.bossSpawnId;
+    if (bossSpawnId != null) {
+      final boss = objects.cast<CivilizationObjectState?>().firstWhere(
+        (object) => object?.spawn.spawnId == bossSpawnId,
+        orElse: () => null,
+      );
+      if (boss != null && !isObjectUnlocked(boss)) {
+        hazards.clear();
+        _hazardCountdown = 1;
+        return;
+      }
+    }
+    if (_hazardCountdown <= 0 && stage.hazardIds.isNotEmpty) {
+      final candidates = stage.hazardIds
+          .map(run.dungeon.hazardFor)
+          .where(
+            (definition) =>
+                definition.repeatable ||
+                !_triggeredRecoveryEventIds.contains('hazard:${definition.id}'),
+          )
+          .toList(growable: false);
+      if (candidates.isNotEmpty) {
+        final definition = candidates[_random.nextInt(candidates.length)];
+        final boss = stage.bossSpawnId == null
+            ? null
+            : objects.cast<CivilizationObjectState?>().firstWhere(
+                (object) => object?.spawn.spawnId == stage.bossSpawnId,
+                orElse: () => null,
+              );
+        final x = definition.centeredOnBoss && boss != null
+            ? boss.spawn.x
+            : (playerX + _random.nextDouble() * 420 - 210)
+                  .clamp(stage.minPlayerX, stage.maxPlayerX)
+                  .toDouble();
+        hazards.add(
+          EchoHazardState.factoryHazard(
+            definition: definition,
+            x: x,
+            direction: _random.nextBool() ? 1 : -1,
+          ),
+        );
+        if (!definition.repeatable) {
+          _triggeredRecoveryEventIds.add('hazard:${definition.id}');
+        }
+        onCue?.call(CivilizationEchoCue.hazardWarning);
+      }
+      _hazardCountdown = stage.finalStage
+          ? 4.4 + _random.nextDouble() * 2.2
+          : 5.2 + _random.nextDouble() * 3.0;
+    }
+
+    for (final hazard in hazards) {
+      hazard.elapsed += dt;
+      if (hazard.phase != EchoHazardPhase.active ||
+          hazard.applied ||
+          invulnerability > 0) {
+        continue;
+      }
+      hazard.applied = true;
+      if (_hazardContainsPlayer(hazard)) _applyHazard(hazard);
+    }
+    hazards.removeWhere((hazard) => hazard.phase == EchoHazardPhase.finished);
+  }
+
+  bool _hazardContainsPlayer(EchoHazardState hazard) {
+    final definition = hazard.definition;
+    if (definition == null) {
+      return (hazard.x - playerX).abs() <= hazard.radius;
+    }
+    final distance = (hazard.effectiveX - playerX).abs();
+    return switch (definition.shape) {
+      CivilizationHazardShape.multipleCircles =>
+        distance <= definition.radius ||
+            (distance - definition.radius * 1.7).abs() <= definition.radius,
+      CivilizationHazardShape.ring => distance <= definition.radius,
+      CivilizationHazardShape.circle => distance <= definition.radius,
+      CivilizationHazardShape.rectangle ||
+      CivilizationHazardShape.line ||
+      CivilizationHazardShape.movingRectangle =>
+        distance <= math.max(definition.radius, definition.width * .5),
+    };
+  }
+
+  void _triggerFactoryRecoveryEvents(CivilizationObjectState sourceObject) {
+    final stageEvents = stage.recoveryEventIds
+        .map((id) => run.dungeon.recoveryEvents[id])
+        .whereType<CivilizationRecoveryEventDefinition>()
+        .toList(growable: false);
+
+    final milestoneObjects = stage.milestoneSpawnIds.isEmpty
+        ? objects
+              .where((object) => object.spawn.required)
+              .toList(growable: false)
+        : objects
+              .where(
+                (object) =>
+                    stage.milestoneSpawnIds.contains(object.spawn.spawnId),
+              )
+              .toList(growable: false);
+    final purifiedCount = milestoneObjects
+        .where((object) => object.purified)
+        .length;
+    for (final event in stageEvents.where(
+      (event) => event.trigger == CivilizationRecoveryTrigger.progressMilestone,
+    )) {
+      final milestone = event.milestone ?? 0;
+      final threshold = (milestoneObjects.length * milestone / 4).ceil();
+      if (milestone > 0 && purifiedCount >= threshold) {
+        _activateRecoveryEvent(event, sourceObject: sourceObject);
+      }
+    }
+
+    final rare = stageEvents
+        .where(
+          (event) =>
+              event.trigger ==
+                  CivilizationRecoveryTrigger.purifiedObjectChance &&
+              event.rarity == CivilizationRecoveryRarity.rare &&
+              !_triggeredRecoveryEventIds.contains(event.id),
+        )
+        .toList(growable: false);
+    final common = stageEvents
+        .where(
+          (event) =>
+              event.trigger ==
+                  CivilizationRecoveryTrigger.purifiedObjectChance &&
+              event.rarity == CivilizationRecoveryRarity.common &&
+              !_triggeredRecoveryEventIds.contains(event.id),
+        )
+        .toList(growable: false);
+    final roll = _random.nextDouble();
+    final rareChance = rare.isEmpty ? 0.0 : rare.first.probability;
+    final commonChance = common.isEmpty ? 0.0 : common.first.probability;
+    if (rare.isNotEmpty && roll < rareChance) {
+      _activateRecoveryEvent(
+        rare[_random.nextInt(rare.length)],
+        sourceObject: sourceObject,
+      );
+    } else if (common.isNotEmpty && roll < rareChance + commonChance) {
+      _activateRecoveryEvent(
+        common[_random.nextInt(common.length)],
+        sourceObject: sourceObject,
+      );
+    }
+  }
+
+  void _activateRecoveryEvent(
+    CivilizationRecoveryEventDefinition event, {
+    required CivilizationObjectState sourceObject,
+  }) {
+    if (!event.repeatable && !_triggeredRecoveryEventIds.add(event.id)) return;
+    final milestone = event.milestone;
+    final worldX = milestone == null
+        ? sourceObject.spawn.x
+        : stage.worldWidth *
+              switch (milestone) {
+                1 => .25,
+                2 => .50,
+                _ => .75,
+              };
+    final fartherSideDirection = sourceObject.spawn.x < stage.worldWidth * .5
+        ? -1.0
+        : 1.0;
+    final isRoamingFactoryEvent = switch (event.sceneEffectId) {
+      'factory_maintenance_robot' ||
+      'factory_floor_sweeper' ||
+      'factory_cat_passing' => true,
+      _ => false,
+    };
+    final initialDirection = isRoamingFactoryEvent
+        ? (_random.nextBool() ? 1.0 : -1.0)
+        : fartherSideDirection;
+    final initialX = isRoamingFactoryEvent
+        ? (worldX - initialDirection * (105 + _random.nextDouble() * 45))
+              .clamp(36.0, stage.worldWidth - 36.0)
+              .toDouble()
+        : worldX;
+    final targetDistance = 95 + _random.nextDouble() * 85;
+    final movementTargetX = (worldX + initialDirection * targetDistance)
+        .clamp(36.0, stage.worldWidth - 36.0)
+        .toDouble();
+    final movementSpeed = switch (event.sceneEffectId) {
+      'factory_maintenance_robot' => 42.0 + _random.nextDouble() * 12,
+      'factory_floor_sweeper' => 34.0 + _random.nextDouble() * 10,
+      'factory_cat_passing' => 48.0 + _random.nextDouble() * 18,
+      _ => 0.0,
+    };
+    recoveryEventStates.add(
+      CivilizationRecoveryEventState(
+        definition: event,
+        worldX: initialX,
+        sourceSpawnId: sourceObject.spawn.spawnId,
+        direction: initialDirection,
+        phaseOffset: _random.nextDouble(),
+        movementTargetX: movementTargetX,
+        movementSpeed: movementSpeed,
+      ),
+    );
+    _recoveryMessage = event.message;
+    _recoveryMessageRemaining = event.rarity == CivilizationRecoveryRarity.rare
+        ? 5
+        : 3.8;
+    _emitState();
+  }
+
+  void _tickRecoveryEvents(double dt) {
+    if (recoveryEventStates.isEmpty && _recoveryMessageRemaining <= 0) return;
+    for (final state in recoveryEventStates) {
+      state.elapsed += dt;
+      _tickFactoryRoamingRecoveryEvent(state, dt);
+    }
+    recoveryEventStates.removeWhere((state) => state.finished);
+    if (_recoveryMessageRemaining > 0) {
+      _recoveryMessageRemaining = math.max(0, _recoveryMessageRemaining - dt);
+      if (_recoveryMessageRemaining == 0) _emitState();
+    }
+  }
+
+  void _tickFactoryRoamingRecoveryEvent(
+    CivilizationRecoveryEventState state,
+    double dt,
+  ) {
+    if (state.movementSpeed <= 0) return;
+
+    if (state.movementPauseRemaining > 0) {
+      state.movementPauseRemaining = math.max(
+        0,
+        state.movementPauseRemaining - dt,
+      );
+      return;
+    }
+
+    final delta = state.movementTargetX - state.worldX;
+    if (delta.abs() <= 3) {
+      state.movementPauseRemaining = switch (state.definition.sceneEffectId) {
+        'factory_cat_passing' => .18 + _random.nextDouble() * .55,
+        'factory_maintenance_robot' => .45 + _random.nextDouble() * 1.15,
+        'factory_floor_sweeper' => .25 + _random.nextDouble() * .75,
+        _ => 0.0,
+      };
+      final roamRadius = switch (state.definition.sceneEffectId) {
+        'factory_cat_passing' => 150.0,
+        'factory_maintenance_robot' => 125.0,
+        'factory_floor_sweeper' => 165.0,
+        _ => 100.0,
+      };
+      final sourceX = _sourceObjectX(state.sourceSpawnId) ?? state.worldX;
+      var nextX = (sourceX + (_random.nextDouble() * 2 - 1) * roamRadius)
+          .clamp(36.0, stage.worldWidth - 36.0)
+          .toDouble();
+      if ((nextX - state.worldX).abs() < 42) {
+        nextX = (state.worldX + state.direction * 70)
+            .clamp(36.0, stage.worldWidth - 36.0)
+            .toDouble();
+      }
+      state.movementTargetX = nextX;
+      return;
+    }
+
+    state.direction = delta.isNegative ? -1.0 : 1.0;
+    final step = math.min(delta.abs(), state.movementSpeed * dt);
+    state.worldX += state.direction * step;
+  }
+
+  double? _sourceObjectX(String? spawnId) {
+    if (spawnId == null) return null;
+    for (final object in objects) {
+      if (object.spawn.spawnId == spawnId) return object.spawn.x;
+    }
+    return null;
+  }
+
+  void _checkBossPhases(CivilizationObjectState object) {
+    final boss = run.dungeon.bosses[object.definition.id];
+    if (boss == null) return;
+    final ratio = object.pollutionRemaining / object.definition.pollution;
+    for (final phase in boss.phases) {
+      if (ratio <= phase.remainingPollutionRatio) {
+        triggeredBossPhases.add(phase.phase);
+      }
+    }
   }
 
   void _spawnNatureEvents(CivilizationObjectState object) {
@@ -1018,7 +1413,9 @@ class CivilizationEchoController extends ChangeNotifier {
   void _applyHazard(EchoHazardState hazard) {
     stability = math.max(
       0.0,
-      stability - RegionalEventLimits.civilizationEchoHazardDamage,
+      stability -
+          (hazard.definition?.stabilityLoss ??
+              RegionalEventLimits.civilizationEchoHazardDamage),
     );
     if (effect == CivilizationEchoEffect.ritual) {
       _refundChargedRitualIfNeeded();
@@ -1169,7 +1566,12 @@ class CivilizationEchoController extends ChangeNotifier {
     hazards.clear();
     natureEvents.clear();
     sunbeams.clear();
+    recoveryEventStates.clear();
     _triggeredSunbeamMilestones.clear();
+    _triggeredRecoveryEventIds.clear();
+    triggeredBossPhases.clear();
+    _recoveryMessage = null;
+    _recoveryMessageRemaining = 0;
     stageCompleted = false;
     stageCompletionVisible = false;
     runCompleted = false;
@@ -1183,9 +1585,21 @@ class CivilizationEchoController extends ChangeNotifier {
       restorationProgress = 1;
       return;
     }
-    restorationProgress =
-        objects.fold<double>(0, (sum, object) => sum + object.progress) /
-        objects.length;
+    if (isFactory) {
+      final total = objects.fold<double>(
+        0,
+        (sum, object) => sum + object.definition.pollution,
+      );
+      final remaining = objects.fold<double>(
+        0,
+        (sum, object) => sum + object.pollutionRemaining,
+      );
+      restorationProgress = total <= 0 ? 1 : 1 - remaining / total;
+    } else {
+      restorationProgress =
+          objects.fold<double>(0, (sum, object) => sum + object.progress) /
+          objects.length;
+    }
   }
 
   void _ageRestoredObjects(double dt) {

@@ -9,7 +9,6 @@ import '../../materials/inventory_dictionary.dart';
 import '../regional_event_service.dart';
 import '../../widgets/bgm_player.dart';
 import 'civilization_echo_audio.dart';
-import 'civilization_echo_config.dart';
 import 'civilization_echo_controller.dart';
 import 'civilization_echo_models.dart';
 import 'civilization_echo_painter.dart';
@@ -41,7 +40,9 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   List<ui.Image?> _objectSprites = const [];
   List<ui.Image?> _effectSprites = const [];
   List<ui.Image?> _animalSprites = const [];
+  Map<String, ui.Image?> _sceneEffectSprites = const {};
   bool _assetsReady = false;
+  int _stageAssetLoadToken = 0;
   bool _showBriefing = true;
   bool _settling = false;
   bool _allowPop = false;
@@ -52,8 +53,8 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
     final isFinalStage =
         widget.run.stageIndex == widget.run.dungeon.stages.length - 1;
     return isFinalStage
-        ? CivilizationEchoAssets.forestBgm2
-        : CivilizationEchoAssets.forestBgm1;
+        ? widget.run.dungeon.finalBgmAsset
+        : widget.run.dungeon.normalBgmAsset;
   }
 
   @override
@@ -83,12 +84,11 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
         .map((skill) => widget.run.character.visual(skill.visualId)?.assetPath)
         .whereType<String>()
         .toList(growable: false);
+    final animalAssets = widget.run.dungeon.natureEventSpriteAssets;
     final assetPaths = <String>[
-      CivilizationEchoAssets.forestPanorama,
       ...actionAssets,
-      ...CivilizationEchoAssets.forestObjectSprites,
       ...effectAssets,
-      ...CivilizationEchoAssets.forestAnimalSprites,
+      ...animalAssets,
     ];
     final images = await Future.wait(assetPaths.map(_loadImage));
     if (!mounted) {
@@ -97,28 +97,94 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       }
       return;
     }
+    var offset = 0;
+    _characterSprites = images
+        .skip(offset)
+        .take(actionAssets.length)
+        .toList(growable: false);
+    offset += actionAssets.length;
+    _effectSprites = images
+        .skip(offset)
+        .take(effectAssets.length)
+        .toList(growable: false);
+    offset += effectAssets.length;
+    _animalSprites = images
+        .skip(offset)
+        .take(animalAssets.length)
+        .toList(growable: false);
+    await _loadStageAssets();
+  }
+
+  Future<void> _loadStageAssets() async {
+    final token = ++_stageAssetLoadToken;
+    if (mounted && _assetsReady) setState(() => _assetsReady = false);
+
+    final stage = widget.run.stage;
+    final types = _controller.objects
+        .map((object) => object.definition.type)
+        .toSet()
+        .toList(growable: false);
+    final spritePaths = <String>[];
+    final loadedTypes = <PurifiableObjectType>[];
+    for (final type in types) {
+      final path = widget.run.dungeon.objectSpriteFor(type);
+      if (path == null) continue;
+      loadedTypes.add(type);
+      spritePaths.add(path);
+    }
+    final sceneVisualIds = <String>{
+      for (final eventId in stage.recoveryEventIds)
+        if (widget.run.dungeon.recoveryEvents[eventId] case final event?)
+          event.sceneEffectId,
+      for (final hazardId in stage.hazardIds)
+        widget.run.dungeon.hazardFor(hazardId).visualId,
+    };
+    final loadedSceneVisualIds = <String>[];
+    final sceneSpritePaths = <String>[];
+    for (final visualId in sceneVisualIds) {
+      final path = widget.run.dungeon.sceneEffectSpriteFor(visualId);
+      if (path == null) continue;
+      loadedSceneVisualIds.add(visualId);
+      sceneSpritePaths.add(path);
+    }
+    final paths = <String>[
+      widget.run.dungeon.backgroundFor(stage),
+      ...spritePaths,
+      ...sceneSpritePaths,
+    ];
+    final images = await Future.wait(paths.map(_loadImage));
+    if (!mounted || token != _stageAssetLoadToken) {
+      for (final image in images) {
+        image?.dispose();
+      }
+      return;
+    }
+
+    _background?.dispose();
+    for (final image in _objectSprites) {
+      image?.dispose();
+    }
+    for (final image in _sceneEffectSprites.values) {
+      image?.dispose();
+    }
+    final objectSprites = List<ui.Image?>.filled(
+      PurifiableObjectType.values.length,
+      null,
+      growable: false,
+    );
+    for (var index = 0; index < loadedTypes.length; index++) {
+      objectSprites[loadedTypes[index].index] = images[index + 1];
+    }
+    final sceneEffectSprites = <String, ui.Image?>{};
+    final sceneOffset = 1 + loadedTypes.length;
+    for (var index = 0; index < loadedSceneVisualIds.length; index++) {
+      sceneEffectSprites[loadedSceneVisualIds[index]] =
+          images[sceneOffset + index];
+    }
     setState(() {
-      var offset = 0;
-      _background = images[offset++];
-      _characterSprites = images
-          .skip(offset)
-          .take(actionAssets.length)
-          .toList(growable: false);
-      offset += actionAssets.length;
-      _objectSprites = images
-          .skip(offset)
-          .take(CivilizationEchoAssets.forestObjectSprites.length)
-          .toList(growable: false);
-      offset += CivilizationEchoAssets.forestObjectSprites.length;
-      _effectSprites = images
-          .skip(offset)
-          .take(effectAssets.length)
-          .toList(growable: false);
-      offset += effectAssets.length;
-      _animalSprites = images
-          .skip(offset)
-          .take(CivilizationEchoAssets.forestAnimalSprites.length)
-          .toList(growable: false);
+      _background = images.first;
+      _objectSprites = objectSprites;
+      _sceneEffectSprites = Map.unmodifiable(sceneEffectSprites);
       _assetsReady = true;
     });
   }
@@ -176,6 +242,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       ..._objectSprites,
       ..._effectSprites,
       ..._animalSprites,
+      ..._sceneEffectSprites.values,
     ]) {
       image?.dispose();
     }
@@ -239,6 +306,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       _showBriefing = true;
       _settlementError = null;
     });
+    unawaited(_loadStageAssets());
   }
 
   Future<void> _showBag() {
@@ -366,6 +434,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
     if (_result != null) {
       return _CivilizationResultView(
         result: _result!,
+        title: widget.run.dungeon.resultTitle,
         onDone: () => Navigator.pop(context, _result),
       );
     }
@@ -403,6 +472,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
                       objectSprites: _objectSprites,
                       effectSprites: _effectSprites,
                       animalSprites: _animalSprites,
+                      sceneEffectSprites: _sceneEffectSprites,
                       repaint: _controller.sceneRepaint,
                     ),
                   ),
@@ -441,10 +511,15 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
           _StageCompleteOverlay(
             finalStage: _controller.runCompleted,
             text: _controller.stage.completionText,
+            stageTitle: widget.run.dungeon.stageCompleteTitle,
+            finalTitle: widget.run.dungeon.finalCompleteTitle,
+            nextStageLabel: widget.run.dungeon.nextStageLabel,
             settling: _settling,
             error: _settlementError,
             onContinue: _controller.runCompleted ? _settle : _nextStage,
           ),
+        if (_controller.recoveryMessage case final message?)
+          _RecoveryEventToast(message: message),
       ],
     );
   }
@@ -618,7 +693,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
                 bottom: bottom,
                 child: _HoldButton(
                   icon: Icons.spa_rounded,
-                  label: '普通攻擊',
+                  label: ordinarySkill.name,
                   onStart: ordinaryUsesTap
                       ? null
                       : _controller.beginOrdinaryPurification,
@@ -695,11 +770,6 @@ class _StageBriefing extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.local_florist_rounded,
-                  color: AppColors.accentPink,
-                  size: 36,
-                ),
                 const SizedBox(height: 12),
                 Text(
                   stage.name,
@@ -717,18 +787,11 @@ class _StageBriefing extends StatelessWidget {
                     height: 1.55,
                   ),
                 ),
-                const SizedBox(height: 16),
-                const Text(
-                  '按住左半側呼出搖桿　·　使用右下技能　·　留意危險前兆',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.primaryBlue, fontSize: 12),
-                ),
                 const SizedBox(height: 20),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
                     onPressed: onStart,
-                    icon: const Icon(Icons.air_rounded),
                     label: const Text('進入'),
                   ),
                 ),
@@ -793,12 +856,54 @@ class _InterruptionOverlay extends StatelessWidget {
   }
 }
 
+class _RecoveryEventToast extends StatelessWidget {
+  final String message;
+
+  const _RecoveryEventToast({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: 88,
+      left: 24,
+      right: 24,
+      child: IgnorePointer(
+        child: Center(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 430),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.backgroundDark.withValues(alpha: .86),
+              border: Border.all(
+                color: AppColors.primaryBlue.withValues(alpha: .46),
+              ),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontSize: 12,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _StageCompleteOverlay extends StatelessWidget {
   final bool finalStage;
   final String text;
   final bool settling;
   final String? error;
   final VoidCallback onContinue;
+  final String stageTitle;
+  final String finalTitle;
+  final String nextStageLabel;
 
   const _StageCompleteOverlay({
     required this.finalStage,
@@ -806,6 +911,9 @@ class _StageCompleteOverlay extends StatelessWidget {
     required this.settling,
     required this.error,
     required this.onContinue,
+    required this.stageTitle,
+    required this.finalTitle,
+    required this.nextStageLabel,
   });
 
   @override
@@ -827,14 +935,9 @@ class _StageCompleteOverlay extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.filter_vintage_rounded,
-                  size: 46,
-                  color: AppColors.accentPink,
-                ),
                 const SizedBox(height: 12),
                 Text(
-                  finalStage ? '森林重新恢復呼吸' : '前方的沉灰正在散去',
+                  finalStage ? finalTitle : stageTitle,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 23,
@@ -876,7 +979,7 @@ class _StageCompleteOverlay extends StatelessWidget {
                                 ? Icons.inventory_2_rounded
                                 : Icons.arrow_forward_rounded,
                           ),
-                    label: Text(finalStage ? '結算物資' : '前往下一片林地'),
+                    label: Text(finalStage ? '結算物資' : nextStageLabel),
                   ),
                 ),
               ],
@@ -1205,8 +1308,13 @@ class _SkillButton extends StatelessWidget {
 class _CivilizationResultView extends StatelessWidget {
   final CivilizationEchoResult result;
   final VoidCallback onDone;
+  final String title;
 
-  const _CivilizationResultView({required this.result, required this.onDone});
+  const _CivilizationResultView({
+    required this.result,
+    required this.onDone,
+    required this.title,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1226,8 +1334,8 @@ class _CivilizationResultView extends StatelessWidget {
                     color: AppColors.accentPink,
                   ),
                   const SizedBox(height: 18),
-                  const Text(
-                    '森林重新聽見了風聲',
+                  Text(
+                    title,
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900),
                   ),

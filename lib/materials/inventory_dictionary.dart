@@ -111,10 +111,10 @@ class InventoryDictionary {
     ),
     '[material]polymer_plastic': InventoryItemDef(
       id: '[material]polymer_plastic',
-      nameZh: '高分子塑料',
+      nameZh: '高分子塑膠',
       nameEn: 'Polymer Plastic',
       imagePath: 'assets/img/collections/materials/polymer_plastic.png',
-      description: '耐候性仍然良好的舊世複合塑料，可重新塑形成密封件與設備外殼。',
+      description: '耐候性仍然良好的舊世複合塑膠，可重新塑形成密封件與設備外殼。',
     ),
     '[material]plant_fiber': InventoryItemDef(
       id: '[material]plant_fiber',

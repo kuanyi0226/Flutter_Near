@@ -35,9 +35,143 @@ enum PurifiableObjectType {
   smallPond,
   ancientRoot,
   ancientCore,
+  rustedToolRack,
+  stalledConveyorTerminal,
+  dustboundPartsPile,
+  failedWorkLight,
+  leakingValve,
+  jammedPressureTank,
+  pollutedFilterVat,
+  blockedDrainagePump,
+  unbalancedRobotArm,
+  pollutedGearTower,
+  runawayDistributionPanel,
+  tangledCableBundle,
+  coreCoolingPump,
+  unbalancedEnergyValves,
+  coreSafetyConsole,
+  unstableIndustrialCore,
 }
 
 enum EchoHazardType { fallingBranch, windGust, coldMist, leafWhirl, rootRecoil }
+
+enum CivilizationSceneKind { forest, factory }
+
+enum CivilizationHazardShape {
+  circle,
+  rectangle,
+  line,
+  ring,
+  movingRectangle,
+  multipleCircles,
+}
+
+enum CivilizationRecoveryTrigger { purifiedObjectChance, progressMilestone }
+
+enum CivilizationRecoveryRarity { milestone, common, rare }
+
+class CivilizationHazardDefinition {
+  final String id;
+  final String name;
+  final Duration warningDuration;
+  final Duration activeDuration;
+  final double stabilityLoss;
+  final CivilizationHazardShape shape;
+  final List<String> allowedStageIds;
+  final String visualId;
+  final String audioId;
+  final bool repeatable;
+  final double radius;
+  final double width;
+  final double movementSpeed;
+  final double temporaryMoveMultiplier;
+  final bool centeredOnBoss;
+
+  const CivilizationHazardDefinition({
+    required this.id,
+    required this.name,
+    required this.warningDuration,
+    required this.activeDuration,
+    required this.stabilityLoss,
+    required this.shape,
+    required this.allowedStageIds,
+    required this.visualId,
+    required this.audioId,
+    required this.repeatable,
+    required this.radius,
+    this.width = 0,
+    this.movementSpeed = 0,
+    this.temporaryMoveMultiplier = 1,
+    this.centeredOnBoss = false,
+  }) : assert(stabilityLoss >= 0),
+       assert(radius > 0),
+       assert(temporaryMoveMultiplier > 0 && temporaryMoveMultiplier <= 1);
+}
+
+class CivilizationRecoveryEventDefinition {
+  final String id;
+  final String name;
+  final CivilizationRecoveryTrigger trigger;
+  final CivilizationRecoveryRarity rarity;
+  final double probability;
+  final int? milestone;
+  final List<String> allowedStageIds;
+  final String sceneEffectId;
+  final String message;
+  final Duration duration;
+  final bool persistent;
+  final bool repeatable;
+
+  const CivilizationRecoveryEventDefinition({
+    required this.id,
+    required this.name,
+    required this.trigger,
+    required this.rarity,
+    required this.probability,
+    required this.allowedStageIds,
+    required this.sceneEffectId,
+    required this.message,
+    required this.duration,
+    required this.persistent,
+    required this.repeatable,
+    this.milestone,
+  }) : assert(probability >= 0 && probability <= 1),
+       assert(
+         trigger != CivilizationRecoveryTrigger.progressMilestone ||
+             milestone != null,
+       );
+}
+
+class CivilizationBossPhaseDefinition {
+  final int phase;
+  final double remainingPollutionRatio;
+  final String visualEffectId;
+
+  const CivilizationBossPhaseDefinition({
+    required this.phase,
+    required this.remainingPollutionRatio,
+    required this.visualEffectId,
+  }) : assert(phase > 0),
+       assert(remainingPollutionRatio >= 0 && remainingPollutionRatio <= 1);
+}
+
+class CivilizationBossDefinition {
+  final String objectId;
+  final Duration pollutedGearPeriod;
+  final Duration restoredGearPeriod;
+  final Duration fanPeriod;
+  final Duration smokeCycle;
+  final List<CivilizationBossPhaseDefinition> phases;
+
+  const CivilizationBossDefinition({
+    required this.objectId,
+    required this.pollutedGearPeriod,
+    required this.restoredGearPeriod,
+    required this.fanPeriod,
+    required this.smokeCycle,
+    required this.phases,
+  });
+}
 
 class CivilizationSkillDefinition {
   final String id;
@@ -265,6 +399,10 @@ class PurifiableObjectDefinition {
   final int experience;
   final String dropTableId;
   final String soundLayer;
+  final double worldWidth;
+  final double beforeAnchorY;
+  final double afterAnchorY;
+  final bool isBoss;
 
   const PurifiableObjectDefinition({
     required this.id,
@@ -274,6 +412,10 @@ class PurifiableObjectDefinition {
     required this.experience,
     required this.dropTableId,
     required this.soundLayer,
+    this.worldWidth = 50,
+    this.beforeAnchorY = 1,
+    this.afterAnchorY = 1,
+    this.isBoss = false,
   });
 }
 
@@ -338,6 +480,13 @@ class CivilizationStageDefinition {
   final List<EchoHazardType> hazards;
   final String completionText;
   final bool finalStage;
+  final String? backgroundAsset;
+  final List<String> hazardIds;
+  final List<String> recoveryEventIds;
+  final List<String> milestoneSpawnIds;
+  final String? bossSpawnId;
+  final bool sequentialUnlock;
+  final double groundYRatio;
 
   /// 角色可移動區域與地圖邊緣保留距離。此距離也確保鏡頭以角色為
   /// 正中央時，不會取到背景圖外。
@@ -356,8 +505,15 @@ class CivilizationStageDefinition {
     this.finalStage = false,
     this.horizontalPadding = 300,
     this.playerStartX,
+    this.backgroundAsset,
+    this.hazardIds = const [],
+    this.recoveryEventIds = const [],
+    this.milestoneSpawnIds = const [],
+    this.bossSpawnId,
+    this.sequentialUnlock = true,
+    this.groundYRatio = .735,
   }) : assert(worldWidth > horizontalPadding * 2),
-       assert(finalStage || population != null);
+       assert(groundYRatio > .55 && groundYRatio < .9);
 
   double get minPlayerX => horizontalPadding;
   double get maxPlayerX => worldWidth - horizontalPadding;
@@ -374,6 +530,19 @@ class CivilizationDungeonDefinition {
   final List<CivilizationStageDefinition> stages;
   final Map<String, PurifiableObjectDefinition> objects;
   final Map<String, CivilizationDropTable> dropTables;
+  final CivilizationSceneKind sceneKind;
+  final Map<PurifiableObjectType, String> objectSpriteAssets;
+  final List<String> natureEventSpriteAssets;
+  final Map<String, CivilizationHazardDefinition> hazardDefinitions;
+  final Map<String, CivilizationRecoveryEventDefinition> recoveryEvents;
+  final Map<String, String> sceneEffectSpriteAssets;
+  final Map<String, CivilizationBossDefinition> bosses;
+  final String normalBgmAsset;
+  final String finalBgmAsset;
+  final String stageCompleteTitle;
+  final String finalCompleteTitle;
+  final String resultTitle;
+  final String nextStageLabel;
 
   const CivilizationDungeonDefinition({
     required this.id,
@@ -384,13 +553,38 @@ class CivilizationDungeonDefinition {
     required this.stages,
     required this.objects,
     required this.dropTables,
+    this.sceneKind = CivilizationSceneKind.forest,
+    this.objectSpriteAssets = const {},
+    this.natureEventSpriteAssets = const [],
+    this.hazardDefinitions = const {},
+    this.recoveryEvents = const {},
+    this.sceneEffectSpriteAssets = const {},
+    this.bosses = const {},
+    this.normalBgmAsset = 'bgm/civilization_echo/forest_bgm_1.mp3',
+    this.finalBgmAsset = 'bgm/civilization_echo/forest_bgm_2.mp3',
+    this.stageCompleteTitle = '前方的沉灰正在散去',
+    this.finalCompleteTitle = '森林重新恢復呼吸',
+    this.resultTitle = '森林重新聽見了風聲',
+    this.nextStageLabel = '前往下一片林地',
   });
 
   PurifiableObjectDefinition objectFor(String id) =>
       objects[id] ?? (throw StateError('找不到可淨化物件：$id'));
 
+  String? sceneEffectSpriteFor(String visualId) =>
+      sceneEffectSpriteAssets[visualId];
+
   CivilizationDropTable dropTableFor(String id) =>
       dropTables[id] ?? (throw StateError('找不到文明回響掉落表：$id'));
+
+  String backgroundFor(CivilizationStageDefinition stage) =>
+      stage.backgroundAsset ?? backgroundAsset;
+
+  String? objectSpriteFor(PurifiableObjectType type) =>
+      objectSpriteAssets[type];
+
+  CivilizationHazardDefinition hazardFor(String id) =>
+      hazardDefinitions[id] ?? (throw StateError('找不到文明回響危險事件：$id'));
 }
 
 class CivilizationObjectState {

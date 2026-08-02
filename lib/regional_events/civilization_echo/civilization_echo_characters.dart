@@ -271,7 +271,8 @@ abstract final class CivilizationEchoCharacterCatalog {
         assetPath: '$_dawnPriestRoot/ritual_vfx.webp',
         columns: 8,
         rows: 1,
-        frameDuration: Duration(milliseconds: 150),
+        // 八格在約 0.56 秒內連續播放，避免每格停留過久而像投影片。
+        frameDuration: Duration(milliseconds: 70),
       ),
     },
     // 曙光祭司正式音效尚未提供；路徑仍由角色資料持有，之後替換
@@ -329,9 +330,13 @@ abstract final class CivilizationEchoCharacterCatalog {
         cleansePower: 300,
         range: 180,
         cooldown: Duration.zero,
-        castDuration: Duration(milliseconds: 1500),
+        // 0.52 秒命中；角色與 WebP 約在 0.76 秒完成。
+        // 四道 Flutter 光束與四個日輪在 0.88 秒後開始以 0.5 秒淡出，
+        // 1.38 秒時透明度歸零；再保留 0.08 秒安全尾端，避免 Controller
+        // 在 Painter 完成淡出前把 effect 直接切成 none。
+        castDuration: Duration(milliseconds: 1260),
         pulseCount: 1,
-        firstPulseDelay: Duration(milliseconds: 500),
+        firstPulseDelay: Duration(milliseconds: 520),
         chargeCost: 70,
         maxTargets: 1,
         refundChargeIfTargetLost: true,

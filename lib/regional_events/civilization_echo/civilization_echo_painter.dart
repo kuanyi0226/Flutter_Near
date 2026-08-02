@@ -7,6 +7,8 @@ import '../../materials/app_colors.dart';
 import 'civilization_echo_controller.dart';
 import 'civilization_echo_models.dart';
 
+part 'factory/factory_civilization_echo_painter.dart';
+
 class CivilizationEchoPainter extends CustomPainter {
   final CivilizationEchoController controller;
   final ui.Image? background;
@@ -14,6 +16,7 @@ class CivilizationEchoPainter extends CustomPainter {
   final List<ui.Image?> objectSprites;
   final List<ui.Image?> effectSprites;
   final List<ui.Image?> animalSprites;
+  final Map<String, ui.Image?> sceneEffectSprites;
   static final Expando<_SunbeamVisibility> _sunbeamVisibility = Expando();
   final Map<EchoSunbeamState, _SunbeamGeometry> _sunbeamGeometryCache = {};
   final Paint _sunbeamMeshPaint = Paint()..isAntiAlias = true;
@@ -26,6 +29,7 @@ class CivilizationEchoPainter extends CustomPainter {
     required this.objectSprites,
     required this.effectSprites,
     required this.animalSprites,
+    this.sceneEffectSprites = const {},
     required Listenable repaint,
   }) : super(repaint: repaint);
 
@@ -65,15 +69,27 @@ class CivilizationEchoPainter extends CustomPainter {
     );
 
     _paintBackground(canvas, size, projection);
-    _paintFarAtmosphere(canvas, size);
-    _paintSunbeams(canvas, size, projection);
+    if (controller.isFactory) {
+      _paintFactoryFarAtmosphere(canvas, size, projection);
+      _paintFactoryRecoveryBackground(canvas, size, projection);
+    } else {
+      _paintFarAtmosphere(canvas, size);
+      _paintSunbeams(canvas, size, projection);
+    }
     _paintGroundEffects(canvas, size, projection);
     _paintObjects(canvas, size, projection);
-    _paintNatureEvents(canvas, size, projection);
+    if (controller.isFactory) {
+      _paintFactoryObjectMechanics(canvas, size, projection);
+    } else {
+      _paintNatureEvents(canvas, size, projection);
+    }
     _paintHazards(canvas, size, projection);
     _paintCharacter(canvas, size, projection);
     _paintOrdinaryPurification(canvas, size, projection);
     _paintForegroundEffects(canvas, size, projection);
+    if (controller.isFactory) {
+      _paintFactoryForeground(canvas, size, projection);
+    }
     _paintVignette(canvas, size);
   }
 
@@ -95,6 +111,11 @@ class CivilizationEchoPainter extends CustomPainter {
         ..filterQuality = FilterQuality.high
         ..isAntiAlias = true,
     );
+
+    if (controller.isFactory) {
+      _paintFactoryBackgroundTone(canvas, size);
+      return;
+    }
 
     final unrestored = 1 - controller.restorationProgress;
     canvas.drawRect(
@@ -619,7 +640,6 @@ class CivilizationEchoPainter extends CustomPainter {
     _SceneProjection projection,
     CivilizationSkillDefinition skill,
   ) {
-    final progress = controller.effectProgress;
     final totalSeconds = math.max(
       .001,
       skill.castDuration.inMicroseconds / Duration.microsecondsPerSecond,
@@ -631,27 +651,48 @@ class CivilizationEchoPainter extends CustomPainter {
     final chargeProgress = (controller.effectAge / chargeSeconds)
         .clamp(0.0, 1.0)
         .toDouble();
-    // 整段固定三秒；最後 0.22 秒才柔和收尾，避免提早消失。
-    final fade = 1 - _smoothStep(.925, 1, progress);
     final playerCenter = Offset(
       projection.worldToScreenX(controller.playerX),
       projection.groundY,
     );
     final impactAge = math.max(0.0, controller.effectAge - chargeSeconds);
-    final impactDuration = math.max(.001, totalSeconds - chargeSeconds);
-    final impactProgress = (impactAge / impactDuration)
-        .clamp(0.0, 1.0)
-        .toDouble();
+
+    // 角色、祭壇、WebP 和沙塵維持俐落收尾。
+    const primaryEndSeconds = .76;
+    final primaryOpacity =
+        1 -
+        _smoothStep(
+          primaryEndSeconds - .12,
+          primaryEndSeconds,
+          controller.effectAge,
+        );
+
+    // 四道光束與四個日輪使用獨立生命週期：
+    // 0.88 秒以前保持完整可見，之後用完整 0.5 秒平滑淡出。
+    //
+    // 不使用 effectProgress，避免 castDuration 調整後淡出區間被壓縮；
+    // 也不在淡出結束的同一幀清除 Effect，角色設定另留 0.08 秒安全尾端。
+    const celestialFadeStartSeconds = .88;
+    const celestialFadeEndSeconds = 1.38;
+    final celestialOpacity =
+        1 -
+        _smoothStep(
+          celestialFadeStartSeconds,
+          celestialFadeEndSeconds,
+          controller.effectAge,
+        );
+
+    final impactProgress = (impactAge / .24).clamp(0.0, 1.0).toDouble();
     final impact = controller.skillPulsesApplied > 0
-        ? _smoothStep(0, .08, impactProgress) *
-              (1 - _smoothStep(.84, 1, impactProgress))
+        ? _smoothStep(0, .06, impactAge)
         : 0.0;
+
     canvas.drawRect(
       Offset.zero & size,
       Paint()
-        ..color = const Color(
-          0xFF0C1220,
-        ).withValues(alpha: (.08 * chargeProgress + .22 * impact) * fade),
+        ..color = const Color(0xFF0C1220).withValues(
+          alpha: (.08 * chargeProgress + .22 * impact) * primaryOpacity,
+        ),
     );
 
     final altarWidth = (size.width * .90).clamp(320.0, 520.0).toDouble();
@@ -660,9 +701,10 @@ class CivilizationEchoPainter extends CustomPainter {
       center: playerCenter,
       width: altarWidth,
       progress: controller.effectAge * .28,
-      opacity: .86 * fade,
+      opacity: .86 * primaryOpacity,
       ritual: true,
     );
+
     final altarGlowRect = Rect.fromCenter(
       center: playerCenter - const Offset(0, 3),
       width: altarWidth * .92,
@@ -671,14 +713,15 @@ class CivilizationEchoPainter extends CustomPainter {
     canvas.drawOval(
       altarGlowRect,
       Paint()
-        ..shader = const RadialGradient(
+        ..shader = RadialGradient(
           colors: [
-            Color.fromRGBO(255, 226, 151, .24),
-            Color.fromRGBO(55, 175, 174, .07),
+            const Color(0xFFFFE297).withValues(alpha: .24 * primaryOpacity),
+            const Color(0xFF37AFAE).withValues(alpha: .07 * primaryOpacity),
             Colors.transparent,
           ],
         ).createShader(altarGlowRect),
     );
+
     for (var step = 0; step < 3; step++) {
       final stepRect = Rect.fromCenter(
         center: playerCenter - Offset(0, step * 4.0),
@@ -692,9 +735,10 @@ class CivilizationEchoPainter extends CustomPainter {
           ..strokeWidth = 1.3
           ..color = const Color(
             0xFFD9B564,
-          ).withValues(alpha: (.42 - step * .08) * fade),
+          ).withValues(alpha: (.42 - step * .08) * primaryOpacity),
       );
     }
+
     for (var index = 0; index < 22; index++) {
       final phase = (controller.animationClock * .13 + index / 22) % 1;
       final angle = index * 2.399 + controller.animationClock * .12;
@@ -709,12 +753,13 @@ class CivilizationEchoPainter extends CustomPainter {
         Paint()
           ..color = const Color(
             0xFFD7AD5E,
-          ).withValues(alpha: (.16 + phase * .3) * fade),
+          ).withValues(alpha: (.16 + phase * .3) * primaryOpacity),
       );
     }
 
     final target = controller.visualSkillTarget;
     if (target == null) return;
+
     final targetGround = Offset(
       projection.worldToScreenX(target.spawn.x),
       projection.groundY + target.spawn.groundOffsetY,
@@ -722,15 +767,13 @@ class CivilizationEchoPainter extends CustomPainter {
     final width = (size.width * .94).clamp(340.0, 540.0).toDouble();
     final visualHeight = math.min(size.height * .61, width / .75);
 
-    // 從儀式開始到結束，目標周圍持續向外揚起咖啡色沙塵。
-    // 這層不依賴命中 pulse，因此蓄力階段也清楚可見。
     _paintContinuousRitualSand(
       canvas,
       center: targetGround,
       width: width,
       elapsed: controller.effectAge,
       totalSeconds: totalSeconds,
-      opacity: fade,
+      opacity: primaryOpacity,
       impactBoost: impact,
     );
 
@@ -741,16 +784,25 @@ class CivilizationEchoPainter extends CustomPainter {
       Offset(.06, -.61),
     ];
     const sunScales = <double>[.09, .13, .075, .095];
+
     for (var index = 0; index < sunOffsets.length; index++) {
-      final reveal =
-          _smoothStep(.08 + index * .11, .3 + index * .1, chargeProgress) *
-          fade;
-      if (reveal <= .001) continue;
+      final entrance = _smoothStep(
+        .08 + index * .11,
+        .30 + index * .10,
+        chargeProgress,
+      );
+      final sunOpacity = entrance * celestialOpacity;
+      if (sunOpacity <= .001) continue;
+
       final sun =
           targetGround +
           Offset(width * sunOffsets[index].dx, width * sunOffsets[index].dy);
-      final radius = width * sunScales[index] * (.82 + reveal * .18);
-      _drawDawnSunDisc(canvas, sun, radius, reveal);
+
+      // 半徑只依出場進度變化，不依淡出透明度縮小。
+      // 這樣離場時是純粹淡出，而不是縮小後突然消失。
+      final radius = width * sunScales[index] * (.82 + entrance * .18);
+      _drawDawnSunDisc(canvas, sun, radius, sunOpacity);
+
       if (controller.skillPulsesApplied == 0) {
         final focusEnd = targetGround - const Offset(0, 6);
         final focusPath = Path()
@@ -761,21 +813,27 @@ class CivilizationEchoPainter extends CustomPainter {
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = .8 + index * .16
-            ..color = const Color(0xFFFFE6A2).withValues(alpha: .28 * reveal)
+            ..color = const Color(
+              0xFFFFE6A2,
+            ).withValues(alpha: .28 * sunOpacity)
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.4),
         );
       }
     }
 
-    if (controller.skillPulsesApplied > 0) {
+    if (controller.skillPulsesApplied > 0 && celestialOpacity > .001) {
       for (var index = 0; index < 4; index++) {
         final xOffset = (index - 1.5) * width * .075;
+
+        // 光束由螢幕頂端之外降下。
         final top = Offset(
           targetGround.dx + xOffset,
-          targetGround.dy - visualHeight * (.94 + index * .018),
+          -size.height * (.14 + index * .018),
         );
-        // 所有光束都精準收束在目標腳底中心；只有上端分散。
         final bottom = targetGround - const Offset(0, 4);
+
+        // 寬度只取決於命中展開程度，不乘 celestialOpacity。
+        // 淡出時只降低 alpha，避免光束先縮窄再被硬切。
         final beamHalfWidth = width * (.045 + index % 2 * .013) * impact;
         final beam = Path()
           ..moveTo(top.dx - beamHalfWidth * .38, top.dy)
@@ -783,16 +841,24 @@ class CivilizationEchoPainter extends CustomPainter {
           ..lineTo(bottom.dx + beamHalfWidth, bottom.dy)
           ..lineTo(top.dx + beamHalfWidth * .38, top.dy)
           ..close();
+
         final beamShader = ui.Gradient.linear(
           top,
           bottom,
           [
-            const Color(0xFFFFF8DD).withValues(alpha: .48 * impact * fade),
-            const Color(0xFFFFE5A0).withValues(alpha: .22 * impact * fade),
-            const Color(0xFFBCEDE6).withValues(alpha: .08 * impact * fade),
+            const Color(
+              0xFFFFF8DD,
+            ).withValues(alpha: .48 * impact * celestialOpacity),
+            const Color(
+              0xFFFFE5A0,
+            ).withValues(alpha: .22 * impact * celestialOpacity),
+            const Color(
+              0xFFBCEDE6,
+            ).withValues(alpha: .08 * impact * celestialOpacity),
           ],
           const [0, .62, 1],
         );
+
         canvas.drawPath(
           beam,
           Paint()
@@ -801,6 +867,9 @@ class CivilizationEchoPainter extends CustomPainter {
         );
         canvas.drawPath(beam, Paint()..shader = beamShader);
       }
+    }
+
+    if (controller.skillPulsesApplied > 0) {
       final impactRect = Rect.fromCenter(
         center: targetGround,
         width: width * (.38 + (1 - impact) * .4),
@@ -813,7 +882,7 @@ class CivilizationEchoPainter extends CustomPainter {
           ..strokeWidth = 2.2 * impact
           ..color = const Color(
             0xFFFFE08F,
-          ).withValues(alpha: .58 * impact * fade)
+          ).withValues(alpha: .58 * impact * primaryOpacity)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4),
       );
       _paintRitualImpactSand(
@@ -821,30 +890,42 @@ class CivilizationEchoPainter extends CustomPainter {
         center: targetGround,
         width: width,
         progress: impactProgress,
-        opacity: fade,
+        opacity: primaryOpacity,
       );
     }
-    // 八格 WebP 依完整三秒時間軸連續播放，不在命中瞬間跳格。
-    final visualProgress = _easeInOutCubic(progress);
+
+    // 八格 WebP 依素材幀率快速播放；最後一格僅跟主要動畫淡出。
+    final visual = controller.run.character.visual(skill.visualId);
+    final visualSeconds = visual == null
+        ? totalSeconds
+        : math.max(
+            .001,
+            visual.frameDuration.inMicroseconds /
+                Duration.microsecondsPerSecond *
+                visual.frameCount,
+          );
+    final visualProgress = (controller.effectAge / visualSeconds)
+        .clamp(0.0, 1.0)
+        .toDouble();
+
     _drawEffectSequence(
       canvas,
       row: 2,
-      progress: visualProgress.clamp(0.0, 1.0).toDouble(),
+      progress: visualProgress,
       destination: Rect.fromCenter(
-        // ritual_vfx 的祭壇底線約在 cell 高度 82%；對齊可見底線，
-        // 不使用透明畫布的實際底部作為地面錨點。
         center: targetGround + Offset(0, visualHeight * (.5 - .82)),
         width: width,
         height: visualHeight,
       ),
-      opacity: .92 * fade,
+      opacity: .92 * primaryOpacity,
     );
+
     _drawGroundRings(
       canvas,
       center: targetGround,
       width: width * .90,
       progress: chargeProgress + controller.skillPulsesApplied * .3,
-      opacity: fade,
+      opacity: primaryOpacity,
       ritual: true,
     );
   }
@@ -1135,7 +1216,7 @@ class CivilizationEchoPainter extends CustomPainter {
     for (final object in controller.objects) {
       final x = projection.worldToScreenX(object.spawn.x);
       final visualWidth =
-          _objectWorldWidth(object.definition.type) *
+          _objectWorldWidth(object.definition) *
           projection.worldScale *
           object.spawn.scale;
       final width = visualWidth.clamp(82.0, 230.0).toDouble();
@@ -1307,17 +1388,23 @@ class CivilizationEchoPainter extends CustomPainter {
     );
 
     final height = width;
+    final beforeAnchorY = index < _objectBeforeAnchorY.length
+        ? _objectBeforeAnchorY[index]
+        : object.definition.beforeAnchorY;
+    final afterAnchorY = index < _objectAfterAnchorY.length
+        ? _objectAfterAnchorY[index]
+        : object.definition.afterAnchorY;
     final beforeDestination = _anchoredDestination(
       ground: ground,
       width: width,
       height: height,
-      anchorY: _objectBeforeAnchorY[index],
+      anchorY: beforeAnchorY,
     );
     final afterDestination = _anchoredDestination(
       ground: ground,
       width: width,
       height: height,
-      anchorY: _objectAfterAnchorY[index],
+      anchorY: afterAnchorY,
     );
 
     if (visualProgress < .999) {
@@ -1363,28 +1450,49 @@ class CivilizationEchoPainter extends CustomPainter {
             .sin(visualProgress * math.pi)
             .clamp(0.0, 1.0)
             .toDouble();
+        final restorationVisualId =
+            controller.run.character.restorationVisualId;
         final edgeRect = Rect.fromCenter(
           center: Offset(ground.dx, revealTop),
           width: width * .82,
-          height: 14,
+          height: restorationVisualId == 'dawn_sand' ? 8 : 14,
         );
-        final edgeShader = LinearGradient(
-          colors: [
-            Colors.transparent,
-            const Color(0xFFFFF0D7).withValues(alpha: .65 * edgeOpacity),
-            AppColors.accentPink.withValues(alpha: .36 * edgeOpacity),
-            Colors.transparent,
-          ],
-          stops: const [0, .38, .62, 1],
-        ).createShader(edgeRect);
-        canvas.drawOval(edgeRect, Paint()..shader = edgeShader);
-        _paintRevealPetals(
-          canvas,
-          object: object,
-          center: Offset(ground.dx, revealTop),
-          width: width,
-          opacity: edgeOpacity,
-        );
+        if (restorationVisualId == 'dawn_sand') {
+          // 曙光祭司使用低矮金砂光緣，不繪製神櫻巫女的粉色上升帶與花瓣。
+          final edgeShader = LinearGradient(
+            colors: [
+              Colors.transparent,
+              const Color(0xFFD6A95F).withValues(alpha: .24 * edgeOpacity),
+              const Color(0xFFFFE2A0).withValues(alpha: .44 * edgeOpacity),
+              Colors.transparent,
+            ],
+            stops: const [0, .34, .66, 1],
+          ).createShader(edgeRect);
+          canvas.drawOval(
+            edgeRect,
+            Paint()
+              ..shader = edgeShader
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2),
+          );
+        } else {
+          final edgeShader = LinearGradient(
+            colors: [
+              Colors.transparent,
+              const Color(0xFFFFF0D7).withValues(alpha: .65 * edgeOpacity),
+              AppColors.accentPink.withValues(alpha: .36 * edgeOpacity),
+              Colors.transparent,
+            ],
+            stops: const [0, .38, .62, 1],
+          ).createShader(edgeRect);
+          canvas.drawOval(edgeRect, Paint()..shader = edgeShader);
+          _paintRevealPetals(
+            canvas,
+            object: object,
+            center: Offset(ground.dx, revealTop),
+            width: width,
+            opacity: edgeOpacity,
+          );
+        }
       }
     }
 
@@ -1465,9 +1573,15 @@ class CivilizationEchoPainter extends CustomPainter {
           const Radius.circular(4),
         ),
         Paint()
-          ..shader = const LinearGradient(
-            colors: [Color(0xFFFFC6D6), Color(0xFFFFF1D2)],
-          ).createShader(bar),
+          ..shader =
+              (controller.run.character.restorationVisualId == 'dawn_sand'
+                      ? const LinearGradient(
+                          colors: [Color(0xFFD6A343), Color(0xFFFFE39A)],
+                        )
+                      : const LinearGradient(
+                          colors: [Color(0xFFFFC6D6), Color(0xFFFFF1D2)],
+                        ))
+                  .createShader(bar),
       );
     }
   }
@@ -1595,9 +1709,8 @@ class CivilizationEchoPainter extends CustomPainter {
       canvas.scale(-1, 1);
     }
 
-    final hitOpacity = controller.effect == CivilizationEchoEffect.hit
-        ? .58 + .42 * math.sin(controller.effectAge * 34).abs()
-        : 1.0;
+    // 角色不再以透明度閃爍表達受擊，避免移動途中看起來忽明忽暗。
+    // 受擊仍由 hit 動作與下方的無敵光環呈現。
     canvas.drawImageRect(
       sprite,
       source,
@@ -1605,7 +1718,7 @@ class CivilizationEchoPainter extends CustomPainter {
       Paint()
         ..filterQuality = FilterQuality.high
         ..isAntiAlias = true
-        ..color = Colors.white.withValues(alpha: hitOpacity),
+        ..color = Colors.white,
     );
     canvas.restore();
 
@@ -2348,7 +2461,7 @@ class CivilizationEchoPainter extends CustomPainter {
 
   void _paintHazards(Canvas canvas, Size size, _SceneProjection projection) {
     for (final hazard in controller.hazards) {
-      final x = projection.worldToScreenX(hazard.x);
+      final x = projection.worldToScreenX(hazard.effectiveX);
       if (x < -hazard.radius * projection.worldScale ||
           x > size.width + hazard.radius * projection.worldScale) {
         continue;
@@ -2370,11 +2483,17 @@ class CivilizationEchoPainter extends CustomPainter {
     double groundY,
     double worldScale,
   ) {
+    if (hazard.definition != null) {
+      _paintFactoryHazard(canvas, hazard, x, groundY, worldScale);
+      return;
+    }
+    final type = hazard.type;
+    if (type == null) return;
     final warning = hazard.phase == EchoHazardPhase.warning;
     final progress = warning
         ? (hazard.elapsed / 1.35).clamp(0.0, 1.0).toDouble()
         : 1.0;
-    final color = hazard.type == EchoHazardType.coldMist
+    final color = type == EchoHazardType.coldMist
         ? AppColors.primaryBlue
         : AppColors.accentPink;
     final radius = (hazard.radius * worldScale).clamp(54.0, 180.0).toDouble();
@@ -2822,8 +2941,8 @@ class CivilizationEchoPainter extends CustomPainter {
     return sprites[index];
   }
 
-  static double _objectWorldWidth(PurifiableObjectType type) {
-    return switch (type) {
+  static double _objectWorldWidth(PurifiableObjectDefinition definition) {
+    return switch (definition.type) {
       PurifiableObjectType.leafPile => 43,
       PurifiableObjectType.flowerBush => 47,
       PurifiableObjectType.muddyStone => 46,
@@ -2834,6 +2953,22 @@ class CivilizationEchoPainter extends CustomPainter {
       PurifiableObjectType.smallPond => 68,
       PurifiableObjectType.ancientRoot => 72,
       PurifiableObjectType.ancientCore => 86,
+      PurifiableObjectType.rustedToolRack ||
+      PurifiableObjectType.stalledConveyorTerminal ||
+      PurifiableObjectType.dustboundPartsPile ||
+      PurifiableObjectType.failedWorkLight ||
+      PurifiableObjectType.leakingValve ||
+      PurifiableObjectType.jammedPressureTank ||
+      PurifiableObjectType.pollutedFilterVat ||
+      PurifiableObjectType.blockedDrainagePump ||
+      PurifiableObjectType.unbalancedRobotArm ||
+      PurifiableObjectType.pollutedGearTower ||
+      PurifiableObjectType.runawayDistributionPanel ||
+      PurifiableObjectType.tangledCableBundle ||
+      PurifiableObjectType.coreCoolingPump ||
+      PurifiableObjectType.unbalancedEnergyValves ||
+      PurifiableObjectType.coreSafetyConsole ||
+      PurifiableObjectType.unstableIndustrialCore => definition.worldWidth,
     };
   }
 
@@ -2999,7 +3134,7 @@ class _SceneProjection {
         cameraX: cameraX,
         visibleWorldWidth: visibleWorldWidth,
         worldScale: size.width / visibleWorldWidth,
-        groundY: size.height * .735,
+        groundY: size.height * controller.stage.groundYRatio,
         backgroundSource: source,
       );
     }
@@ -3014,7 +3149,7 @@ class _SceneProjection {
       cameraX: cameraX,
       visibleWorldWidth: visibleWorldWidth,
       worldScale: size.width / visibleWorldWidth,
-      groundY: size.height * .735,
+      groundY: size.height * controller.stage.groundYRatio,
       backgroundSource: source,
     );
   }

@@ -245,7 +245,7 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
         .expand((table) => table.entries)
         .map((entry) => InventoryDictionary.get(entry.itemId).nameZh)
         .toSet()
-        .take(3)
+        .take(10)
         .join(' · ');
 
     final confirmed = await showModalBottomSheet<bool>(
@@ -285,14 +285,6 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
                 style: const TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${character.name} · ${character.subtitle}',
-                style: const TextStyle(
-                  color: Color(0xFFD4B56A),
-                  fontWeight: FontWeight.w700,
                 ),
               ),
               const SizedBox(height: 12),
@@ -814,7 +806,7 @@ class _CivilizationEchoCard extends StatelessWidget {
         .expand((table) => table.entries)
         .map((entry) => InventoryDictionary.get(entry.itemId).nameZh)
         .toSet()
-        .take(3)
+        .take(10)
         .join(' · ');
     final available = !loading && remaining > 0;
 

@@ -1,5 +1,6 @@
 import 'civilization_echo_characters.dart';
 import 'civilization_echo_models.dart';
+import 'factory/factory_civilization_echo_config.dart';
 
 abstract final class CivilizationEchoAssets {
   static const String _forestRoot = 'assets/img/civilization_echo/map/forest';
@@ -21,6 +22,19 @@ abstract final class CivilizationEchoAssets {
     '$_forestRoot/objects/ancient_root.webp',
     '$_forestRoot/objects/ancient_core.webp',
   ];
+
+  static const Map<PurifiableObjectType, String> forestObjectSpriteMap = {
+    PurifiableObjectType.leafPile: '$_forestRoot/objects/leaf_pile.webp',
+    PurifiableObjectType.flowerBush: '$_forestRoot/objects/flower_bush.webp',
+    PurifiableObjectType.muddyStone: '$_forestRoot/objects/muddy_stone.webp',
+    PurifiableObjectType.twigPile: '$_forestRoot/objects/twig_pile.webp',
+    PurifiableObjectType.frostShrub: '$_forestRoot/objects/frost_shrub.webp',
+    PurifiableObjectType.treeStump: '$_forestRoot/objects/tree_stump.webp',
+    PurifiableObjectType.fallenLog: '$_forestRoot/objects/fallen_log.webp',
+    PurifiableObjectType.smallPond: '$_forestRoot/objects/small_pond.webp',
+    PurifiableObjectType.ancientRoot: '$_forestRoot/objects/ancient_root.webp',
+    PurifiableObjectType.ancientCore: '$_forestRoot/objects/ancient_core.webp',
+  };
 
   /// 森林自然事件動物。順序必須與 EchoNatureEventType.values 一致。
   static const List<String> forestAnimalSprites = [
@@ -219,6 +233,8 @@ abstract final class CivilizationEchoCatalog {
             '這裡沒有需要擊倒的生命。每一道灰痕都只是風暴離去後，'
             '還來不及被接住的疲憊。',
         backgroundAsset: CivilizationEchoAssets.forestPanorama,
+        objectSpriteAssets: CivilizationEchoAssets.forestObjectSpriteMap,
+        natureEventSpriteAssets: CivilizationEchoAssets.forestAnimalSprites,
         objects: forestObjects,
         dropTables: forestDropTables,
         stages: [
@@ -357,12 +373,13 @@ abstract final class CivilizationEchoCatalog {
   /// 新增副本時只要加入此清單，站點分配與入口卡片就會自動納入。
   static const List<CivilizationDungeonDefinition> dungeons = [
     forestAfterStorm,
+    FactoryCivilizationEchoCatalog.abandonedFactory,
   ];
 
   /// 依站點 ID 最後一個字元的 code unit 對副本數量取餘數。
   ///
   /// 同一站點永遠取得同一個副本；目前只有一個副本，因此所有站點
-  /// 都會取得「風暴後的森林」。
+  /// 目前森林與工廠依站點穩定分配，同一站點不會每日改變。
   static CivilizationDungeonDefinition forStationId(String stationId) {
     if (dungeons.isEmpty) {
       throw StateError('文明回響副本清單不可為空。');

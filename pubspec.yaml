@@ -107,6 +107,10 @@ flutter:
     - assets/img/civilization_echo/map/forest/
     - assets/img/civilization_echo/map/forest/objects/
     - assets/img/civilization_echo/map/forest/animals/
+    - assets/img/civilization_echo/map/factory/backgrounds/
+    - assets/img/civilization_echo/map/factory/objects/
+    - assets/img/civilization_echo/map/factory/events/
+    - assets/img/civilization_echo/map/factory/hazards/
     - assets/img/civilization_echo/character/sakura/
     - assets/img/civilization_echo/character/dawn_priest/
 

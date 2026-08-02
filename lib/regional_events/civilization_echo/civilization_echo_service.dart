@@ -158,10 +158,10 @@ class CivilizationEchoService {
 
   Future<CivilizationEchoResult> settle(CivilizationEchoRun run) async {
     if (_settling || run.settling) {
-      throw const RegionalEventException('森林回響正在封存，請不要重複點擊。');
+      throw RegionalEventException('${run.dungeon.name}的回響正在封存，請不要重複點擊。');
     }
     if (!run.completed) {
-      throw const RegionalEventException('沉睡古樹尚未完全恢復，現在不能結算。');
+      throw RegionalEventException('${run.dungeon.name}尚未完成淨化，現在不能結算。');
     }
     final uid = _auth.currentUser?.uid;
     if (uid == null) {
