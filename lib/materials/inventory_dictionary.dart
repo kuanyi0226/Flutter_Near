@@ -166,6 +166,13 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/items/heart_envelope.png',
       description: '印有紅色愛心圖案的粉色信封，適合在站點荒野通訊局寄送較為親密或特別的信件。',
     ),
+    '[item]key_of_reheritage': InventoryItemDef(
+      id: '[item]key_of_reheritage',
+      nameZh: '傳承重映之鑰',
+      nameEn: 'Key of Re-heritage',
+      imagePath: 'assets/img/collections/items/key_of_reheritage.png',
+      description: '蘊含光精靈純淨星光的神聖鑰匙，能在進入「文明回響」前洗去現有的文明英靈投影，重新映照不同文明世代的淨化技藝。',
+    ),
     '[item]prayer_talisman': InventoryItemDef(
       id: '[item]prayer_talisman',
       nameZh: '祈願符',

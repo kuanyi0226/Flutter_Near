@@ -120,6 +120,18 @@ class WorkshopService {
       coinCost: 5,
       fixedOutputItemId: '[item]prayer_talisman',
     ),
+    WorkshopRecipe(
+      id: 'craft_key_of_reheritage',
+      category: WorkshopRecipeCategory.other,
+      requiredItems: {
+        '[material]aurora_breath': 1,
+        '[material]stasis_amber': 1,
+      },
+      energyCostPerUnit: 10,
+      hoursPerUnit: 3,
+      coinCost: 10,
+      fixedOutputItemId: '[item]key_of_reheritage',
+    ),
   ];
 
   static WorkshopRecipe? getRecipeById(String id) {

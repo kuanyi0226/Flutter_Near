@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'civilization_echo/civilization_echo_characters.dart';
@@ -227,11 +228,12 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
         barrierDismissible: false,
         builder: (_) => _CivilizationCharacterSelectionDialog(
           service: _civilizationEchoService,
+          isChanging: false,
         ),
       );
       if (selectedCharacterId == null || !mounted) return;
     }
-    final character = CivilizationEchoCharacterCatalog.tryById(
+    var character = CivilizationEchoCharacterCatalog.tryById(
       selectedCharacterId,
     );
     if (character == null) {
@@ -252,85 +254,130 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
       context: context,
       backgroundColor: AppColors.cardBackground,
       isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 20, 22, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: AspectRatio(
-                  aspectRatio: 2.2,
-                  child: Image.asset(
-                    dungeon.backgroundAsset,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const ColoredBox(
-                      color: AppColors.backgroundDark,
-                      child: Center(
-                        child: Icon(
-                          Icons.forest_rounded,
-                          color: AppColors.primaryBlue,
-                          size: 42,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: AspectRatio(
+                    aspectRatio: 2.2,
+                    child: Image.asset(
+                      dungeon.backgroundAsset,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const ColoredBox(
+                        color: AppColors.backgroundDark,
+                        child: Center(
+                          child: Icon(
+                            Icons.forest_rounded,
+                            color: AppColors.primaryBlue,
+                            size: 42,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                dungeon.name,
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w900,
+                const SizedBox(height: 16),
+                Text(
+                  dungeon.name,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                dungeon.entryDescription,
-                style: const TextStyle(color: AppColors.bodyText, height: 1.55),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                '可能帶回',
-                style: TextStyle(
-                  color: AppColors.accentPink,
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 12),
+                Text(
+                  dungeon.entryDescription,
+                  style: const TextStyle(
+                    color: AppColors.bodyText,
+                    height: 1.55,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                materialNames,
-                style: const TextStyle(color: AppColors.bodyText, fontSize: 13),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                '今日剩餘 ${_civilizationStatus.remainingCount} / '
-                '$civilizationEchoDailyLimit 次。'
-                '只有成功通關並結算素材才會消耗一次。',
-                style: const TextStyle(
-                  color: Color(0xFF84C8BF),
-                  fontSize: 13,
-                  height: 1.45,
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '目前文明英靈：${character!.name}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFFF2E7CF),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton(
+                      onPressed: () async {
+                        final changedId = await showDialog<String>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => _CivilizationCharacterSelectionDialog(
+                            service: _civilizationEchoService,
+                            isChanging: true,
+                            currentCharacterId: character!.id,
+                          ),
+                        );
+                        if (changedId == null || !context.mounted) return;
+                        final changedCharacter =
+                            CivilizationEchoCharacterCatalog.tryById(changedId);
+                        if (changedCharacter == null) return;
+                        setSheetState(() => character = changedCharacter);
+                      },
+                      child: const Text('更換角色'),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                '左右移動　·　淨化　·　觀察危險前兆',
-                style: TextStyle(color: AppColors.primaryBlue, fontSize: 12),
-              ),
-              const SizedBox(height: 8),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () => Navigator.pop(context, true),
-                  label: const Text('進入文明回響'),
+                const SizedBox(height: 14),
+                const Text(
+                  '可能帶回',
+                  style: TextStyle(
+                    color: AppColors.accentPink,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                Text(
+                  materialNames,
+                  style: const TextStyle(
+                    color: AppColors.bodyText,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '今日剩餘 ${_civilizationStatus.remainingCount} / '
+                  '$civilizationEchoDailyLimit 次。'
+                  '只有成功通關並結算素材才會消耗一次。',
+                  style: const TextStyle(
+                    color: Color(0xFF84C8BF),
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  '左右移動　·　淨化　·　觀察危險前兆',
+                  style: TextStyle(color: AppColors.primaryBlue, fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.pop(context, true),
+                    label: const Text('進入文明回響'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -342,7 +389,7 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
       final run = _civilizationEchoService.createRun(
         dateKey: overview.dateKey,
         dailyStatus: _civilizationStatus,
-        selectedCharacterId: character.id,
+        selectedCharacterId: character!.id,
         dungeon: dungeon,
       );
       final result = await Navigator.of(context).push<CivilizationEchoResult>(
@@ -476,9 +523,17 @@ class _RegionalEventPageState extends State<RegionalEventPage> {
 }
 
 class _CivilizationCharacterSelectionDialog extends StatefulWidget {
-  final CivilizationEchoService service;
+  static const String reheritageKeyId = '[item]key_of_reheritage';
 
-  const _CivilizationCharacterSelectionDialog({required this.service});
+  final CivilizationEchoService service;
+  final bool isChanging;
+  final String? currentCharacterId;
+
+  const _CivilizationCharacterSelectionDialog({
+    required this.service,
+    required this.isChanging,
+    this.currentCharacterId,
+  });
 
   @override
   State<_CivilizationCharacterSelectionDialog> createState() =>
@@ -494,15 +549,32 @@ class _CivilizationCharacterSelectionDialogState
   Future<void> _confirm() async {
     final selectedId = _selectedId;
     if (selectedId == null || _saving) return;
+
     final character = CivilizationEchoCharacterCatalog.byId(selectedId);
+    final keyDefinition = InventoryDictionary.get(
+      _CivilizationCharacterSelectionDialog.reheritageKeyId,
+    );
+    final isSameCharacter = selectedId == widget.currentCharacterId;
+
+    if (widget.isChanging && isSameCharacter) {
+      setState(() => _error = '目前使用的就是「${character.name}」，請選擇其他文明英靈。');
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.cardBackground,
-        title: Text('永久選擇「${character.name}」？'),
-        content: const Text(
-          '角色選定後無法更換。請確認這就是你要映射的文明英靈。',
-          style: TextStyle(color: AppColors.bodyText, height: 1.5),
+        title: Text(
+          widget.isChanging
+              ? '更換為「${character.name}」？'
+              : '選擇「${character.name}」？',
+        ),
+        content: Text(
+          widget.isChanging
+              ? '更換文明英靈將消耗 1 個「${keyDefinition.nameZh}」。確認後會立即扣除道具並套用新的投影。'
+              : '首次映照文明英靈不需消耗道具。確認後會將「${character.name}」設為目前文明英靈。',
+          style: const TextStyle(color: AppColors.bodyText, height: 1.5),
         ),
         actions: [
           TextButton(
@@ -511,7 +583,7 @@ class _CivilizationCharacterSelectionDialogState
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('確認永久選定'),
+            child: Text(widget.isChanging ? '確認更換' : '確認選擇'),
           ),
         ],
       ),
@@ -522,8 +594,13 @@ class _CivilizationCharacterSelectionDialogState
       _saving = true;
       _error = null;
     });
+
     try {
-      await widget.service.saveCharacterSelection(selectedId);
+      if (widget.isChanging) {
+        await _changeCharacterWithKey(selectedId);
+      } else {
+        await widget.service.saveCharacterSelection(selectedId);
+      }
       if (!mounted) return;
       Navigator.pop(context, selectedId);
     } on RegionalEventException catch (error) {
@@ -538,6 +615,71 @@ class _CivilizationCharacterSelectionDialogState
         _saving = false;
         _error = '角色資料儲存失敗，請檢查網路後再試。';
       });
+    }
+  }
+
+  Future<void> _changeCharacterWithKey(String selectedId) async {
+    final localUser = AppData.stationUser;
+    if (localUser == null || localUser.uid.isEmpty) {
+      throw const RegionalEventException('請重新登入後再更換文明角色。');
+    }
+
+    final userRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(localUser.uid);
+    const keyId = _CivilizationCharacterSelectionDialog.reheritageKeyId;
+    final keyName = InventoryDictionary.get(keyId).nameZh;
+
+    try {
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snapshot = await transaction.get(userRef);
+        if (!snapshot.exists) {
+          throw const RegionalEventException('找不到使用者資料。');
+        }
+
+        final data = snapshot.data()!;
+        final storedCharacterId = data['civilization_echo_character'] is String
+            ? data['civilization_echo_character'] as String
+            : null;
+        if (storedCharacterId == null) {
+          throw const RegionalEventException('目前尚未選擇文明角色，請關閉視窗後重新免費選取。');
+        }
+        if (storedCharacterId == selectedId) {
+          throw const RegionalEventException('不能更換成目前正在使用的文明英靈。');
+        }
+
+        final inventory = data['inventory'] is Map
+            ? Map<String, dynamic>.from(data['inventory'] as Map)
+            : <String, dynamic>{};
+        final currentAmount = (inventory[keyId] as num?)?.toInt() ?? 0;
+        if (currentAmount <= 0) {
+          throw RegionalEventException('「$keyName」數量不足，無法更換文明英靈。');
+        }
+
+        if (currentAmount == 1) {
+          inventory.remove(keyId);
+        } else {
+          inventory[keyId] = currentAmount - 1;
+        }
+
+        transaction.update(userRef, {
+          'civilization_echo_character': selectedId,
+          'inventory': inventory,
+        });
+      });
+
+      final currentUser = AppData.stationUser;
+      if (currentUser != null && currentUser.uid == localUser.uid) {
+        AppData.stationUser = currentUser.copyWith(
+          civilizationEchoCharacter: selectedId,
+        );
+      }
+    } on FirebaseException catch (error) {
+      throw RegionalEventException(
+        error.code == 'permission-denied'
+            ? '目前沒有更換文明英靈的權限。'
+            : '更換角色失敗，請檢查網路後再試。',
+      );
     }
   }
 
@@ -580,9 +722,10 @@ class _CivilizationCharacterSelectionDialogState
                   ),
                 ],
               ),
-              const Text(
-                '光精靈正在召募能淨化站點周圍、修復星塵風暴影響地區的人。'
-                '它依循不同文明世代傳承的淨化技藝，製作特殊的英靈投影，並映射在玩家身上。',
+              Text(
+                widget.isChanging
+                    ? '選擇新的文明英靈投影。更換成功時會消耗 1 個「${InventoryDictionary.get(_CivilizationCharacterSelectionDialog.reheritageKeyId).nameZh}」。'
+                    : '光精靈正在召募能淨化站點周圍、修復星塵風暴影響地區的人。它依循不同文明世代傳承的淨化技藝，製作特殊的英靈投影，並映射在玩家身上。',
                 style: TextStyle(
                   color: AppColors.bodyText,
                   height: 1.55,
@@ -605,6 +748,7 @@ class _CivilizationCharacterSelectionDialogState
                           child: _CivilizationCharacterChoiceCard(
                             character: character,
                             selected: character.id == _selectedId,
+                            current: character.id == widget.currentCharacterId,
                             onTap: _saving
                                 ? null
                                 : () => setState(
@@ -633,13 +777,19 @@ class _CivilizationCharacterSelectionDialogState
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.auto_awesome_rounded),
-                label: Text(_saving ? '正在保存角色…' : '確認選擇'),
+                label: Text(
+                  _saving
+                      ? '正在保存角色…'
+                      : widget.isChanging
+                      ? '確認更換'
+                      : '確認選擇',
+                ),
               ),
               const SizedBox(height: 8),
-              const Text(
-                '未選擇時無法確認；寫入成功前不會進入關卡。',
+              Text(
+                widget.isChanging ? '道具只會在角色更換成功時扣除。' : '選取後不得任意更換角色。',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.bodyText, fontSize: 11),
+                style: const TextStyle(color: AppColors.bodyText, fontSize: 11),
               ),
             ],
           ),
@@ -652,11 +802,13 @@ class _CivilizationCharacterSelectionDialogState
 class _CivilizationCharacterChoiceCard extends StatelessWidget {
   final CivilizationCharacterDefinition character;
   final bool selected;
+  final bool current;
   final VoidCallback? onTap;
 
   const _CivilizationCharacterChoiceCard({
     required this.character,
     required this.selected,
+    required this.current,
     required this.onTap,
   });
 
@@ -684,8 +836,8 @@ class _CivilizationCharacterChoiceCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: 245,
+              AspectRatio(
+                aspectRatio: 1.35,
                 child: _CharacterSpritePreview(
                   assetPath: ritual.assetPath,
                   columns: ritual.columns,
@@ -706,6 +858,17 @@ class _CivilizationCharacterChoiceCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (current) ...[
+                    const Text(
+                      '目前',
+                      style: TextStyle(
+                        color: Color(0xFF83C9C6),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (selected)
                     const Icon(
                       Icons.check_circle_rounded,
@@ -767,7 +930,7 @@ class _CharacterSpritePreview extends StatelessWidget {
             assetPath,
             width: constraints.maxWidth * columns,
             height: constraints.maxHeight,
-            fit: BoxFit.fill,
+            fit: BoxFit.contain,
             alignment: Alignment.centerLeft,
             errorBuilder: (_, _, _) => ColoredBox(
               color: const Color(0xFF11131A),
