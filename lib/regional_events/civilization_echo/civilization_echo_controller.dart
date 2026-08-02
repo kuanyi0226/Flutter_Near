@@ -179,6 +179,8 @@ class CivilizationEchoController extends ChangeNotifier {
 
   double playerX = 120;
   double playerVelocity = 0;
+  double guardianX = 82;
+  double guardianVelocity = 0;
   double movement = 0;
   double movementBlend = 0;
   double walkDistance = 0;
@@ -660,6 +662,7 @@ class CivilizationEchoController extends ChangeNotifier {
 
     final safeDt = dt.clamp(0.0, 1 / 30).toDouble();
     animationClock += safeDt;
+    _tickGuardianFollow(safeDt);
     effectAge += safeDt;
     specialCooldown = math.max(0.0, specialCooldown - safeDt);
     invulnerability = math.max(0.0, invulnerability - safeDt);
@@ -716,6 +719,23 @@ class CivilizationEchoController extends ChangeNotifier {
 
     _emitScene();
     _emitHud(dt: safeDt);
+  }
+
+  void _tickGuardianFollow(double dt) {
+    const followDistance = 38.0;
+    const springStrength = 30.0;
+    const damping = 10.5;
+
+    final targetX = playerX - followDistance;
+    final acceleration =
+        (targetX - guardianX) * springStrength - guardianVelocity * damping;
+    guardianVelocity += acceleration * dt;
+    guardianX += guardianVelocity * dt;
+
+    if ((targetX - guardianX).abs() < .02 && guardianVelocity.abs() < .02) {
+      guardianX = targetX;
+      guardianVelocity = 0;
+    }
   }
 
   void _tickMovement(double dt) {
@@ -1552,6 +1572,8 @@ class CivilizationEchoController extends ChangeNotifier {
         .toList(growable: false);
     playerX = definition.resolvedPlayerStartX;
     playerVelocity = 0;
+    guardianX = playerX - 38;
+    guardianVelocity = 0;
     movement = 0;
     movementBlend = 0;
     walkDistance = 0;

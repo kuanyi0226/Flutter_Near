@@ -94,6 +94,8 @@ class _GuardianPageState extends State<GuardianPage> {
       final uniqueIds = ownedIds.toSet().toList(growable: true);
       final nextTokenTimestamp = data['next_token_at'] as Timestamp?;
 
+      _syncGuardianIdsToAppData(storedIds); // Update AppData
+
       if (!mounted) return;
       setState(() {
         _ownedGuardianIds = uniqueIds;
@@ -159,26 +161,41 @@ class _GuardianPageState extends State<GuardianPage> {
     final ref = _guardianListRef;
     if (ref == null) return;
 
+    final updatedGuardianIds = _serializedGuardianIds(selectedId: guardianId);
+
     setState(() => _isSaving = true);
 
     try {
       await ref.set({
-        'guardian_ids': _serializedGuardianIds(selectedId: guardianId),
-        // next_token_at 是所有守護神共用的計時器。
-        // 更換陪伴守護神時不可重新開始 24 小時倒數。
+        'guardian_ids': updatedGuardianIds,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+
+      _syncGuardianIdsToAppData(updatedGuardianIds);
 
       if (!mounted) return;
       setState(() {
         _equippedGuardianId = guardianId;
       });
+
       _showMessage('已邀請 ${GuardianDictionary.get(guardianId).nameZh}');
     } catch (error) {
       _showMessage('裝備失敗：$error');
     } finally {
-      if (mounted) setState(() => _isSaving = false);
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
     }
+  }
+
+  // Update AppData.stationUser.guardianIds
+  void _syncGuardianIdsToAppData(List<String> guardianIds) {
+    final currentUser = AppData.stationUser;
+    if (currentUser == null) return;
+
+    AppData.stationUser = currentUser.copyWith(
+      guardianIds: List<String>.unmodifiable(guardianIds),
+    );
   }
 
   Future<void> _unequipGuardian() async {
@@ -187,24 +204,30 @@ class _GuardianPageState extends State<GuardianPage> {
     final ref = _guardianListRef;
     if (ref == null) return;
 
+    final updatedGuardianIds = _serializedGuardianIds();
+
     setState(() => _isSaving = true);
 
     try {
       await ref.set({
-        'guardian_ids': _serializedGuardianIds(),
-        // 暫別只取消陪伴狀態，共用倒數仍保留。
+        'guardian_ids': updatedGuardianIds,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+
+      _syncGuardianIdsToAppData(updatedGuardianIds);
 
       if (!mounted) return;
       setState(() {
         _equippedGuardianId = null;
       });
+
       _showMessage('守護神已暫別');
     } catch (error) {
       _showMessage('卸下失敗：$error');
     } finally {
-      if (mounted) setState(() => _isSaving = false);
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
     }
   }
 

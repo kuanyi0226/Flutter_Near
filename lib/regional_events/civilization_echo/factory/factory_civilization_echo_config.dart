@@ -625,10 +625,10 @@ abstract final class FactoryCivilizationEchoCatalog {
         ),
         'factory_follow_work_light': CivilizationRecoveryEventDefinition(
           id: 'factory_follow_work_light',
-          name: '工作燈追隨亮起',
+          name: '工作吊燈亮起',
           trigger: CivilizationRecoveryTrigger.purifiedObjectChance,
           rarity: CivilizationRecoveryRarity.common,
-          probability: 0.3,
+          probability: 0.4,
           allowedStageIds: _allFactoryStageIds,
           sceneEffectId: 'factory_follow_work_light',
           message: '一盞工作燈，替剛甦醒的機械留下了光。',

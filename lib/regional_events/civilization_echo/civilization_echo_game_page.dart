@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../materials/app_colors.dart';
+import '../../materials/app_data.dart';
+import '../../materials/guardian_info.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../regional_event_service.dart';
 import '../../widgets/bgm_player.dart';
@@ -41,6 +43,8 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   List<ui.Image?> _effectSprites = const [];
   List<ui.Image?> _animalSprites = const [];
   Map<String, ui.Image?> _sceneEffectSprites = const {};
+  List<ui.Image> _guardianFrames = const [];
+  List<Duration> _guardianFrameDurations = const [];
   bool _assetsReady = false;
   int _stageAssetLoadToken = 0;
   bool _showBriefing = true;
@@ -75,6 +79,8 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   }
 
   Future<void> _loadAssets() async {
+    await _loadSelectedGuardianAnimation();
+
     final actionAssets = CivilizationCharacterAction.values
         .map(widget.run.character.action)
         .map((action) => action.assetPath)
@@ -113,6 +119,64 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
         .take(animalAssets.length)
         .toList(growable: false);
     await _loadStageAssets();
+  }
+
+  Future<void> _loadSelectedGuardianAnimation() async {
+    const selectedPrefix = '[selected]';
+    final guardianIds = AppData.stationUser?.guardian_ids ?? const <String>[];
+
+    String? selectedGuardianId;
+    for (final rawId in guardianIds) {
+      if (!rawId.startsWith(selectedPrefix)) continue;
+      final id = rawId.substring(selectedPrefix.length).trim();
+      if (id.isNotEmpty) {
+        selectedGuardianId = id;
+        break;
+      }
+    }
+
+    if (selectedGuardianId == null) return;
+    final guardian = GuardianDictionary.guardians[selectedGuardianId];
+    if (guardian == null || guardian.imagePath.isEmpty) return;
+
+    ui.Codec? codec;
+    final loadedFrames = <ui.Image>[];
+    final loadedDurations = <Duration>[];
+
+    try {
+      final data = await rootBundle.load(guardian.imagePath);
+      codec = await ui.instantiateImageCodec(
+        data.buffer.asUint8List(),
+        allowUpscaling: false,
+      );
+
+      for (var index = 0; index < codec.frameCount; index++) {
+        final frame = await codec.getNextFrame();
+        loadedFrames.add(frame.image);
+        loadedDurations.add(
+          frame.duration > Duration.zero
+              ? frame.duration
+              : const Duration(milliseconds: 100),
+        );
+      }
+    } catch (_) {
+      for (final frame in loadedFrames) {
+        frame.dispose();
+      }
+      return;
+    } finally {
+      codec?.dispose();
+    }
+
+    if (!mounted) {
+      for (final frame in loadedFrames) {
+        frame.dispose();
+      }
+      return;
+    }
+
+    _guardianFrames = List<ui.Image>.unmodifiable(loadedFrames);
+    _guardianFrameDurations = List<Duration>.unmodifiable(loadedDurations);
   }
 
   Future<void> _loadStageAssets() async {
@@ -243,6 +307,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       ..._effectSprites,
       ..._animalSprites,
       ..._sceneEffectSprites.values,
+      ..._guardianFrames,
     ]) {
       image?.dispose();
     }
@@ -473,6 +538,8 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
                       effectSprites: _effectSprites,
                       animalSprites: _animalSprites,
                       sceneEffectSprites: _sceneEffectSprites,
+                      guardianFrames: _guardianFrames,
+                      guardianFrameDurations: _guardianFrameDurations,
                       repaint: _controller.sceneRepaint,
                     ),
                   ),

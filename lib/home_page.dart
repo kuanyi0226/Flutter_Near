@@ -186,56 +186,86 @@ class HomePage extends StatelessWidget {
   }
 }
 
-/// 背景：細網格線 + 四角暗角
-/// 網格線刻意用 bodyText 的科技灰藍調，不額外定義新色碼。
-
-class _EquippedGuardianOverlay extends StatelessWidget {
+class _EquippedGuardianOverlay extends StatefulWidget {
   const _EquippedGuardianOverlay();
 
+  @override
+  State<_EquippedGuardianOverlay> createState() =>
+      _EquippedGuardianOverlayState();
+}
+
+class _EquippedGuardianOverlayState extends State<_EquippedGuardianOverlay> {
   static const String _selectedPrefix = '[selected]';
+
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _subscription;
+
+  List<String> _guardianIds = const <String>[];
+
+  @override
+  void initState() {
+    super.initState();
+
+    final uid = AppData.stationUser?.uid;
+    if (uid == null) return;
+
+    _subscription = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('guardian')
+        .doc('guardian_list')
+        .snapshots()
+        .listen((snapshot) {
+          final guardianIds = List<String>.from(
+            snapshot.data()?['guardian_ids'] as List? ?? const <String>[],
+          );
+
+          final currentUser = AppData.stationUser;
+          if (currentUser != null) {
+            AppData.stationUser = currentUser.copyWith(
+              guardianIds: List<String>.unmodifiable(guardianIds),
+            );
+          }
+
+          if (!mounted) return;
+          setState(() {
+            _guardianIds = guardianIds;
+          });
+        });
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final uid = AppData.stationUser?.uid;
-    if (uid == null) return const SizedBox.shrink();
+    String? selectedGuardianId;
 
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('guardian')
-          .doc('guardian_list')
-          .snapshots(),
-      builder: (context, snapshot) {
-        final guardianIds = List<String>.from(
-          snapshot.data?.data()?['guardian_ids'] as List? ?? const <String>[],
-        );
+    for (final rawId in _guardianIds) {
+      if (!rawId.startsWith(_selectedPrefix)) continue;
 
-        String? selectedGuardianId;
-        for (final rawId in guardianIds) {
-          if (!rawId.startsWith(_selectedPrefix)) continue;
+      final id = rawId.substring(_selectedPrefix.length).trim();
+      if (id.isNotEmpty) {
+        selectedGuardianId = id;
+        break;
+      }
+    }
 
-          final id = rawId.substring(_selectedPrefix.length).trim();
-          if (id.isNotEmpty) {
-            selectedGuardianId = id;
-            break;
-          }
-        }
+    if (selectedGuardianId == null) {
+      return const SizedBox.shrink();
+    }
 
-        if (selectedGuardianId == null) {
-          return const SizedBox.shrink();
-        }
+    final guardian = GuardianDictionary.guardians[selectedGuardianId];
 
-        final guardian = GuardianDictionary.guardians[selectedGuardianId];
-        if (guardian == null) {
-          return const SizedBox.shrink();
-        }
+    if (guardian == null) {
+      return const SizedBox.shrink();
+    }
 
-        return _FloatingGuardian(
-          key: ValueKey(selectedGuardianId),
-          assetPath: guardian.imagePath,
-        );
-      },
+    return _FloatingGuardian(
+      key: ValueKey(selectedGuardianId),
+      assetPath: guardian.imagePath,
     );
   }
 }

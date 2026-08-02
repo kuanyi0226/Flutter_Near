@@ -7,6 +7,7 @@ class StationUser {
   final Map<String, dynamic> settings;
   final Map<String, dynamic> energy;
   final String? civilizationEchoCharacter;
+  final List<String> guardian_ids;
 
   StationUser({
     required this.uid,
@@ -17,6 +18,7 @@ class StationUser {
     this.settings = const {'mail_notification': false, 'bgmMuted': false},
     this.energy = const {'current': 100, 'lastUpdated': ''},
     this.civilizationEchoCharacter,
+    this.guardian_ids = const <String>[],
   });
 
   factory StationUser.fromJson(Map<String, dynamic> json) {
@@ -35,6 +37,9 @@ class StationUser {
       civilizationEchoCharacter: json['civilization_echo_character'] is String
           ? json['civilization_echo_character'] as String
           : null,
+      guardian_ids: List<String>.from(
+        json['guardian_ids'] as List? ?? const <String>[],
+      ),
     );
   }
 
@@ -46,6 +51,7 @@ class StationUser {
     Map<String, dynamic>? settings,
     Map<String, dynamic>? energy,
     String? civilizationEchoCharacter,
+    List<String>? guardianIds,
   }) {
     return StationUser(
       uid: uid,
@@ -57,6 +63,7 @@ class StationUser {
       energy: energy ?? this.energy,
       civilizationEchoCharacter:
           civilizationEchoCharacter ?? this.civilizationEchoCharacter,
+      guardian_ids: guardianIds ?? guardian_ids,
     );
   }
 
@@ -71,6 +78,7 @@ class StationUser {
       'energy': energy,
       if (civilizationEchoCharacter != null)
         'civilization_echo_character': civilizationEchoCharacter,
+      'guardian_ids': guardian_ids,
     };
   }
 }

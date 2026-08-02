@@ -17,10 +17,17 @@ class CivilizationEchoPainter extends CustomPainter {
   final List<ui.Image?> effectSprites;
   final List<ui.Image?> animalSprites;
   final Map<String, ui.Image?> sceneEffectSprites;
+  final List<ui.Image> guardianFrames;
+  final List<Duration> guardianFrameDurations;
   static final Expando<_SunbeamVisibility> _sunbeamVisibility = Expando();
   final Map<EchoSunbeamState, _SunbeamGeometry> _sunbeamGeometryCache = {};
   final Paint _sunbeamMeshPaint = Paint()..isAntiAlias = true;
   final Paint _sunbeamLandingPaint = Paint()..isAntiAlias = true;
+  double? _guardianScreenX;
+  double? _guardianScreenY;
+  double _guardianVelocityX = 0;
+  double _guardianVelocityY = 0;
+  double? _lastGuardianClock;
 
   CivilizationEchoPainter({
     required this.controller,
@@ -30,6 +37,8 @@ class CivilizationEchoPainter extends CustomPainter {
     required this.effectSprites,
     required this.animalSprites,
     this.sceneEffectSprites = const {},
+    this.guardianFrames = const [],
+    this.guardianFrameDurations = const [],
     required Listenable repaint,
   }) : super(repaint: repaint);
 
@@ -1586,6 +1595,118 @@ class CivilizationEchoPainter extends CustomPainter {
     }
   }
 
+  ui.Image? _currentGuardianFrame() {
+    if (guardianFrames.isEmpty) return null;
+    if (guardianFrames.length == 1 || guardianFrameDurations.isEmpty) {
+      return guardianFrames.first;
+    }
+
+    final frameCount = math.min(
+      guardianFrames.length,
+      guardianFrameDurations.length,
+    );
+    var totalMicroseconds = 0;
+    for (var index = 0; index < frameCount; index++) {
+      totalMicroseconds += math.max(
+        1000,
+        guardianFrameDurations[index].inMicroseconds,
+      );
+    }
+    if (totalMicroseconds <= 0) return guardianFrames.first;
+
+    var cursor =
+        (controller.animationClock * Duration.microsecondsPerSecond).round() %
+        totalMicroseconds;
+    for (var index = 0; index < frameCount; index++) {
+      final duration = math.max(
+        1000,
+        guardianFrameDurations[index].inMicroseconds,
+      );
+      if (cursor < duration) return guardianFrames[index];
+      cursor -= duration;
+    }
+    return guardianFrames.first;
+  }
+
+  Offset _guardianFollowerCenter({
+    required Offset foot,
+    required double characterWidth,
+    required double characterHeight,
+    required bool characterFacingRight,
+  }) {
+    final targetX =
+        foot.dx +
+        (characterFacingRight ? -characterWidth * .43 : characterWidth * .56);
+    final targetY =
+        foot.dy -
+        characterHeight * .70 +
+        math.sin(controller.animationClock * 2.25) * 3.2;
+
+    final previousClock = _lastGuardianClock;
+    final dt = previousClock == null
+        ? 1 / 60
+        : (controller.animationClock - previousClock)
+              .clamp(0.0, 1 / 20)
+              .toDouble();
+    _lastGuardianClock = controller.animationClock;
+
+    if (_guardianScreenX == null || _guardianScreenY == null) {
+      _guardianScreenX = targetX;
+      _guardianScreenY = targetY;
+      return Offset(targetX, targetY);
+    }
+
+    const stiffness = 54.0;
+    const damping = 13.5;
+    _guardianVelocityX += (targetX - _guardianScreenX!) * stiffness * dt;
+    _guardianVelocityY += (targetY - _guardianScreenY!) * stiffness * dt;
+
+    final dampingFactor = math.exp(-damping * dt);
+    _guardianVelocityX *= dampingFactor;
+    _guardianVelocityY *= dampingFactor;
+    _guardianScreenX = _guardianScreenX! + _guardianVelocityX * dt;
+    _guardianScreenY = _guardianScreenY! + _guardianVelocityY * dt;
+
+    return Offset(_guardianScreenX!, _guardianScreenY!);
+  }
+
+  void _paintGuardianFollower(
+    Canvas canvas, {
+    required Offset center,
+    required double characterWidth,
+  }) {
+    final frame = _currentGuardianFrame();
+    if (frame == null) return;
+
+    final width = (characterWidth * .31).clamp(34.0, 47.0).toDouble();
+    final aspectRatio = frame.height / math.max(1, frame.width);
+    final height = width * aspectRatio;
+    final destination = Rect.fromCenter(
+      center: center,
+      width: width,
+      height: height,
+    );
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(center.dx, center.dy + height * .41),
+        width: width * .58,
+        height: width * .12,
+      ),
+      Paint()
+        ..color = Colors.black.withValues(alpha: .16)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+    );
+    canvas.drawImageRect(
+      frame,
+      Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble()),
+      destination,
+      Paint()
+        ..filterQuality = FilterQuality.high
+        ..isAntiAlias = true,
+    );
+  }
+
   void _paintCharacter(Canvas canvas, Size size, _SceneProjection projection) {
     final foot = Offset(
       projection.worldToScreenX(controller.playerX),
@@ -1699,6 +1820,20 @@ class CivilizationEchoPainter extends CustomPainter {
     final sway = controller.isVisuallyMoving
         ? math.sin(walkPhase * math.pi * 2) * .006 * motion
         : 0.0;
+    final guardianCenter = _guardianFollowerCenter(
+      foot: foot,
+      characterWidth: width,
+      characterHeight: visualHeight,
+      characterFacingRight: renderedFacingRight,
+    );
+
+    if (renderedFacingRight) {
+      _paintGuardianFollower(
+        canvas,
+        center: guardianCenter,
+        characterWidth: width,
+      );
+    }
 
     canvas.save();
     canvas.translate(foot.dx, foot.dy);
@@ -1721,6 +1856,14 @@ class CivilizationEchoPainter extends CustomPainter {
         ..color = Colors.white,
     );
     canvas.restore();
+
+    if (!renderedFacingRight) {
+      _paintGuardianFollower(
+        canvas,
+        center: guardianCenter,
+        characterWidth: width,
+      );
+    }
 
     if (controller.invulnerability > 0) {
       final aura =
@@ -3042,7 +3185,9 @@ class CivilizationEchoPainter extends CustomPainter {
         oldDelegate.characterSprites != characterSprites ||
         oldDelegate.objectSprites != objectSprites ||
         oldDelegate.effectSprites != effectSprites ||
-        oldDelegate.animalSprites != animalSprites;
+        oldDelegate.animalSprites != animalSprites ||
+        oldDelegate.guardianFrames != guardianFrames ||
+        oldDelegate.guardianFrameDurations != guardianFrameDurations;
   }
 }
 
