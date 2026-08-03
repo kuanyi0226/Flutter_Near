@@ -45,6 +45,12 @@ app.*.map.json
 /android/app/release
 /android/.kotlin/
 
+# Android release signing
+android/key.properties
+android/keystore/
+*.jks
+*.keystore
+
 # iOS SPM caches & build products
 ios/build/ 
 

@@ -367,7 +367,7 @@ class _ObservatoryPageState extends State<ObservatoryPage>
           urlTemplate:
               'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
           subdomains: const ['a', 'b', 'c', 'd'],
-          userAgentPackageName: 'com.near.app',
+          userAgentPackageName: 'tw.near.app',
         ),
 
         // The New Dynamic Stardust Mist Overlay Layer[cite: 18]

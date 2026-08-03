@@ -64,9 +64,11 @@ class DefaultFirebaseOptions {
     messagingSenderId: '993697812988',
     projectId: 'near-6dcb3',
     storageBucket: 'near-6dcb3.firebasestorage.app',
-    androidClientId: '993697812988-770ji7802ov0aqgukqm0l99rbo6ehegf.apps.googleusercontent.com',
-    iosClientId: '993697812988-cp48bh08mvh1gqcm8f703nr49i25fhg0.apps.googleusercontent.com',
-    iosBundleId: 'com.example.near',
+    androidClientId:
+        '993697812988-770ji7802ov0aqgukqm0l99rbo6ehegf.apps.googleusercontent.com',
+    iosClientId:
+        '993697812988-cp48bh08mvh1gqcm8f703nr49i25fhg0.apps.googleusercontent.com',
+    iosBundleId: 'tw.near.social',
   );
 
   static const FirebaseOptions macos = FirebaseOptions(
@@ -75,7 +77,7 @@ class DefaultFirebaseOptions {
     messagingSenderId: '993697812988',
     projectId: 'near-6dcb3',
     storageBucket: 'near-6dcb3.firebasestorage.app',
-    iosBundleId: 'com.example.near',
+    iosBundleId: 'tw.near.social',
   );
 
   static const FirebaseOptions windows = FirebaseOptions(

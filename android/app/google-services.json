@@ -7,18 +7,18 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:993697812988:android:cc3fdf839ad63445d26279",
+        "mobilesdk_app_id": "1:993697812988:android:1a6abf04a3192071d26279",
         "android_client_info": {
-          "package_name": "com.example.near"
+          "package_name": "tw.near.app"
         }
       },
       "oauth_client": [
         {
-          "client_id": "993697812988-770ji7802ov0aqgukqm0l99rbo6ehegf.apps.googleusercontent.com",
+          "client_id": "993697812988-88afm9ld5aq8a9d8f9m3ernq0gr2hc4o.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.example.near",
-            "certificate_hash": "3c8077881025ff286768c5c15b5ef820d2b7ce19"
+            "package_name": "tw.near.app",
+            "certificate_hash": "e507f47e4b29e640e83f552da5197874daeecb63"
           }
         },
         {
