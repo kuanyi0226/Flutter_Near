@@ -1,5 +1,6 @@
 // lib/services/auth_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -209,6 +210,91 @@ class AuthService {
     AppData.stationUser = null;
     await GoogleSignIn().signOut();
     await _auth.signOut();
+  }
+
+  /// 永久刪除目前帳號。
+  ///
+  /// Flutter 端只負責重新驗證身分，實際刪除由 Cloud Function 使用
+  /// Admin SDK 執行，以便遞迴刪除 users/{uid} 下的所有子集合。
+  static Future<void> deleteCurrentAccount({String? password}) async {
+    final firebaseUser = _auth.currentUser;
+    if (firebaseUser == null) {
+      throw FirebaseAuthException(
+        code: 'user-not-found',
+        message: '目前沒有已登入的使用者',
+      );
+    }
+
+    await _reauthenticateForAccountDeletion(firebaseUser, password: password);
+
+    final callable = FirebaseFunctions.instance.httpsCallable(
+      'deleteCurrentAccount',
+    );
+    await callable.call<void>();
+
+    AppData.stationUser = null;
+
+    try {
+      await GoogleSignIn().signOut();
+    } catch (_) {
+      // 非 Google 帳號可安全忽略。
+    }
+
+    // 後端已刪除 Auth 帳號；這裡仍清除本機 Firebase Auth 狀態。
+    await _auth.signOut();
+  }
+
+  static Future<void> _reauthenticateForAccountDeletion(
+    User firebaseUser, {
+    String? password,
+  }) async {
+    final providerIds = firebaseUser.providerData
+        .map((provider) => provider.providerId)
+        .toSet();
+
+    if (providerIds.contains(EmailAuthProvider.PROVIDER_ID)) {
+      final email = firebaseUser.email;
+      if (email == null || email.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'missing-email',
+          message: '找不到此帳號的 Email',
+        );
+      }
+      if (password == null || password.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'missing-password',
+          message: '請輸入目前密碼以確認刪除帳號',
+        );
+      }
+
+      final credential = EmailAuthProvider.credential(
+        email: email,
+        password: password,
+      );
+      await firebaseUser.reauthenticateWithCredential(credential);
+      return;
+    }
+
+    if (providerIds.contains(GoogleAuthProvider.PROVIDER_ID)) {
+      final googleUser = await GoogleSignIn().signIn();
+      if (googleUser == null) {
+        throw FirebaseAuthException(
+          code: 'reauthentication-cancelled',
+          message: '已取消 Google 身分驗證',
+        );
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final credential = GoogleAuthProvider.credential(
+        idToken: googleAuth.idToken,
+        accessToken: googleAuth.accessToken,
+      );
+      await firebaseUser.reauthenticateWithCredential(credential);
+      return;
+    }
+
+    // 其他登入供應商仍交由 Firebase 嘗試刪除；若登入時間過久，
+    // Firebase 會回傳 requires-recent-login。
   }
 
   /// 更新使用者暱稱

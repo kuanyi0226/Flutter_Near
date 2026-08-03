@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../classes/station_user.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
@@ -43,8 +45,109 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
+  final ScrollController _scrollController = ScrollController();
   bool _isLoading = false;
   bool _isFocusMode = false;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<String?> _requestCurrentPassword() {
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PasswordConfirmationDialog(
+        inputDecoration: _buildInputDecoration('輸入目前密碼'),
+      ),
+    );
+  }
+
+  Future<void> _handleDeleteAccount() async {
+    final firebaseUser = FirebaseAuth.instance.currentUser;
+    if (firebaseUser == null || _isLoading) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Text(
+            '永久刪除帳號？',
+            style: TextStyle(
+              color: Colors.redAccent,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: const Text(
+            '刪除後將無法復原，登入帳號與使用者資料都會被永久移除。',
+            style: TextStyle(color: AppColors.bodyText, height: 1.55),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text(
+                '取消',
+                style: TextStyle(color: AppColors.bodyText),
+              ),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('永久刪除'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    String? password;
+    final usesPassword = firebaseUser.providerData.any(
+      (provider) => provider.providerId == EmailAuthProvider.PROVIDER_ID,
+    );
+    if (usesPassword) {
+      password = await _requestCurrentPassword();
+      if (password == null || password.isEmpty || !mounted) return;
+    }
+
+    setState(() => _isLoading = true);
+    try {
+      await AuthService.deleteCurrentAccount(password: password);
+      if (!mounted) return;
+
+      // 回到最底層頁面；App 的登入狀態監聽會因 Firebase Auth 帳號
+      // 已刪除而顯示登入頁。
+      Navigator.of(
+        context,
+        rootNavigator: true,
+      ).popUntil((route) => route.isFirst);
+    } on FirebaseAuthException catch (error) {
+      final message = switch (error.code) {
+        'wrong-password' || 'invalid-credential' => '密碼不正確，請重新輸入',
+        'requires-recent-login' => '登入時間過久，請重新登入後再刪除帳號',
+        'reauthentication-cancelled' => '已取消身分驗證',
+        _ => error.message ?? '刪除帳號失敗',
+      };
+      _showMessage(message);
+    } on FirebaseFunctionsException catch (error) {
+      _showMessage(error.message ?? '伺服器無法刪除帳號，請稍後再試');
+    } catch (error) {
+      _showMessage('刪除帳號失敗：$error');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
 
   void _showMessage(String msg) {
     if (!mounted) return;
@@ -630,6 +733,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   duration: const Duration(milliseconds: 400),
                   opacity: _isFocusMode ? 0.0 : 1.0,
                   child: SingleChildScrollView(
+                    controller: _scrollController,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 24,
                       vertical: 16,
@@ -644,6 +748,25 @@ class _ProfilePageState extends State<ProfilePage> {
 
                         const SizedBox(height: 24),
                         _buildSettingsList(context, titles, currentAvatars),
+                        const SizedBox(height: 28),
+                        TextButton(
+                          onPressed: _isLoading ? null : _handleDeleteAccount,
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.redAccent,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 12,
+                            ),
+                          ),
+                          child: const Text(
+                            '刪除帳號',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
                       ],
                     ),
                   ),
@@ -1024,6 +1147,70 @@ class _ProfilePageState extends State<ProfilePage> {
         color: AppColors.bodyText,
       ), // 💡 次要箭頭採用內文灰[cite: 27]
       onTap: onTap,
+    );
+  }
+}
+
+class _PasswordConfirmationDialog extends StatefulWidget {
+  final InputDecoration inputDecoration;
+
+  const _PasswordConfirmationDialog({required this.inputDecoration});
+
+  @override
+  State<_PasswordConfirmationDialog> createState() =>
+      _PasswordConfirmationDialogState();
+}
+
+class _PasswordConfirmationDialogState
+    extends State<_PasswordConfirmationDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final password = _controller.text.trim();
+    if (password.isEmpty) return;
+    Navigator.of(context).pop(password);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.cardBackground,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Text(
+        '確認目前密碼',
+        style: TextStyle(
+          color: AppColors.titleText,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      content: TextField(
+        controller: _controller,
+        obscureText: true,
+        autofocus: true,
+        style: const TextStyle(color: AppColors.titleText),
+        decoration: widget.inputDecoration,
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消', style: TextStyle(color: AppColors.bodyText)),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.redAccent,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('繼續刪除'),
+        ),
+      ],
     );
   }
 }

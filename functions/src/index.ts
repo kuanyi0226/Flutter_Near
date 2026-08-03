@@ -1212,3 +1212,47 @@ export const finalizeApprovedStationStamp = onDocumentUpdated(
     }
   },
 );
+
+// ============================================================================
+// 功能：永久刪除目前使用者帳號
+// ============================================================================
+//
+// 刪除順序：
+// 1. 遞迴刪除 users/{uid} 底下所有子集合與文件
+// 2. 刪除 users/{uid} 本身
+// 3. 刪除 Firebase Authentication 帳號
+//
+// 這段使用 Admin SDK，不受客戶端 Firestore Security Rules 限制。
+// Flutter 端只能刪除「目前登入者自己」，uid 直接取自 request.auth。
+export const deleteCurrentAccount = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "請先登入。");
+  }
+
+  const userRef = db.collection("users").doc(uid);
+  const bucket = admin.storage().bucket();
+
+  try {
+    // 先刪除使用者頭像。檔案不存在時 ignoreNotFound 不會拋錯。
+    await bucket.file(`userImg/${uid}.jpg`).delete({
+      ignoreNotFound: true,
+    });
+
+    // recursiveDelete 會刪除 users/{uid} 以及其下所有層級的子集合。
+    await db.recursiveDelete(userRef);
+
+    // 最後才移除 Firebase Authentication 帳號。
+    await admin.auth().deleteUser(uid);
+
+    console.log(`[AccountDeletion] 使用者 ${uid} 已永久刪除。`);
+    return {deleted: true};
+  } catch (error) {
+    console.error(`[AccountDeletion] 刪除使用者 ${uid} 失敗：`, error);
+    throw new HttpsError(
+      "internal",
+      "帳號刪除失敗，請稍後再試。",
+    );
+  }
+});
+
