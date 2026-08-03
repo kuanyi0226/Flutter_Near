@@ -1,21 +1,15 @@
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
-import '../../materials/regional_event_limits.dart';
 import '../../materials/app_data.dart';
 import '../regional_event_service.dart';
 import 'civilization_echo_characters.dart';
 import 'civilization_echo_config.dart';
 import 'civilization_echo_models.dart';
-
-class _CivilizationRewardCaps {
-  final int total;
-  final Map<String, int> perItem;
-
-  const _CivilizationRewardCaps({required this.total, required this.perItem});
-}
 
 const int civilizationEchoDailyLimit = 3;
 
@@ -47,15 +41,21 @@ class CivilizationEchoService {
   final String stationId;
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
+  final FirebaseFunctions _functions;
   final math.Random _random = math.Random.secure();
+
   bool _settling = false;
 
   CivilizationEchoService({
     required this.stationId,
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
+    FirebaseFunctions? functions,
   }) : _firestore = firestore ?? FirebaseFirestore.instance,
-       _auth = auth ?? FirebaseAuth.instance;
+       _auth = auth ?? FirebaseAuth.instance,
+       // civilization_echo_functions.ts 未指定 region，會部署到預設
+       // us-central1，因此 Flutter 端也使用預設 instance。
+       _functions = functions ?? FirebaseFunctions.instance;
 
   CivilizationDungeonDefinition get assignedDungeon =>
       CivilizationEchoCatalog.forStationId(stationId);
@@ -86,7 +86,9 @@ class CivilizationEchoService {
     CivilizationDungeonDefinition? dungeon,
   }) {
     if (!dailyStatus.canStart) {
-      throw const RegionalEventException('今天的三次文明回響都已完成，明天再回應新的文明訊號。');
+      throw const RegionalEventException(
+        '今天的三次文明回響都已完成，明天再回應新的文明訊號。',
+      );
     }
 
     final uid = _auth.currentUser?.uid;
@@ -98,16 +100,21 @@ class CivilizationEchoService {
     if (selectedDungeon.id != assignedDungeon.id) {
       throw const RegionalEventException('這個站點沒有偵測到該文明回響副本。');
     }
+
     final character = CivilizationEchoCharacterCatalog.tryById(
       selectedCharacterId,
     );
     if (character == null) {
       throw const RegionalEventException('已選文明角色資料無效，請重新登入後再試。');
     }
+
+    // runId 與 seed 只留在本機遊戲流程使用，不會上傳到 Function。
     final nonce =
         '${DateTime.now().microsecondsSinceEpoch}_${_random.nextInt(1 << 30)}';
     final runId =
-        'echo_${dateKey.replaceAll('-', '')}_${_stableHash(stationId).toRadixString(16)}_$nonce';
+        'echo_${dateKey.replaceAll('-', '')}_'
+        '${_stableHash(stationId).toRadixString(16)}_$nonce';
+
     return CivilizationEchoRun(
       runId: runId,
       seed: _stableHash('$uid|$stationId|$runId'),
@@ -118,13 +125,13 @@ class CivilizationEchoService {
     );
   }
 
-  /// 第一次選定角色時只執行一次 users/{uid} update。一般進入副本只讀
-  /// AppData，不會因此增加 Firestore read 或 listener。
+  /// 第一次選定角色時只執行一次 users/{uid} update。
   Future<void> saveCharacterSelection(String characterId) async {
     final character = CivilizationEchoCharacterCatalog.tryById(characterId);
     if (character == null) {
       throw const RegionalEventException('無法辨識這個文明角色。');
     }
+
     final firebaseUid = _auth.currentUser?.uid;
     final localUser = AppData.stationUser;
     if (firebaseUid == null ||
@@ -132,6 +139,7 @@ class CivilizationEchoService {
         localUser.uid != firebaseUid) {
       throw const RegionalEventException('請重新登入後再選擇文明角色。');
     }
+
     if (localUser.civilizationEchoCharacter != null) {
       if (localUser.civilizationEchoCharacter == characterId) return;
       throw const RegionalEventException('文明角色選定後無法更換。');
@@ -141,6 +149,7 @@ class CivilizationEchoService {
       await _firestore.collection('users').doc(firebaseUid).update({
         'civilization_echo_character': characterId,
       });
+
       final currentUser = AppData.stationUser;
       if (currentUser != null && currentUser.uid == firebaseUid) {
         AppData.stationUser = currentUser.copyWith(
@@ -156,248 +165,96 @@ class CivilizationEchoService {
     }
   }
 
+  /// 結算完全交由 Callable Function 執行。
+  ///
+  /// 上傳內容只有 stationId：
+  /// - 不上傳 characterId
+  /// - 不上傳 experience
+  /// - 不上傳 rewards
+  /// - 不上傳 runId
+  /// - 不上傳 seed
+  ///
+  /// 日期、掉落、經驗、每日次數與背包更新都由伺服器決定。
   Future<CivilizationEchoResult> settle(CivilizationEchoRun run) async {
     if (_settling || run.settling) {
-      throw RegionalEventException('${run.dungeon.name}的回響正在封存，請不要重複點擊。');
+      throw RegionalEventException(
+        '${run.dungeon.name}的回響正在封存，請不要重複點擊。',
+      );
     }
+
     if (!run.completed) {
-      throw RegionalEventException('${run.dungeon.name}尚未完成淨化，現在不能結算。');
+      throw RegionalEventException(
+        '${run.dungeon.name}尚未完成淨化，現在不能結算。',
+      );
     }
-    final uid = _auth.currentUser?.uid;
-    if (uid == null) {
+
+    if (_auth.currentUser == null) {
       throw const RegionalEventException('請先登入再封存文明回響。');
     }
-    _validateRun(run);
+
+    if (run.stationId != stationId) {
+      throw const RegionalEventException('文明回響站點資料不一致。');
+    }
+
     _settling = true;
     run.settling = true;
+
     try {
-      final userRef = _firestore.collection('users').doc(uid);
-      final dailyRef = userRef.collection('regional_event').doc(run.dateKey);
-      final result = await _firestore.runTransaction((transaction) async {
-        final userSnapshot = await transaction.get(userRef);
-        final dailySnapshot = await transaction.get(dailyRef);
-        if (!userSnapshot.exists) {
-          throw const RegionalEventException('找不到使用者資料。');
-        }
-        final userData = userSnapshot.data()!;
-        if (userData['civilization_echo_character'] != run.character.id) {
-          throw const RegionalEventException('本次副本角色與已選文明角色不一致。');
-        }
+      final callable = _functions.httpsCallable(
+        'settleCivilizationEcho',
+        options: HttpsCallableOptions(
+          timeout: const Duration(seconds: 30),
+        ),
+      );
 
-        final daily = dailySnapshot.data() ?? const <String, dynamic>{};
-        final rawEcho = daily['civilizationEcho'];
-        final echo = rawEcho is Map
-            ? Map<String, dynamic>.from(rawEcho)
-            : <String, dynamic>{};
-        final completedCount = ((echo['completedCount'] as num?)?.toInt() ?? 0)
-            .clamp(0, civilizationEchoDailyLimit)
-            .toInt();
-        final claimed = _stringList(
-          echo['claimedRunIds'],
-        ).takeLast(civilizationEchoDailyLimit);
-        final completedRuns = echo['completedRuns'] is Map
-            ? Map<String, dynamic>.from(echo['completedRuns'] as Map)
-            : <String, dynamic>{};
-        if (claimed.contains(run.runId)) {
-          final previous = completedRuns[run.runId] is Map
-              ? Map<String, dynamic>.from(completedRuns[run.runId] as Map)
-              : const <String, dynamic>{};
-          return CivilizationEchoResult.fromMap({
-            'runId': run.runId,
-            'rewards': previous['rewards'] ?? const <String, int>{},
-            'experienceAwarded': (previous['experience'] as num?)?.toInt() ?? 0,
-            'totalExperience': _civilizationExperience(userSnapshot.data()),
-            'alreadyClaimed': true,
-          });
-        }
-
-        if (completedCount >= civilizationEchoDailyLimit) {
-          throw const RegionalEventException('今天的三次文明回響都已完成，明天再回應新的文明訊號。');
-        }
-
-        final inventory = _inventoryFrom(userData['inventory']);
-        for (final entry in run.temporaryInventory.quantities.entries) {
-          inventory[entry.key] = (inventory[entry.key] ?? 0) + entry.value;
-        }
-        final civilization = userData['civilizationEcho'] is Map
-            ? Map<String, dynamic>.from(userData['civilizationEcho'] as Map)
-            : <String, dynamic>{};
-        final previousExperience =
-            (civilization['experience'] as num?)?.toInt() ?? 0;
-        final totalExperience = previousExperience + run.experience;
-        civilization['experience'] = totalExperience;
-        civilization['lastCharacterId'] = run.character.id;
-        civilization['lastDungeonId'] = run.dungeon.id;
-        civilization['updatedAt'] = FieldValue.serverTimestamp();
-
-        final now = Timestamp.now();
-        final nextCount = completedCount + 1;
-        completedRuns[run.runId] = {
-          'runId': run.runId,
-          'dungeonId': run.dungeon.id,
-          'characterId': run.character.id,
-          'stationId': run.stationId,
-          'seed': run.seed,
-          'experience': run.experience,
-          'rewards': run.temporaryInventory.quantities,
-          'completedAt': now,
-        };
-        _trimCompletedRuns(completedRuns);
-
-        final storedClaimed = [
-          ...claimed.where((id) => id != run.runId),
-          run.runId,
-        ].takeLast(civilizationEchoDailyLimit);
-
-        transaction.set(userRef, {
-          'inventory': inventory,
-          'civilizationEcho': civilization,
-        }, SetOptions(merge: true));
-        transaction.set(dailyRef, {
-          'schemaVersion': 5,
-          'dateKey': run.dateKey,
-          'civilizationEcho': {
-            'completedCount': nextCount,
-            'claimedRunIds': storedClaimed,
-            'completedRuns': completedRuns,
-            'updatedAt': now,
-          },
-          'updatedAt': now,
-        }, SetOptions(merge: true));
-
-        return CivilizationEchoResult(
-          runId: run.runId,
-          rewards: run.temporaryInventory.quantities,
-          experienceAwarded: run.experience,
-          totalExperience: totalExperience,
-          alreadyClaimed: false,
-        );
+      final response = await callable.call<dynamic>({
+        'stationId': stationId,
       });
-      return result;
-    } on FirebaseException catch (error) {
-      if (error.code == 'permission-denied') {
-        throw const RegionalEventException('文明回響結算權限尚未同步，暫存素材仍保留，請稍後重試。');
+
+      final raw = response.data;
+      if (raw is! Map) {
+        throw const RegionalEventException('結算服務回傳格式不正確。');
       }
-      if (error.code == 'unavailable' || error.code == 'deadline-exceeded') {
-        throw const RegionalEventException('結算訊號暫時中斷，暫存素材仍保留在本次副本中。');
-      }
-      throw RegionalEventException(error.message ?? '文明回響結算失敗，請稍後重試。');
+
+      final data = Map<String, dynamic>.from(raw);
+      return CivilizationEchoResult.fromMap({
+        // 舊模型仍要求 runId；伺服器已不保存或回傳 runId。
+        'runId': '',
+        'rewards': data['rewards'] ?? const <String, int>{},
+        'experienceAwarded': data['experienceAwarded'] ?? 0,
+        'totalExperience': data['totalExperience'] ?? 0,
+        'alreadyClaimed': data['alreadyClaimed'] == true,
+      });
+    } on FirebaseFunctionsException catch (error) {
+      throw RegionalEventException(_functionErrorMessage(error));
+    } on RegionalEventException {
+      rethrow;
+    } catch (error, stackTrace) {
+      debugPrint('文明回響 Function 結算錯誤：$error');
+      debugPrintStack(stackTrace: stackTrace);
+      throw const RegionalEventException(
+        '文明回響結算發生異常，請確認網路後再試。',
+      );
     } finally {
       _settling = false;
       run.settling = false;
     }
   }
 
-  void _validateRun(CivilizationEchoRun run) {
-    final catalogCharacter = CivilizationEchoCharacterCatalog.tryById(
-      run.character.id,
-    );
-    if (run.runId.isEmpty ||
-        run.runId.length > 180 ||
-        run.stationId != stationId ||
-        !identical(catalogCharacter, run.character) ||
-        run.experience < 0 ||
-        run.experience > 5000) {
-      throw const RegionalEventException('文明回響結算資料不完整。');
-    }
+  static String _functionErrorMessage(FirebaseFunctionsException error) {
+    final fallback = switch (error.code) {
+      'unauthenticated' => '請重新登入後再結算。',
+      'invalid-argument' => '文明回響結算資料不正確。',
+      'not-found' => '找不到使用者資料。',
+      'failed-precondition' => '目前無法結算這次文明回響。',
+      'resource-exhausted' => '今天的文明回響次數已用完。',
+      'deadline-exceeded' || 'unavailable' =>
+        '結算服務暫時沒有回應，請稍後重試。',
+      _ => '文明回響結算失敗，請稍後重試。',
+    };
 
-    final caps = _rewardCapsFor(run.dungeon);
-    var total = 0;
-    for (final entry in run.temporaryInventory.quantities.entries) {
-      final itemCap = caps.perItem[entry.key] ?? 0;
-      if (entry.value <= 0 || entry.value > itemCap) {
-        throw const RegionalEventException('文明回響素材資料不合法。');
-      }
-      total += entry.value;
-    }
-    if (total > caps.total) {
-      throw const RegionalEventException('文明回響素材總量不合法。');
-    }
-  }
-
-  static _CivilizationRewardCaps _rewardCapsFor(
-    CivilizationDungeonDefinition dungeon,
-  ) {
-    final perItem = <String, int>{};
-    var total = 0;
-
-    void addTable(CivilizationDropTable table, {required int multiplier}) {
-      var maxPerRoll = 0;
-      for (final entry in table.entries) {
-        final itemMax = table.rollCount * entry.maxQuantity * multiplier;
-        perItem[entry.itemId] = (perItem[entry.itemId] ?? 0) + itemMax;
-        maxPerRoll = math.max(maxPerRoll, entry.maxQuantity);
-      }
-      total += table.rollCount * maxPerRoll * multiplier;
-    }
-
-    for (final stage in dungeon.stages) {
-      final population = stage.population;
-      if (!stage.finalStage && population != null) {
-        final stageItemCaps = <String, int>{};
-        var stageObjectTotalCap = 0;
-        for (final objectId in population.objectIds) {
-          final object = dungeon.objectFor(objectId);
-          final table = dungeon.dropTableFor(object.dropTableId);
-          var objectTotalCap = 0;
-          for (final entry in table.entries) {
-            final value = table.rollCount * entry.maxQuantity;
-            stageItemCaps[entry.itemId] = math.max(
-              stageItemCaps[entry.itemId] ?? 0,
-              value,
-            );
-            objectTotalCap = math.max(objectTotalCap, value);
-          }
-          stageObjectTotalCap = math.max(stageObjectTotalCap, objectTotalCap);
-        }
-        for (final entry in stageItemCaps.entries) {
-          perItem[entry.key] =
-              (perItem[entry.key] ?? 0) + entry.value * population.count;
-        }
-        total += stageObjectTotalCap * population.count;
-        continue;
-      }
-
-      for (final spawn in stage.objects) {
-        final object = dungeon.objectFor(spawn.objectId);
-        addTable(dungeon.dropTableFor(object.dropTableId), multiplier: 1);
-      }
-    }
-
-    return _CivilizationRewardCaps(
-      total: math.max(1, total),
-      perItem: Map.unmodifiable(perItem),
-    );
-  }
-
-  static Map<String, int> _inventoryFrom(Object? value) {
-    final result = <String, int>{};
-    if (value is! Map) return result;
-    for (final entry in value.entries) {
-      if (entry.key is String && entry.value is num) {
-        result[entry.key as String] = (entry.value as num).toInt().clamp(
-          0,
-          1 << 31,
-        );
-      }
-    }
-    return result;
-  }
-
-  static List<String> _stringList(Object? value) =>
-      value is List ? value.whereType<String>().toList(growable: false) : [];
-
-  static int _civilizationExperience(Map<String, dynamic>? data) {
-    final raw = data?['civilizationEcho'];
-    if (raw is! Map) return 0;
-    return (raw['experience'] as num?)?.toInt().clamp(0, 1 << 31) ?? 0;
-  }
-
-  static void _trimCompletedRuns(Map<String, dynamic> runs) {
-    final limit = RegionalEventLimits.civilizationEchoClaimHistoryLimit;
-    while (runs.length > limit) {
-      runs.remove(runs.keys.first);
-    }
+    final message = error.message?.trim();
+    return message == null || message.isEmpty ? fallback : message;
   }
 
   static int _stableHash(String value) {
@@ -407,12 +264,5 @@ class CivilizationEchoService {
       hash = (hash * 0x01000193) & 0x7FFFFFFF;
     }
     return hash;
-  }
-}
-
-extension _CivilizationEchoListExtension<T> on List<T> {
-  List<T> takeLast(int count) {
-    if (length <= count) return List<T>.from(this);
-    return sublist(length - count);
   }
 }

@@ -8,6 +8,9 @@ export {
   exchangeRegionalEventShopItem,
   getRegionalEventOverview,
 } from "./regional_event_functions";
+export {
+  settleCivilizationEcho,
+} from "./civilization_echo_functions";
 
 // 初始化 Admin SDK
 if (!admin.apps.length) {

@@ -18,6 +18,17 @@ class AuthService {
   static CollectionReference<Map<String, dynamic>> get _userCol =>
       _db.collection('users');
 
+  static DocumentReference<Map<String, dynamic>> _guardianListRef(String uid) =>
+      _userCol.doc(uid).collection('guardian').doc('guardian_list');
+
+  static List<String> _readGuardianIds(
+    DocumentSnapshot<Map<String, dynamic>> snapshot,
+  ) {
+    return List<String>.from(
+      snapshot.data()?['guardian_ids'] as List? ?? const <String>[],
+    );
+  }
+
   /// Internal method: Load from Firestore or create a new user document
   static Future<StationUser> _loadOrCreateUserInfo({
     required User firebaseUser,
@@ -26,7 +37,14 @@ class AuthService {
   }) async {
     final uid = firebaseUser.uid;
     final docRef = _userCol.doc(uid);
-    final snap = await docRef.get();
+
+    final snapshots = await Future.wait([
+      docRef.get(),
+      _guardianListRef(uid).get(),
+    ]);
+    final snap = snapshots[0];
+    final guardianSnapshot = snapshots[1];
+    final guardianIds = _readGuardianIds(guardianSnapshot);
 
     await _updateFcmToken(uid);
 
@@ -49,6 +67,8 @@ class AuthService {
         await docRef.update({'notification': defaultNotif});
         data['notification'] = defaultNotif;
       }
+
+      data['guardian_ids'] = guardianIds;
 
       final info = StationUser.fromJson(data);
       AppData.stationUser = info;
@@ -75,6 +95,7 @@ class AuthService {
         coin: 0,
         old_world_gold: 0,
         settings: defaultSettings,
+        guardian_ids: const <String>[],
       );
 
       // 🌟 確保寫入 Firestore 時包含 callSign 欄位
@@ -143,10 +164,17 @@ class AuthService {
     final user = _auth.currentUser;
     if (user == null) return null;
 
-    final doc = await _userCol.doc(user.uid).get();
+    final snapshots = await Future.wait([
+      _userCol.doc(user.uid).get(),
+      _guardianListRef(user.uid).get(),
+    ]);
+    final doc = snapshots[0];
+    final guardianSnapshot = snapshots[1];
+
     if (!doc.exists) return null;
 
     final data = doc.data()!;
+    data['guardian_ids'] = _readGuardianIds(guardianSnapshot);
 
     await _updateFcmToken(user.uid);
 

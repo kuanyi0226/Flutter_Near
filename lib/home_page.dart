@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:near/screens/firmament_station_page.dart';
 import 'package:near/widgets/promo_carousel_widget.dart';
 import '../materials/app_colors.dart';
@@ -186,64 +185,21 @@ class HomePage extends StatelessWidget {
   }
 }
 
-class _EquippedGuardianOverlay extends StatefulWidget {
+class _EquippedGuardianOverlay extends StatelessWidget {
   const _EquippedGuardianOverlay();
 
-  @override
-  State<_EquippedGuardianOverlay> createState() =>
-      _EquippedGuardianOverlayState();
-}
-
-class _EquippedGuardianOverlayState extends State<_EquippedGuardianOverlay> {
   static const String _selectedPrefix = '[selected]';
-
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _subscription;
-
-  List<String> _guardianIds = const <String>[];
-
-  @override
-  void initState() {
-    super.initState();
-
-    final uid = AppData.stationUser?.uid;
-    if (uid == null) return;
-
-    _subscription = FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .collection('guardian')
-        .doc('guardian_list')
-        .snapshots()
-        .listen((snapshot) {
-          final guardianIds = List<String>.from(
-            snapshot.data()?['guardian_ids'] as List? ?? const <String>[],
-          );
-
-          final currentUser = AppData.stationUser;
-          if (currentUser != null) {
-            AppData.stationUser = currentUser.copyWith(
-              guardianIds: List<String>.unmodifiable(guardianIds),
-            );
-          }
-
-          if (!mounted) return;
-          setState(() {
-            _guardianIds = guardianIds;
-          });
-        });
-  }
-
-  @override
-  void dispose() {
-    _subscription?.cancel();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    String? selectedGuardianId;
+    // 建立 TickerMode 相依性。從其他頁面返回首頁時會重新 build，
+    // 並直接使用 GuardianPage 已同步完成的 AppData，不再讀 Firestore。
+    TickerMode.of(context);
 
-    for (final rawId in _guardianIds) {
+    final guardianIds = AppData.stationUser?.guardian_ids ?? const <String>[];
+
+    String? selectedGuardianId;
+    for (final rawId in guardianIds) {
       if (!rawId.startsWith(_selectedPrefix)) continue;
 
       final id = rawId.substring(_selectedPrefix.length).trim();
@@ -258,8 +214,7 @@ class _EquippedGuardianOverlayState extends State<_EquippedGuardianOverlay> {
     }
 
     final guardian = GuardianDictionary.guardians[selectedGuardianId];
-
-    if (guardian == null) {
+    if (guardian == null || guardian.imagePath.isEmpty) {
       return const SizedBox.shrink();
     }
 

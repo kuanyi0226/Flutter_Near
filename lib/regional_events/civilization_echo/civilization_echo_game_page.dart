@@ -474,23 +474,48 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
 
   Future<void> _settle() async {
     if (_settling) return;
+
     setState(() {
       _settling = true;
       _settlementError = null;
     });
+
     try {
-      final result = await widget.service.settle(widget.run);
+      final result = await widget.service
+          .settle(widget.run)
+          .timeout(
+            const Duration(seconds: 20),
+            onTimeout: () {
+              throw const RegionalEventException('結算連線逾時，暫存素材仍保留，請確認網路後重試。');
+            },
+          );
+
       if (!mounted) return;
+
       setState(() {
         _result = result;
-        _settling = false;
       });
     } on RegionalEventException catch (error) {
       if (!mounted) return;
+
       setState(() {
         _settlementError = error.message;
-        _settling = false;
       });
+    } catch (error, stackTrace) {
+      debugPrint('文明回響結算發生未預期錯誤：$error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (!mounted) return;
+
+      setState(() {
+        _settlementError = '結算發生未預期錯誤，暫存素材仍保留，請稍後重試。';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _settling = false;
+        });
+      }
     }
   }
 
