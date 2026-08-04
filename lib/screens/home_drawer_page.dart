@@ -1,3 +1,4 @@
+import 'dart:async';
 // lib/screens/home_drawer_page.dart
 import 'package:flutter/material.dart';
 import 'package:near/materials/app_data.dart';
@@ -10,6 +11,7 @@ import 'package:intl/intl.dart';
 import '../materials/app_colors.dart';
 import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
+import '../services/mail_notification_service.dart';
 import 'auth_page.dart';
 import './drawer/profile_page.dart';
 import './drawer/my_houses_page.dart';
@@ -123,16 +125,35 @@ class HomeDrawerPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
 
-                        _DrawerCard(
-                          icon: Icons.mail_rounded,
-                          title: '信箱',
-                          subtitle: '官方公告與私人郵件',
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const MailboxPage(),
+                        ValueListenableBuilder<bool>(
+                          valueListenable:
+                              MailNotificationService.hasUnreadMail,
+                          builder: (context, hasUnread, _) {
+                            final uid = AppData.stationUser?.uid ?? '';
+
+                            // 這個呼叫具有單例快取與 10 分鐘 TTL。
+                            // 反覆開關 Drawer 不會累積 Firestore 讀取。
+                            unawaited(
+                              MailNotificationService.ensureUnreadMailStatus(
+                                uid: uid,
                               ),
+                            );
+
+                            return _DrawerCard(
+                              icon: Icons.mail_rounded,
+                              title: '信箱',
+                              subtitle: '官方公告與私人郵件',
+                              titleBadge: hasUnread
+                                  ? const _UnreadMailBadge()
+                                  : null,
+                              onTap: () {
+                                Navigator.of(context).pop();
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const MailboxPage(),
+                                  ),
+                                );
+                              },
                             );
                           },
                         ),
@@ -257,12 +278,14 @@ class _DrawerCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final Widget? titleBadge;
 
   const _DrawerCard({
     required this.icon,
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.titleBadge,
   });
 
   @override
@@ -301,13 +324,26 @@ class _DrawerCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.titleText,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.titleText,
+                              ),
+                            ),
+                          ),
+                          if (titleBadge != null) ...[
+                            const SizedBox(width: 8),
+                            titleBadge!,
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -327,6 +363,35 @@ class _DrawerCard extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UnreadMailBadge extends StatelessWidget {
+  const _UnreadMailBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.accentPink.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: AppColors.accentPink.withOpacity(0.7),
+          width: 1,
+        ),
+      ),
+      child: const Text(
+        '有未讀信件',
+        maxLines: 1,
+        style: TextStyle(
+          color: AppColors.accentPink,
+          fontSize: 9,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.2,
         ),
       ),
     );

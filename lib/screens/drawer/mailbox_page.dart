@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // lib/screens/mailbox_page.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +9,7 @@ import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../services/mail_service.dart';
+import '../../services/mail_notification_service.dart';
 
 /// 統合私人信件與全服信件的顯示模型。
 class MailItem {
@@ -159,8 +162,25 @@ class EnvelopeConfig {
   }
 }
 
-class MailboxPage extends StatelessWidget {
+class MailboxPage extends StatefulWidget {
   const MailboxPage({super.key});
+
+  @override
+  State<MailboxPage> createState() => _MailboxPageState();
+}
+
+class _MailboxPageState extends State<MailboxPage> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(MailNotificationService.pauseUnreadWatcherForMailbox());
+  }
+
+  @override
+  void dispose() {
+    unawaited(MailNotificationService.resumeUnreadWatcherAfterMailbox());
+    super.dispose();
+  }
 
   void _openMail(BuildContext context, MailItem mail) {
     if (!mail.isRead) {
@@ -380,6 +400,17 @@ class MailboxPage extends StatelessWidget {
                   }
 
                   allMails.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+                  final hasUnread = allMails.any((mail) => !mail.isRead);
+
+                  // 直接使用本頁既有的三個 Firestore streams 計算結果，
+                  // 只同步到記憶體快取，不增加任何 Firestore read。
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    MailNotificationService.setUnreadStatusFromMailbox(
+                      uid: uid,
+                      hasUnread: hasUnread,
+                    );
+                  });
 
                   if (allMails.isEmpty) {
                     return const Center(
