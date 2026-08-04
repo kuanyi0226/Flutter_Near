@@ -259,18 +259,23 @@ class _HouseTileState extends State<_HouseTile> {
             size: 28,
           ),
         ),
-        // 💡 調整中文字的 widget：限制寬度並自適應調整字型大小，避免換行
+        // ListTile 會自動把 trailing 按鈕占用的空間扣掉。
+        // FittedBox 只在名稱超出剩餘寬度時縮小文字，並維持單行，避免蓋到按鈕。
         title: SizedBox(
-          width: 90,
-          child: Text(
-            widget.nameZh,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.visible, // 💡 防止變成 "..." 確保名稱完整性
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              color: AppColors.titleText, // 💡 採用珍珠白
-              fontSize: 14.0, // 💡 適度微調字型，搭配右側長按鈕不擠壓
+          height: 28,
+          width: double.infinity,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              widget.nameZh,
+              maxLines: 1,
+              softWrap: false,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: AppColors.titleText,
+                fontSize: 18,
+              ),
             ),
           ),
         ),
