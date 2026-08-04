@@ -1,14 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+
 import './materials/app_colors.dart';
 import 'firebase_options.dart';
 import './screens/auth_page.dart';
+import './services/app_update_service.dart';
+import './services/mail_notification_service.dart';
+import './widgets/app_update_gate.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 1. Initialize Firebase (Ensure you have run flutterfire configure)
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  // 必須在 runApp 前初始化 Remote Config 預設值與抓取設定。
+  await AppUpdateService.initialize();
+
+  // 初始化前景通知、登入狀態同步、FCM token 與官方信件 topic。
+  // 推播初始化失敗不應阻止更新檢查與 App 啟動。
+  try {
+    await MailNotificationService.initialize();
+  } catch (error, stackTrace) {
+    debugPrint('MailNotificationService.initialize failed: $error');
+    debugPrintStack(stackTrace: stackTrace);
+  }
 
   runApp(const NearApp());
 }
@@ -22,7 +37,6 @@ class NearApp extends StatelessWidget {
       title: 'near',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        // Core background and brightness settings
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.backgroundDark,
         primaryColor: AppColors.primaryBlue,
@@ -32,8 +46,6 @@ class NearApp extends StatelessWidget {
           surface: AppColors.cardBackground,
           background: AppColors.backgroundDark,
         ),
-
-        // AppBar typography and visual configurations
         appBarTheme: const AppBarTheme(
           backgroundColor: AppColors.backgroundDark,
           elevation: 0,
@@ -45,8 +57,6 @@ class NearApp extends StatelessWidget {
             fontFamily: 'Inter',
           ),
         ),
-
-        // Typography Hierarchy mapping
         fontFamily: 'Inter',
         textTheme: const TextTheme(
           displayLarge: TextStyle(
@@ -89,17 +99,13 @@ class NearApp extends StatelessWidget {
             height: 1.5,
           ),
         ),
-
-        // Card components with soft, rounded shapes
         cardTheme: CardThemeData(
-          // 💡 修正：將 CardTheme 改為 CardThemeData
           color: AppColors.cardBackground,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20.0),
           ),
         ),
-        // Primary actions using stadium borders or 16.0 radius
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
             backgroundColor: AppColors.primaryBlue,
@@ -114,8 +120,6 @@ class NearApp extends StatelessWidget {
             ),
           ),
         ),
-
-        // BottomSheet matching card background and top radius
         bottomSheetTheme: const BottomSheetThemeData(
           backgroundColor: AppColors.cardBackground,
           shape: RoundedRectangleBorder(
@@ -123,7 +127,9 @@ class NearApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const AuthPage(),
+
+      // 更新檢查完成前不建立登入頁；低於 min_build 時完全封鎖登入。
+      home: const AppUpdateGate(child: AuthPage()),
     );
   }
 }
