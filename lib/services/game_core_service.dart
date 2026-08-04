@@ -2,7 +2,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../materials/app_data.dart';
-import '../classes/station_user.dart';
 
 class GameCoreService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -64,12 +63,8 @@ class GameCoreService {
     });
 
     // 🌟 在 Transaction 成功後，同步更新本地 AppData 狀態
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
+    AppData.stationUser = user.copyWith(
       coin: newCoin,
-      settings: user.settings,
       energy: {'current': newEnergy, 'lastUpdated': today},
     );
   }
@@ -149,12 +144,8 @@ class GameCoreService {
     });
 
     // 更新本地狀態
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
+    AppData.stationUser = user.copyWith(
       coin: newCoin,
-      settings: user.settings,
       energy: {'current': newEnergy, 'lastUpdated': today},
     );
   }

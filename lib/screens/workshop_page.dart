@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../classes/station_user.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
@@ -397,13 +396,12 @@ class _WorkshopPageState extends State<WorkshopPage> {
               _currentCoin = (userData['coin'] as num?)?.toInt() ?? 0;
               if (userData.isNotEmpty) {
                 final cachedUser = AppData.stationUser!;
-                AppData.stationUser = StationUser(
-                  uid: cachedUser.uid,
+                AppData.stationUser = cachedUser.copyWith(
                   userName:
                       userData['userName'] as String? ?? cachedUser.userName,
                   imgUrl: userData['imgUrl'] as String? ?? cachedUser.imgUrl,
                   coin: _currentCoin,
-                  old_world_gold:
+                  oldWorldGold:
                       (userData['old_world_gold'] as num?)?.toInt() ??
                       cachedUser.old_world_gold,
                   settings: userData['settings'] is Map

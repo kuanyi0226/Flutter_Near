@@ -2,7 +2,6 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart'; // 🌟 新增引用
-import '../../classes/station_user.dart'; // 🌟 新增引用
 
 // ==========================================
 // 📜 菜單與定價系統
@@ -61,12 +60,7 @@ class CoffeeShopService {
     // 🌟 更新本地 AppData 快取，確保所有頁面同步
     final user = AppData.stationUser;
     if (user != null) {
-      AppData.stationUser = StationUser(
-        uid: user.uid,
-        userName: user.userName,
-        imgUrl: user.imgUrl,
-        coin: newCoinBalance,
-      );
+      AppData.stationUser = user.copyWith(coin: newCoinBalance);
     }
 
     return newCoinBalance; // 回傳給 UI 顯示剩餘數量

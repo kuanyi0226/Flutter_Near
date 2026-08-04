@@ -1,12 +1,25 @@
 // lib/services/mail_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
-import '../classes/station_user.dart';
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
 
 /// 定義信件類型
 enum MailType { system, reward, coffeeThank, userMsg, marketReward }
+
+/// 官方信件附件領取結果。
+class OfficialMailClaimResult {
+  final int coins;
+  final int oldWorldGold;
+  final Map<String, int> items;
+
+  const OfficialMailClaimResult({
+    required this.coins,
+    required this.oldWorldGold,
+    required this.items,
+  });
+}
 
 /// 交易所附件領取結果，供 UI 顯示本次實際領到的內容。
 class MarketClaimResult {
@@ -66,15 +79,16 @@ class MailService {
   /// 私人信件除了 UI 檢查外，Service 層也會再次驗證：
   /// 1. 未閱讀不能刪除。
   /// 2. 尚未領取的交易所結算信不能刪除。
-  /// 3. 一般官方 reward 信目前仍維持不可刪除。
+  /// 3. 官方 reward 信在尚未領取附件時不能刪除。
   static Future<void> deleteMail(String mailId, bool isGlobal) async {
     final uid = AppData.stationUser?.uid;
     if (uid == null) throw Exception('未登入');
 
     if (isGlobal) {
-      await _db.collection('users').doc(uid).update({
-        'deletedGlobalMails': FieldValue.arrayUnion([mailId]),
-      });
+      final callable = FirebaseFunctions.instance.httpsCallable(
+        'deleteOfficialMail',
+      );
+      await callable.call<Map<String, dynamic>>({'mailId': mailId});
       return;
     }
 
@@ -97,10 +111,6 @@ class MailService {
 
       if (type == MailType.marketReward.name && !isClaimed) {
         throw Exception('此信件仍有尚未領取的交易所附件');
-      }
-
-      if (type == MailType.reward.name) {
-        throw Exception('官方獎勵信件目前無法刪除');
       }
 
       transaction.delete(mailRef);
@@ -269,16 +279,60 @@ class MailService {
     });
 
     // 讓依賴 AppData 的頁面立即取得新的幣值。
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
-      coin: newCoinBalance,
-    );
+    AppData.stationUser = user.copyWith(coin: newCoinBalance);
 
     return MarketClaimResult(
       coins: claimedCoins,
       returnedItems: Map<String, int>.unmodifiable(claimedItems),
+    );
+  }
+
+  /// 透過 Cloud Function 安全領取官方信件附件。
+  ///
+  /// 後端 transaction 會同時驗證官方信件、永久領取 receipt，並更新
+  /// coin、old_world_gold 與 inventory，客戶端不負責安全判斷。
+  static Future<OfficialMailClaimResult> claimOfficialMailReward(
+    String mailId,
+  ) async {
+    final user = AppData.stationUser;
+    if (user == null) throw Exception('未登入');
+
+    final callable = FirebaseFunctions.instance.httpsCallable(
+      'claimOfficialMailReward',
+    );
+    final response = await callable.call<Map<String, dynamic>>({
+      'mailId': mailId,
+    });
+    final data = Map<String, dynamic>.from(response.data);
+    final rewards = Map<String, dynamic>.from(
+      data['rewards'] as Map? ?? const <String, dynamic>{},
+    );
+    final balances = Map<String, dynamic>.from(
+      data['balances'] as Map? ?? const <String, dynamic>{},
+    );
+    final rawItems = rewards['inventory'];
+    final items = <String, int>{};
+
+    if (rawItems is Map) {
+      for (final entry in rawItems.entries) {
+        final amount = (entry.value as num?)?.toInt() ?? 0;
+        if (amount > 0) items[entry.key.toString()] = amount;
+      }
+    }
+
+    final newCoinBalance = (balances['coin'] as num?)?.toInt() ?? user.coin;
+    final newOldWorldGold =
+        (balances['old_world_gold'] as num?)?.toInt() ?? user.old_world_gold;
+
+    AppData.stationUser = user.copyWith(
+      coin: newCoinBalance,
+      oldWorldGold: newOldWorldGold,
+    );
+
+    return OfficialMailClaimResult(
+      coins: (rewards['coin'] as num?)?.toInt() ?? 0,
+      oldWorldGold: (rewards['old_world_gold'] as num?)?.toInt() ?? 0,
+      items: Map<String, int>.unmodifiable(items),
     );
   }
 

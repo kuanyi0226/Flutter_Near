@@ -4,9 +4,9 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../../classes/station_user.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
+import '../../services/mail_notification_service.dart';
 
 class OtherSettingsPage extends StatefulWidget {
   const OtherSettingsPage({super.key});
@@ -18,7 +18,7 @@ class OtherSettingsPage extends StatefulWidget {
 class _OtherSettingsPageState extends State<OtherSettingsPage> {
   static const Duration _saveDebounce = Duration(milliseconds: 700);
 
-  bool _mailNotifEnabled = false;
+  bool _mailNotifEnabled = true;
   bool _bgmMuted = false;
   bool _isSaving = false;
 
@@ -29,12 +29,11 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
   void initState() {
     super.initState();
 
-    // 正確來源是 StationUser.settings，不是 notification。
     final settings = Map<String, dynamic>.from(
       AppData.stationUser?.settings ?? const <String, dynamic>{},
     );
 
-    _mailNotifEnabled = settings['mail_notification'] == true;
+    _mailNotifEnabled = settings['mailNotification'] == true;
     _bgmMuted = settings['bgmMuted'] == true;
     _persistedSettings = settings;
   }
@@ -50,17 +49,14 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
     super.dispose();
   }
 
-  bool get _hasUnsavedChanges {
-    return _persistedSettings['mail_notification'] != _mailNotifEnabled ||
-        _persistedSettings['bgmMuted'] != _bgmMuted;
-  }
+  bool get _hasUnsavedChanges =>
+      _persistedSettings['mailNotification'] != _mailNotifEnabled ||
+      _persistedSettings['bgmMuted'] != _bgmMuted;
 
   Map<String, dynamic> _currentSettings() {
-    final user = AppData.stationUser;
-
     return <String, dynamic>{
-      ...?user?.settings,
-      'mail_notification': _mailNotifEnabled,
+      ...?AppData.stationUser?.settings,
+      'mailNotification': _mailNotifEnabled,
       'bgmMuted': _bgmMuted,
     };
   }
@@ -73,8 +69,6 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
 
   void _toggleBgmMuted(bool value) {
     setState(() => _bgmMuted = value);
-
-    // 先更新 AppData，讓目前正在播放的 BgmPlayer 立即偵測並停止。
     _updateLocalSettingsImmediately();
     _scheduleSave();
   }
@@ -83,15 +77,7 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
     final user = AppData.stationUser;
     if (user == null) return;
 
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
-      coin: user.coin,
-      old_world_gold: user.old_world_gold,
-      settings: _currentSettings(),
-      energy: user.energy,
-    );
+    AppData.stationUser = user.copyWith(settings: _currentSettings());
   }
 
   void _scheduleSave() {
@@ -111,16 +97,36 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
     }
 
     try {
-      // Firestore 欄位名稱也必須是 settings。
+      final notificationReady =
+          await MailNotificationService.setMailNotificationsEnabled(
+            uid: user.uid,
+            enabled: _mailNotifEnabled,
+          );
+
+      if (_mailNotifEnabled && !notificationReady) {
+        throw Exception(
+          '系統通知尚未完成註冊。請確認 iOS Push Notifications、'
+          'Remote notifications 與 APNs 金鑰設定。',
+        );
+      }
+
+      // 只寫 settings，一次 update。
       await FirebaseFirestore.instance.collection('users').doc(user.uid).update(
         <String, dynamic>{'settings': nextSettings},
       );
 
       _persistedSettings = Map<String, dynamic>.from(nextSettings);
     } catch (error) {
-      _mailNotifEnabled = _persistedSettings['mail_notification'] == true;
+      _mailNotifEnabled = _persistedSettings['mailNotification'] == true;
       _bgmMuted = _persistedSettings['bgmMuted'] == true;
       _updateLocalSettingsImmediately();
+
+      unawaited(
+        MailNotificationService.setMailNotificationsEnabled(
+          uid: user.uid,
+          enabled: _persistedSettings['mailNotification'] == true,
+        ),
+      );
 
       if (mounted && showError) {
         ScaffoldMessenger.of(context)
@@ -196,7 +202,7 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
                     ),
                   ),
                   subtitle: const Text(
-                    '當收到私人信件或感謝信時通知我',
+                    '收到私人、感謝、交易所或官方信件時通知我',
                     style: TextStyle(fontSize: 12, color: AppColors.bodyText),
                   ),
                   value: _mailNotifEnabled,
@@ -225,7 +231,7 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
                     ),
                   ),
                   subtitle: const Text(
-                    '關閉App中所有背景音樂',
+                    '關閉 App 中所有背景音樂',
                     style: TextStyle(fontSize: 12, color: AppColors.bodyText),
                   ),
                   value: _bgmMuted,

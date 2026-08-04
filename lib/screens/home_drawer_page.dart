@@ -9,7 +9,6 @@ import 'package:intl/intl.dart';
 
 import '../materials/app_colors.dart';
 import '../services/achievement_service.dart';
-import '../widgets/my_text.dart';
 import '../services/auth_service.dart';
 import 'auth_page.dart';
 import './drawer/profile_page.dart';
@@ -62,7 +61,7 @@ class HomeDrawerPage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(left: 2),
                     child: Text(
-                      '[ NEAR v${AppData.app_version} ]',
+                      '[ NEAR ${AppData.app_version} ]',
                       style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 11,

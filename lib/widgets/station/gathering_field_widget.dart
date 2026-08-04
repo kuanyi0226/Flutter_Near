@@ -44,12 +44,7 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
     String lastUpdated = user.energy['lastUpdated'] ?? '';
 
     if (lastUpdated != today) {
-      AppData.stationUser = StationUser(
-        uid: user.uid,
-        userName: user.userName,
-        imgUrl: user.imgUrl,
-        coin: user.coin,
-        settings: user.settings,
+      AppData.stationUser = user.copyWith(
         energy: {'current': 100, 'lastUpdated': today},
       );
       return 100;
@@ -423,14 +418,10 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
 
                 if (lastUpdated != today) {
                   currentEnergy = 100;
-                  AppData.stationUser = StationUser(
-                    uid: userData['uid'] ?? '',
-                    userName: userData['userName'] ?? '匿名用戶',
-                    imgUrl: userData['imgUrl'],
-                    coin: userData['coin'] ?? 0,
-                    settings: userData['settings'] ?? {'mail': false},
-                    energy: {'current': 100, 'lastUpdated': today},
-                  );
+                  AppData.stationUser = StationUser.fromJson({
+                    ...userData,
+                    'energy': {'current': 100, 'lastUpdated': today},
+                  });
                 } else {
                   currentEnergy = energyData?['current'] ?? 100;
                   AppData.stationUser = StationUser.fromJson(userData);

@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "993697812988-bs0bquaepv81mf3a3csjg97egprvrfah.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "tw.near.app",
+            "certificate_hash": "3c8077881025ff286768c5c15b5ef820d2b7ce19"
+          }
+        },
+        {
           "client_id": "993697812988-u4d3emo76tv81ah8lofgku9g9egbnu29.apps.googleusercontent.com",
           "client_type": 3
         }

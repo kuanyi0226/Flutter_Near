@@ -52,25 +52,21 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyBQxwrOeL5mgGsjbLk0VT0sXndqDN-CfmE',
-    appId: '1:993697812988:android:cc3fdf839ad63445d26279',
+    appId: '1:993697812988:android:1a6abf04a3192071d26279',
     messagingSenderId: '993697812988',
     projectId: 'near-6dcb3',
     storageBucket: 'near-6dcb3.firebasestorage.app',
   );
-
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyBfESjOrCsu6njzNGJWYp95SK5fYFppkrs',
-    appId: '1:993697812988:ios:ac87c8870930a7a4d26279',
+    appId: '1:993697812988:ios:20bb0e20c21ac523d26279',
     messagingSenderId: '993697812988',
     projectId: 'near-6dcb3',
     storageBucket: 'near-6dcb3.firebasestorage.app',
-    androidClientId:
-        '993697812988-770ji7802ov0aqgukqm0l99rbo6ehegf.apps.googleusercontent.com',
-    iosClientId:
-        '993697812988-cp48bh08mvh1gqcm8f703nr49i25fhg0.apps.googleusercontent.com',
+    androidClientId: '993697812988-770ji7802ov0aqgukqm0l99rbo6ehegf.apps.googleusercontent.com',
+    iosClientId: '993697812988-l2p3626hbjfitkcp79ul680bsoaf4su0.apps.googleusercontent.com',
     iosBundleId: 'tw.near.social',
   );
-
   static const FirebaseOptions macos = FirebaseOptions(
     apiKey: 'AIzaSyBfESjOrCsu6njzNGJWYp95SK5fYFppkrs',
     appId: '1:993697812988:ios:ac87c8870930a7a4d26279',

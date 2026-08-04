@@ -22,7 +22,9 @@ class MailItem {
 
   /// 交易所結算附件。
   final int attachedCoin;
+  final int attachedOldWorldGold;
   final Map<String, int> unsoldItems;
+  final Map<String, int> rewardItems;
   final bool isClaimed;
 
   const MailItem({
@@ -36,16 +38,25 @@ class MailItem {
     required this.type,
     required this.envelopeType,
     this.attachedCoin = 0,
+    this.attachedOldWorldGold = 0,
     this.unsoldItems = const <String, int>{},
+    this.rewardItems = const <String, int>{},
     this.isClaimed = true,
   });
 
   bool get isMarketReward => type == MailType.marketReward.name;
 
-  bool get hasUnclaimedAttachment => isMarketReward && !isClaimed;
+  bool get isOfficialReward => isGlobal && type == MailType.reward.name;
+
+  bool get hasRewardAttachment => isMarketReward || isOfficialReward;
+
+  bool get hasUnclaimedAttachment => hasRewardAttachment && !isClaimed;
 
   int get returnedItemCount =>
       unsoldItems.values.fold<int>(0, (total, amount) => total + amount);
+
+  int get rewardItemCount =>
+      rewardItems.values.fold<int>(0, (total, amount) => total + amount);
 }
 
 class EnvelopeConfig {
@@ -182,20 +193,7 @@ class MailboxPage extends StatelessWidget {
       messenger.showSnackBar(
         const SnackBar(
           content: Text(
-            '此信件仍有尚未領取的站緣幣或回收商品，無法刪除！',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          backgroundColor: AppColors.accentPink,
-        ),
-      );
-      return false;
-    }
-
-    if (mail.type == MailType.reward.name) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text(
-            '官方獎勵信件目前無法刪除！',
+            '此信件仍有尚未領取的附件，無法刪除！',
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           backgroundColor: AppColors.accentPink,
@@ -253,11 +251,10 @@ class MailboxPage extends StatelessWidget {
         elevation: 0,
         iconTheme: const IconThemeData(color: AppColors.titleText),
       ),
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: FirebaseFirestore.instance
             .collection('official')
-            .doc('global_mails')
-            .collection('mails')
+            .doc('official_mail')
             .snapshots(),
         builder: (context, globalSnap) {
           return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -303,28 +300,52 @@ class MailboxPage extends StatelessWidget {
                   final deletedGlobals = List<dynamic>.from(
                     userData['deletedGlobalMails'] as List? ?? const [],
                   );
+                  final claimedOfficialMails = List<dynamic>.from(
+                    userData['claimedOfficialMails'] as List? ?? const [],
+                  );
 
                   final allMails = <MailItem>[];
 
-                  for (final doc in globalSnap.data!.docs) {
-                    if (deletedGlobals.contains(doc.id)) continue;
-                    final data = doc.data();
+                  final officialData =
+                      globalSnap.data?.data() ?? <String, dynamic>{};
+                  final officialMails =
+                      (officialData['list'] as List? ?? const []).reversed
+                          .take(100)
+                          .toList();
+
+                  for (final rawMail in officialMails) {
+                    if (rawMail is! Map) continue;
+                    final data = Map<String, dynamic>.from(rawMail);
+                    final id = data['id'] as String? ?? '';
+                    if (id.isEmpty || deletedGlobals.contains(id)) continue;
+                    final type =
+                        data['type'] as String? ?? MailType.system.name;
+                    final reward = Map<String, dynamic>.from(
+                      data['reward'] as Map? ?? const <String, dynamic>{},
+                    );
 
                     allMails.add(
                       MailItem(
-                        id: doc.id,
+                        id: id,
                         title: data['title'] as String? ?? '系統公告',
                         senderName:
                             data['senderName'] as String? ?? 'SHELTER 官方',
                         content: data['content'] as String? ?? '',
-                        isRead: readGlobals.contains(doc.id),
+                        isRead: readGlobals.contains(id),
                         createdAt:
                             (data['createdAt'] as Timestamp?)?.toDate() ??
                             DateTime.fromMillisecondsSinceEpoch(0),
                         isGlobal: true,
-                        type: data['type'] as String? ?? MailType.system.name,
+                        type: type,
                         envelopeType:
                             data['envelopeType'] as String? ?? 'basic',
+                        attachedCoin: (reward['coin'] as num?)?.toInt() ?? 0,
+                        attachedOldWorldGold:
+                            (reward['old_world_gold'] as num?)?.toInt() ?? 0,
+                        rewardItems: _parseInventoryReward(reward),
+                        isClaimed: type == MailType.reward.name
+                            ? claimedOfficialMails.contains(id)
+                            : true,
                       ),
                     );
                   }
@@ -442,7 +463,7 @@ class MailboxPage extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                if (mail.isMarketReward) ...[
+                                if (mail.hasRewardAttachment) ...[
                                   const SizedBox(width: 8),
                                   _AttachmentStatusBadge(
                                     isClaimed: mail.isClaimed,
@@ -472,6 +493,22 @@ class MailboxPage extends StatelessWidget {
                                                 0.6,
                                               )
                                             : Colors.amberAccent,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ] else if (mail.isOfficialReward) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      '站緣幣 ${mail.attachedCoin}｜舊世金 ${mail.attachedOldWorldGold}｜道具 ${mail.rewardItemCount} 件',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: mail.isClaimed
+                                            ? AppColors.bodyText.withOpacity(
+                                                0.6,
+                                              )
+                                            : const Color(0xFF4DFF94),
                                         fontSize: 11,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -547,6 +584,20 @@ class MailboxPage extends StatelessWidget {
       result[oldItemId] = (result[oldItemId] ?? 0) + oldAmount;
     }
 
+    return result;
+  }
+
+  static Map<String, int> _parseInventoryReward(Map<String, dynamic> reward) {
+    final result = <String, int>{};
+    final raw = reward['inventory'];
+    if (raw is! Map) return result;
+
+    for (final entry in raw.entries) {
+      final amount = (entry.value as num?)?.toInt() ?? 0;
+      if (entry.key.toString().isNotEmpty && amount > 0) {
+        result[entry.key.toString()] = amount;
+      }
+    }
     return result;
   }
 }
@@ -647,13 +698,60 @@ class _MailDetailPageState extends State<MailDetailPage> {
     }
   }
 
+  Future<void> _claimOfficialReward() async {
+    if (_isClaimed || _isClaiming) return;
+
+    setState(() => _isClaiming = true);
+
+    try {
+      final result = await MailService.claimOfficialMailReward(mail.id);
+      if (!mounted) return;
+
+      setState(() {
+        _isClaimed = true;
+        _isClaiming = false;
+      });
+
+      final itemCount = result.items.values.fold<int>(
+        0,
+        (total, amount) => total + amount,
+      );
+      final rewardParts = <String>[
+        if (result.coins > 0) '${result.coins} 站緣幣',
+        if (result.oldWorldGold > 0) '${result.oldWorldGold} 舊世金',
+        if (itemCount > 0) '$itemCount 件素材／道具',
+      ];
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已領取 ${rewardParts.join('、')}。',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.primaryBlue,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isClaiming = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceAll('Exception: ', '')),
+          backgroundColor: AppColors.accentPink,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   Future<void> _deleteCurrentMail() async {
     if (_isDeleting) return;
 
-    if (mail.isMarketReward && !_isClaimed) {
+    if (mail.hasRewardAttachment && !_isClaimed) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('請先領取站緣幣與回收商品，才能刪除此信件。'),
+          content: Text('請先領取附件，才能刪除此信件。'),
           backgroundColor: AppColors.accentPink,
         ),
       );
@@ -784,14 +882,24 @@ class _MailDetailPageState extends State<MailDetailPage> {
                           if (mail.isMarketReward) ...[
                             const SizedBox(height: 24),
                             _buildMarketAttachmentPanel(),
+                          ] else if (mail.isOfficialReward) ...[
+                            const SizedBox(height: 24),
+                            _buildOfficialAttachmentPanel(),
                           ],
                         ],
                       ),
                     ),
                   ),
                   const SizedBox(height: 18),
-                  if (mail.isMarketReward) ...[
-                    _buildClaimButton(),
+                  if (mail.hasRewardAttachment) ...[
+                    _buildClaimButton(
+                      onPressed: mail.isOfficialReward
+                          ? _claimOfficialReward
+                          : _claimMarketReward,
+                      unclaimedLabel: mail.isOfficialReward
+                          ? '領取官方信件附件'
+                          : '領取站緣幣與回收商品',
+                    ),
                     const SizedBox(height: 12),
                   ],
                   _buildBottomActions(config),
@@ -836,7 +944,8 @@ class _MailDetailPageState extends State<MailDetailPage> {
             ),
           ),
         ),
-        if (mail.isMarketReward) _AttachmentStatusBadge(isClaimed: _isClaimed),
+        if (mail.hasRewardAttachment)
+          _AttachmentStatusBadge(isClaimed: _isClaimed),
       ],
     );
   }
@@ -897,6 +1006,120 @@ class _MailDetailPageState extends State<MailDetailPage> {
               style: TextStyle(color: AppColors.bodyText, fontSize: 12),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOfficialAttachmentPanel() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.backgroundDark.withOpacity(0.72),
+        border: Border.all(
+          color: _isClaimed
+              ? AppColors.bodyText.withOpacity(0.16)
+              : const Color(0xFF4DFF94).withOpacity(0.35),
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                _isClaimed
+                    ? Icons.inventory_2_outlined
+                    : Icons.card_giftcard_rounded,
+                color: _isClaimed
+                    ? AppColors.bodyText
+                    : const Color(0xFF4DFF94),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _isClaimed ? '附件已領取' : '官方信件附件',
+                style: TextStyle(
+                  color: _isClaimed
+                      ? AppColors.bodyText
+                      : const Color(0xFF4DFF94),
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          if (mail.attachedCoin > 0) ...[
+            const SizedBox(height: 14),
+            _buildCurrencyAttachment(
+              icon: Icons.monetization_on_rounded,
+              label: '站緣幣',
+              amount: mail.attachedCoin,
+              color: Colors.amberAccent,
+            ),
+          ],
+          if (mail.attachedOldWorldGold > 0) ...[
+            const SizedBox(height: 10),
+            _buildCurrencyAttachment(
+              icon: Icons.diamond_rounded,
+              label: '舊世金',
+              amount: mail.attachedOldWorldGold,
+              color: const Color(0xFF75D5FF),
+            ),
+          ],
+          if (mail.rewardItems.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text(
+              '素材與道具',
+              style: TextStyle(
+                color: AppColors.bodyText,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...mail.rewardItems.entries.map(_buildReturnedItemRow),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCurrencyAttachment({
+    required IconData icon,
+    required String label,
+    required int amount,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.07),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withOpacity(0.18)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 24),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '可領取$label',
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Text(
+            '$amount',
+            style: TextStyle(
+              color: color,
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
         ],
       ),
     );
@@ -1001,14 +1224,17 @@ class _MailDetailPageState extends State<MailDetailPage> {
     );
   }
 
-  Widget _buildClaimButton() {
+  Widget _buildClaimButton({
+    required VoidCallback onPressed,
+    required String unclaimedLabel,
+  }) {
     final enabled = !_isClaimed && !_isClaiming;
 
     return SizedBox(
       width: double.infinity,
       height: 50,
       child: ElevatedButton.icon(
-        onPressed: enabled ? _claimMarketReward : null,
+        onPressed: enabled ? onPressed : null,
         style: ElevatedButton.styleFrom(
           backgroundColor: Colors.amberAccent,
           disabledBackgroundColor: AppColors.bodyText.withOpacity(0.12),
@@ -1038,7 +1264,7 @@ class _MailDetailPageState extends State<MailDetailPage> {
               ? '領取中...'
               : _isClaimed
               ? '附件已領取'
-              : '領取站緣幣與回收商品',
+              : unclaimedLabel,
           style: const TextStyle(
             fontWeight: FontWeight.bold,
             letterSpacing: 0.5,
@@ -1049,9 +1275,7 @@ class _MailDetailPageState extends State<MailDetailPage> {
   }
 
   Widget _buildBottomActions(EnvelopeConfig config) {
-    final bool canDelete =
-        mail.type != MailType.reward.name &&
-        (!mail.isMarketReward || _isClaimed);
+    final bool canDelete = !mail.hasRewardAttachment || _isClaimed;
 
     return Row(
       children: [
@@ -1075,28 +1299,28 @@ class _MailDetailPageState extends State<MailDetailPage> {
             ),
           ),
         ),
-        if (mail.type != MailType.reward.name) ...[
-          const SizedBox(width: 12),
-          TextButton.icon(
-            onPressed: canDelete && !_isDeleting ? _deleteCurrentMail : null,
-            icon: _isDeleting
-                ? const SizedBox(
-                    width: 17,
-                    height: 17,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.bodyText,
-                    ),
-                  )
-                : const Icon(Icons.delete_outline, size: 18),
-            label: Text(mail.isMarketReward && !_isClaimed ? '領取後可刪除' : '刪除'),
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.bodyText,
-              disabledForegroundColor: AppColors.bodyText.withOpacity(0.35),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            ),
+        const SizedBox(width: 12),
+        TextButton.icon(
+          onPressed: canDelete && !_isDeleting ? _deleteCurrentMail : null,
+          icon: _isDeleting
+              ? const SizedBox(
+                  width: 17,
+                  height: 17,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.bodyText,
+                  ),
+                )
+              : const Icon(Icons.delete_outline, size: 18),
+          label: Text(
+            mail.hasRewardAttachment && !_isClaimed ? '領取後可刪除' : '刪除',
           ),
-        ],
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.bodyText,
+            disabledForegroundColor: AppColors.bodyText.withOpacity(0.35),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          ),
+        ),
       ],
     );
   }

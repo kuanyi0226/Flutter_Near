@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
-import '../../classes/station_user.dart';
 import '../../materials/app_data.dart';
 import '../../models/coffee/cafe_dining_room_state.dart';
 import '../../models/coffee/cafe_interaction_action.dart';
@@ -227,14 +226,6 @@ class CafeDiningService {
   static void _updateLocalCoin(int coin) {
     final user = AppData.stationUser;
     if (user == null) return;
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
-      coin: coin,
-      old_world_gold: user.old_world_gold,
-      settings: user.settings,
-      energy: user.energy,
-    );
+    AppData.stationUser = user.copyWith(coin: coin);
   }
 }

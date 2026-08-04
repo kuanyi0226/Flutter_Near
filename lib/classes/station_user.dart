@@ -15,7 +15,7 @@ class StationUser {
     this.imgUrl,
     this.coin = 0,
     this.old_world_gold = 0,
-    this.settings = const {'mail_notification': false, 'bgmMuted': false},
+    this.settings = const {'mail_notification': true, 'bgmMuted': false},
     this.energy = const {'current': 100, 'lastUpdated': ''},
     this.civilizationEchoCharacter,
     this.guardian_ids = const <String>[],
@@ -28,9 +28,13 @@ class StationUser {
       imgUrl: json['imgUrl'],
       coin: (json['coin'] as num?)?.toInt() ?? 0,
       old_world_gold: (json['old_world_gold'] as num?)?.toInt() ?? 0,
-      settings: json['settings'] != null
-          ? Map<String, dynamic>.from(json['settings'])
-          : {'mail_notification': false, 'bgmMuted': false},
+      settings: Map<String, dynamic>.from(
+        json['settings'] as Map? ??
+            const <String, dynamic>{
+              'mailNotification': true,
+              'bgmMuted': false,
+            },
+      ),
       energy: json['energy'] != null
           ? Map<String, dynamic>.from(json['energy'])
           : {'current': 100, 'lastUpdated': ''},
@@ -48,6 +52,7 @@ class StationUser {
     String? imgUrl,
     int? coin,
     int? oldWorldGold,
+    Map<String, dynamic>? notification,
     Map<String, dynamic>? settings,
     Map<String, dynamic>? energy,
     String? civilizationEchoCharacter,

@@ -2,12 +2,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:near/classes/station_user.dart';
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
+import 'mail_notification_service.dart';
 import 'dart:typed_data';
 import 'package:intl/intl.dart';
 import 'dart:math' as math;
@@ -47,32 +47,53 @@ class AuthService {
     final guardianSnapshot = snapshots[1];
     final guardianIds = _readGuardianIds(guardianSnapshot);
 
-    await _updateFcmToken(uid);
-
     if (snap.exists) {
       // User exists, load data and update AppData
       final data = snap.data()!;
 
-      // 🌟 惰性初始化：檢查舊玩家是否有呼號，沒有則立刻補發
+      // 舊帳號惰性遷移；所有缺漏只合併成一次 Firestore update。
+      final migration = <String, dynamic>{};
+
       if (!data.containsKey('callSign')) {
-        final String newCallSign = math.Random()
+        final newCallSign = math.Random()
             .nextInt(10000)
             .toString()
             .padLeft(4, '0');
-        await docRef.update({'callSign': newCallSign});
-        data['callSign'] = newCallSign; // 同步本地 Map 確保後續流程可用
+        data['callSign'] = newCallSign;
+        migration['callSign'] = newCallSign;
       }
 
-      if (!data.containsKey('notification')) {
-        Map<String, dynamic> defaultNotif = {'mail': false};
-        await docRef.update({'notification': defaultNotif});
-        data['notification'] = defaultNotif;
+      final settings = Map<String, dynamic>.from(
+        data['settings'] as Map? ?? const <String, dynamic>{},
+      );
+      final legacyNotification = Map<String, dynamic>.from(
+        data['notification'] as Map? ?? const <String, dynamic>{},
+      );
+
+      if (!settings.containsKey('mailNotification')) {
+        settings['mailNotification'] =
+            legacyNotification['mail'] == true ||
+            settings['mail_notification'] == true;
+        migration['settings'] = settings;
+      }
+
+      // 完成遷移後刪除舊 notification 欄位，避免兩套來源並存。
+      if (data.containsKey('notification')) {
+        migration['notification'] = FieldValue.delete();
+      }
+
+      data['settings'] = settings;
+      data.remove('notification');
+
+      if (migration.isNotEmpty) {
+        await docRef.update(migration);
       }
 
       data['guardian_ids'] = guardianIds;
 
       final info = StationUser.fromJson(data);
       AppData.stationUser = info;
+      await _updateFcmToken(uid, data);
       return info;
     } else {
       // New user, create default data
@@ -84,8 +105,9 @@ class AuthService {
           .toString()
           .padLeft(4, '0');
 
-      Map<String, dynamic> defaultSettings = {
-        'mail_notification': false,
+      final defaultSettings = <String, dynamic>{
+        // App 內預設開啟；iOS/Android 系統權限仍必須由使用者允許。
+        'mailNotification': true,
         'bgmMuted': false,
       };
 
@@ -105,6 +127,7 @@ class AuthService {
 
       await docRef.set(payload);
       AppData.stationUser = info;
+      await _updateFcmToken(uid, payload);
       return info;
     }
   }
@@ -177,26 +200,46 @@ class AuthService {
     final data = doc.data()!;
     data['guardian_ids'] = _readGuardianIds(guardianSnapshot);
 
-    await _updateFcmToken(user.uid);
+    // 舊帳號惰性遷移；只做一次合併 update。
+    final migration = <String, dynamic>{};
 
-    // 同樣在開啟 App 讀取快取時檢查是否缺漏呼號
     if (!data.containsKey('callSign')) {
-      final String newCallSign = math.Random()
+      final newCallSign = math.Random()
           .nextInt(10000)
           .toString()
           .padLeft(4, '0');
-      await _userCol.doc(user.uid).update({'callSign': newCallSign});
       data['callSign'] = newCallSign;
+      migration['callSign'] = newCallSign;
     }
 
-    if (!data.containsKey('notification')) {
-      Map<String, dynamic> defaultNotif = {'mail': false};
-      await _userCol.doc(user.uid).update({'notification': defaultNotif});
-      data['notification'] = defaultNotif;
+    final settings = Map<String, dynamic>.from(
+      data['settings'] as Map? ?? const <String, dynamic>{},
+    );
+    final legacyNotification = Map<String, dynamic>.from(
+      data['notification'] as Map? ?? const <String, dynamic>{},
+    );
+
+    if (!settings.containsKey('mailNotification')) {
+      settings['mailNotification'] =
+          legacyNotification['mail'] == true ||
+          settings['mail_notification'] == true;
+      migration['settings'] = settings;
+    }
+
+    if (data.containsKey('notification')) {
+      migration['notification'] = FieldValue.delete();
+    }
+
+    data['settings'] = settings;
+    data.remove('notification');
+
+    if (migration.isNotEmpty) {
+      await _userCol.doc(user.uid).update(migration);
     }
 
     final info = StationUser.fromJson(data);
     AppData.stationUser = info;
+    await _updateFcmToken(user.uid, data);
     return info;
   }
 
@@ -207,6 +250,10 @@ class AuthService {
 
   /// Sign out
   static Future<void> signOut() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid != null) {
+      await MailNotificationService.unregisterForUser(uid);
+    }
     AppData.stationUser = null;
     await GoogleSignIn().signOut();
     await _auth.signOut();
@@ -226,6 +273,8 @@ class AuthService {
     }
 
     await _reauthenticateForAccountDeletion(firebaseUser, password: password);
+
+    await MailNotificationService.unregisterForUser(firebaseUser.uid);
 
     final callable = FirebaseFunctions.instance.httpsCallable(
       'deleteCurrentAccount',
@@ -449,19 +498,25 @@ class AuthService {
     return isNewlyCheckedIn;
   }
 
-  // Firebase cloud messagings
-  static Future<void> _updateFcmToken(String uid) async {
+  // Firebase Cloud Messaging
+  static Future<void> _updateFcmToken(
+    String uid,
+    Map<String, dynamic> userData,
+  ) async {
     try {
-      FirebaseMessaging messaging = FirebaseMessaging.instance;
-      // 請求推播權限 (iOS 需要，Android 13+ 也需要)
-      await messaging.requestPermission();
-
-      String? token = await messaging.getToken();
-      if (token != null) {
-        await _userCol.doc(uid).set({
-          'fcmToken': token,
-        }, SetOptions(merge: true));
-      }
+      final settings = Map<String, dynamic>.from(
+        userData['settings'] as Map? ?? const <String, dynamic>{},
+      );
+      final knownTokens = <String>{
+        ...((userData['fcmTokens'] as List?) ?? const <dynamic>[])
+            .whereType<String>(),
+        if (userData['fcmToken'] is String) userData['fcmToken'] as String,
+      };
+      await MailNotificationService.registerForUser(
+        uid: uid,
+        mailNotificationsEnabled: settings['mailNotification'] == true,
+        knownTokens: knownTokens,
+      );
     } catch (e) {
       print('FCM Token 獲取失敗: $e');
     }

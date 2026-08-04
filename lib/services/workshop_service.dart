@@ -2,7 +2,6 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../classes/station_user.dart';
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
 import 'game_core_service.dart';
@@ -233,13 +232,8 @@ class WorkshopService {
       }, SetOptions(merge: true));
     });
 
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
+    AppData.stationUser = user.copyWith(
       coin: newCoin,
-      old_world_gold: user.old_world_gold,
-      settings: user.settings,
       energy: {'current': newEnergy, 'lastUpdated': today},
     );
   }

@@ -1,4 +1,4 @@
-package com.example.near
+package tw.near.app
 
 import io.flutter.embedding.android.FlutterActivity
 

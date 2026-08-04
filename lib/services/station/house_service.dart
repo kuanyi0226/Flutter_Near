@@ -2,7 +2,6 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart';
-import '../../classes/station_user.dart';
 
 class HouseService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -51,12 +50,7 @@ class HouseService {
       });
     });
 
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
-      coin: newCoinBalance,
-    );
+    AppData.stationUser = user.copyWith(coin: newCoinBalance);
 
     return newCoinBalance;
   }

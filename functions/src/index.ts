@@ -1,4 +1,8 @@
-import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
+import {
+  onDocumentCreated,
+  onDocumentUpdated,
+  onDocumentWritten,
+} from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 export {
@@ -17,6 +21,99 @@ if (!admin.apps.length) {
   admin.initializeApp();
 }
 const db = admin.firestore();
+
+const officialMailTopic = "official_mail";
+const mailNotificationChannelId = "near_mail";
+
+type OfficialMailReward = {
+  coin: number;
+  oldWorldGold: number;
+  inventory: Record<string, number>;
+};
+
+function objectValue(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function validRewardInteger(
+  value: unknown,
+  fieldName: string,
+  maximum: number,
+): number {
+  if (value === undefined || value === null) return 0;
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > maximum
+  ) {
+    throw new HttpsError(
+      "failed-precondition",
+      `官方信件 ${fieldName} 必須是 0 到 ${maximum} 的整數。`,
+    );
+  }
+  return value;
+}
+
+function parseOfficialMailReward(value: unknown): OfficialMailReward {
+  const reward = objectValue(value);
+  const inventoryValue = objectValue(reward.inventory);
+  const entries = Object.entries(inventoryValue);
+
+  if (entries.length > 50) {
+    throw new HttpsError(
+      "failed-precondition",
+      "單封官方信件最多包含 50 種素材或道具。",
+    );
+  }
+
+  const inventory: Record<string, number> = {};
+  for (const [itemId, rawAmount] of entries) {
+    if (!/^\[(material|item)\][a-z0-9_]{1,100}$/.test(itemId)) {
+      throw new HttpsError(
+        "failed-precondition",
+        `官方信件包含不合法的 inventory id：${itemId}`,
+      );
+    }
+    const amount = validRewardInteger(
+      rawAmount,
+      `reward.inventory.${itemId}`,
+      9999,
+    );
+    if (amount > 0) inventory[itemId] = amount;
+  }
+
+  return {
+    coin: validRewardInteger(reward.coin, "reward.coin", 1000000),
+    oldWorldGold: validRewardInteger(
+      reward.old_world_gold,
+      "reward.old_world_gold",
+      100000,
+    ),
+    inventory,
+  };
+}
+
+function notificationTokens(userData: Record<string, unknown>): string[] {
+  const tokens = Array.isArray(userData.fcmTokens)
+    ? userData.fcmTokens.filter(
+      (token): token is string =>
+        typeof token === "string" && token.length > 0,
+    )
+    : [];
+  if (typeof userData.fcmToken === "string" && userData.fcmToken.length > 0) {
+    tokens.push(userData.fcmToken);
+  }
+  return [...new Set(tokens)].slice(0, 500);
+}
+
+function wantsMailNotification(
+  userData: Record<string, unknown>,
+): boolean {
+  return objectValue(userData.settings).mailNotification === true;
+}
 
 const cafeMenu = {
   ember_caramel_pudding: {
@@ -803,7 +900,7 @@ export const snapshotCanvasRLE = onDocumentUpdated("stations/{stationId}/canvas/
 });
 
 // ============================================================================
-// 功能四：私人信件 FCM 推播通知 (省錢防護機制)
+// 功能四：信件 FCM 推播通知
 // ============================================================================
 export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{mailId}", async (event) => {
   const snap = event.data;
@@ -821,11 +918,11 @@ export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{m
     const userData = userDoc.data();
     if (!userData) return;
     
-    // 2. 檢查是否有開啟通知，且具有 FCM Token
-    const wantsMailNotif = userData.notification && userData.notification.mail === true;
-    const fcmToken = userData.fcmToken;
+    // 2. 檢查設定與裝置 token。相容舊版單一 fcmToken。
+    const wantsMailNotif = wantsMailNotification(userData);
+    const tokens = notificationTokens(userData);
 
-    if (wantsMailNotif && fcmToken) {
+    if (wantsMailNotif && tokens.length > 0) {
       // 3. 根據信件類型設定通知內容
       let notifTitle = "收到新信件";
       let notifBody = "有人傳送了一則訊號給你。";
@@ -836,20 +933,61 @@ export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{m
       } else if (mailData.type === "userMsg") {
         notifTitle = `來自 ${mailData.senderName || '過客'} 的信件`;
         notifBody = mailData.title || "點擊查看信件內容";
+      } else if (mailData.type === "marketReward") {
+        notifTitle = "交易所結算信已送達";
+        notifBody = mailData.title || "請回到信箱領取結算附件。";
       }
 
-      // 4. 建立推播 Payload
-      const message = {
+      // 4. Notification payload 供背景／關閉狀態由系統顯示；前景由 App 顯示。
+      const response = await admin.messaging().sendEachForMulticast({
         notification: {
           title: notifTitle,
           body: notifBody,
         },
-        token: fcmToken,
-      };
+        data: {
+          kind: "mail",
+          mailId: event.params.mailId,
+          mailType: typeof mailData.type === "string" ? mailData.type : "",
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: mailNotificationChannelId,
+            sound: "default",
+          },
+        },
+        apns: {
+          headers: {"apns-priority": "10"},
+          payload: {aps: {sound: "default"}},
+        },
+        tokens,
+      });
 
-      // 5. 發送推播
-      await admin.messaging().send(message);
-      console.log(`[Notification] 已成功發送信件通知給用戶 ${userId}`);
+      const invalidTokens = response.responses
+        .map((result, index) => ({result, token: tokens[index]}))
+        .filter(({result}) =>
+          result.error?.code === "messaging/registration-token-not-registered" ||
+          result.error?.code === "messaging/invalid-registration-token"
+        )
+        .map(({token}) => token);
+
+      if (invalidTokens.length > 0) {
+        const cleanup: Record<string, admin.firestore.FieldValue> = {
+          fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens),
+        };
+        if (
+          typeof userData.fcmToken === "string" &&
+          invalidTokens.includes(userData.fcmToken)
+        ) {
+          cleanup.fcmToken = admin.firestore.FieldValue.delete();
+        }
+        await userDoc.ref.update(cleanup);
+      }
+
+      console.log(
+        `[Notification] 信件通知 ${userId}: ${response.successCount} 成功，` +
+        `${response.failureCount} 失敗`,
+      );
     } else {
       console.log(`[Notification] 用戶 ${userId} 未開啟通知或無 Token，跳過推播。`);
     }
@@ -858,6 +996,224 @@ export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{m
     console.error(`[Notification] 發送 FCM 失敗給用戶 ${userId}:`, error);
   }
 });
+
+/// official/official_mail.list 新增 element 時，以 topic 推播給已開啟信箱通知的裝置。
+/// 不為每位使用者建立 mailbox 副本，也不逐一讀取 users，控制 Firestore 用量。
+export const sendOfficialMailNotification = onDocumentWritten(
+  "official/official_mail",
+  async (event) => {
+    const beforeList = event.data?.before.data()?.list;
+    const afterList = event.data?.after.data()?.list;
+    const beforeIds = new Set(
+      (Array.isArray(beforeList) ? beforeList : [])
+        .map((mail) => objectValue(mail).id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    );
+    const newMails = (Array.isArray(afterList) ? afterList : [])
+      .map(objectValue)
+      .filter((mail) =>
+        typeof mail.id === "string" &&
+        mail.id.length > 0 &&
+        !beforeIds.has(mail.id) &&
+        mail.sendNotification !== false
+      )
+      .slice(0, 20);
+
+    if (newMails.length === 0) return;
+
+    await Promise.all(newMails.map((mail) => {
+      const title = typeof mail.title === "string" && mail.title.length > 0
+        ? mail.title
+        : "收到官方信件";
+      const body = typeof mail.notificationBody === "string" &&
+        mail.notificationBody.length > 0
+        ? mail.notificationBody
+        : "SHELTER 官方傳來了一則新訊號。";
+
+      return admin.messaging().send({
+        topic: officialMailTopic,
+        notification: {title, body},
+        data: {
+          kind: "mail",
+          mailId: mail.id as string,
+          mailType: typeof mail.type === "string" ? mail.type : "system",
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: mailNotificationChannelId,
+            sound: "default",
+          },
+        },
+        apns: {
+          headers: {"apns-priority": "10"},
+          payload: {aps: {sound: "default"}},
+        },
+      });
+    }));
+  },
+);
+
+// 官方獎勵只能由後端 transaction 領取，避免多裝置重複領取。
+export const claimOfficialMailReward = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "請先登入。");
+
+  const mailId = request.data?.mailId;
+  if (
+    typeof mailId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(mailId)
+  ) {
+    throw new HttpsError("invalid-argument", "mailId 不合法。");
+  }
+
+  const officialRef = db.collection("official").doc("official_mail");
+  const userRef = db.collection("users").doc(uid);
+  const receiptRef = userRef.collection("official_mail_claims").doc(mailId);
+
+  return db.runTransaction(async (transaction) => {
+    const [officialSnap, userSnap, receiptSnap] = await Promise.all([
+      transaction.get(officialRef),
+      transaction.get(userRef),
+      transaction.get(receiptRef),
+    ]);
+
+    if (!officialSnap.exists) {
+      throw new HttpsError("not-found", "官方信件設定不存在。");
+    }
+    if (!userSnap.exists) {
+      throw new HttpsError("not-found", "找不到使用者資料。");
+    }
+    if (receiptSnap.exists) {
+      throw new HttpsError("already-exists", "此官方信件附件已經領取。");
+    }
+
+    const officialList = officialSnap.data()?.list;
+    const targetMail = (Array.isArray(officialList) ? officialList : [])
+      .map(objectValue)
+      .find((mail) => mail.id === mailId);
+    if (!targetMail) {
+      throw new HttpsError("not-found", "官方信件不存在或已下架。");
+    }
+    if (targetMail.type !== "reward") {
+      throw new HttpsError("failed-precondition", "這封信沒有可領取附件。");
+    }
+
+    const reward = parseOfficialMailReward(targetMail.reward);
+    if (
+      reward.coin === 0 &&
+      reward.oldWorldGold === 0 &&
+      Object.keys(reward.inventory).length === 0
+    ) {
+      throw new HttpsError("failed-precondition", "這封信的獎勵內容為空。");
+    }
+
+    const userData = userSnap.data() ?? {};
+    const currentCoin = typeof userData.coin === "number"
+      ? Math.max(0, Math.floor(userData.coin))
+      : 0;
+    const currentOldWorldGold = typeof userData.old_world_gold === "number"
+      ? Math.max(0, Math.floor(userData.old_world_gold))
+      : 0;
+    const inventory = objectValue(userData.inventory);
+    const updatedInventory: Record<string, unknown> = {...inventory};
+
+    for (const [itemId, amount] of Object.entries(reward.inventory)) {
+      const rawCurrentAmount = updatedInventory[itemId];
+      const currentAmount = typeof rawCurrentAmount === "number" &&
+        Number.isFinite(rawCurrentAmount)
+        ? Math.max(0, Math.floor(rawCurrentAmount))
+        : 0;
+      updatedInventory[itemId] = currentAmount + amount;
+    }
+
+    const nextCoin = currentCoin + reward.coin;
+    const nextOldWorldGold = currentOldWorldGold + reward.oldWorldGold;
+
+    transaction.set(userRef, {
+      coin: nextCoin,
+      old_world_gold: nextOldWorldGold,
+      inventory: updatedInventory,
+      claimedOfficialMails: admin.firestore.FieldValue.arrayUnion(mailId),
+      readGlobalMails: admin.firestore.FieldValue.arrayUnion(mailId),
+    }, {merge: true});
+    transaction.set(receiptRef, {
+      mailId,
+      reward: {
+        coin: reward.coin,
+        old_world_gold: reward.oldWorldGold,
+        inventory: reward.inventory,
+      },
+      claimedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {
+      rewards: {
+        coin: reward.coin,
+        old_world_gold: reward.oldWorldGold,
+        inventory: reward.inventory,
+      },
+      balances: {
+        coin: nextCoin,
+        old_world_gold: nextOldWorldGold,
+      },
+    };
+  });
+});
+
+// 官方信件的「刪除」只會寫入使用者自己的隱藏清單，不會刪除官方原始信件。
+// reward 信件必須存在永久 receipt 才能刪除，避免客戶端偽造已領取狀態。
+export const deleteOfficialMail = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "請先登入。");
+
+  const mailId = request.data?.mailId;
+  if (
+    typeof mailId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(mailId)
+  ) {
+    throw new HttpsError("invalid-argument", "mailId 不合法。");
+  }
+
+  const officialRef = db.collection("official").doc("official_mail");
+  const userRef = db.collection("users").doc(uid);
+  const receiptRef = userRef.collection("official_mail_claims").doc(mailId);
+
+  await db.runTransaction(async (transaction) => {
+    const [officialSnap, userSnap, receiptSnap] = await Promise.all([
+      transaction.get(officialRef),
+      transaction.get(userRef),
+      transaction.get(receiptRef),
+    ]);
+
+    if (!officialSnap.exists) {
+      throw new HttpsError("not-found", "官方信件設定不存在。");
+    }
+    if (!userSnap.exists) {
+      throw new HttpsError("not-found", "找不到使用者資料。");
+    }
+
+    const officialList = officialSnap.data()?.list;
+    const targetMail = (Array.isArray(officialList) ? officialList : [])
+      .map(objectValue)
+      .find((mail) => mail.id === mailId);
+
+    if (!targetMail) {
+      throw new HttpsError("not-found", "官方信件不存在或已下架。");
+    }
+    if (targetMail.type === "reward" && !receiptSnap.exists) {
+      throw new HttpsError("failed-precondition", "請先領取官方信件附件。");
+    }
+
+    transaction.set(userRef, {
+      deletedGlobalMails: admin.firestore.FieldValue.arrayUnion(mailId),
+      readGlobalMails: admin.firestore.FieldValue.arrayUnion(mailId),
+    }, {merge: true});
+  });
+
+  return {deleted: true};
+});
+
 
 // ============================================================================
 // 功能五：萬國交易所
@@ -1255,4 +1611,3 @@ export const deleteCurrentAccount = onCall(async (request) => {
     );
   }
 });
-

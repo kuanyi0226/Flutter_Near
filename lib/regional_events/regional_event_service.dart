@@ -4,7 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-import '../classes/station_user.dart';
 import '../materials/app_data.dart';
 import 'regional_event_models.dart';
 
@@ -498,15 +497,7 @@ class RegionalEventService {
   static void _updateLocalCoin(int coin) {
     final user = AppData.stationUser;
     if (user == null) return;
-    AppData.stationUser = StationUser(
-      uid: user.uid,
-      userName: user.userName,
-      imgUrl: user.imgUrl,
-      coin: coin,
-      old_world_gold: user.old_world_gold,
-      settings: user.settings,
-      energy: user.energy,
-    );
+    AppData.stationUser = user.copyWith(coin: coin);
   }
 }
 
