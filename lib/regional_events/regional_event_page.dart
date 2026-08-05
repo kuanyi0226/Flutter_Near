@@ -1022,7 +1022,7 @@ class _CivilizationEchoCard extends StatelessWidget {
                               : remaining > 0
                               ? '今日剩餘 $remaining / '
                                     '$civilizationEchoDailyLimit 次'
-                              : '今日已封鎖',
+                              : '今日次數已完成',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(

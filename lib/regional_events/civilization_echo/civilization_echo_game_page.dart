@@ -480,15 +480,15 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       _settlementError = null;
     });
 
+    // 結算時只暫停遊戲邏輯。BGM 元件保持掛載，避免按下結算後音樂消失。
+    // 不在這裡 dispose/移除 BgmPlayer，也不停止整個遊戲 AnimationController。
+    _controller.pause();
+    await _audio.silence();
+
     try {
-      final result = await widget.service
-          .settle(widget.run)
-          .timeout(
-            const Duration(seconds: 20),
-            onTimeout: () {
-              throw const RegionalEventException('結算連線逾時，暫存素材仍保留，請確認網路後重試。');
-            },
-          );
+      // 不再額外包 20 秒 timeout。Service 的 Callable timeout 是 45 秒，
+      // 並會對暫時性錯誤自動重試一次。
+      final result = await widget.service.settle(widget.run);
 
       if (!mounted) return;
 
@@ -519,71 +519,100 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
     }
   }
 
+  Future<void> _returnToRegionalEvent() async {
+    if (_result == null || _allowPop || !mounted) return;
+
+    // 只有使用者按下「返回區域事件」後才允許頁面離開。
+    // 頁面真正被 pop 時，BgmPlayer 與 CivilizationEchoAudio 才會在
+    // dispose() 中停止播放並釋放原生音訊資源。
+    setState(() => _allowPop = true);
+
+    // 等待 PopScope 先以 canPop=true 重建，避免程式主動 pop 被攔截。
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    Navigator.of(context).pop(_result);
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_result != null) {
-      return _CivilizationResultView(
-        result: _result!,
-        title: widget.run.dungeon.resultTitle,
-        onDone: () => Navigator.pop(context, _result),
-      );
-    }
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+
+        // 結算完成後禁止系統返回鍵或返回手勢直接離開。
+        // 必須按結果頁的「返回區域事件」，BGM 才會停止並釋放。
+        if (_result != null) return;
+
         final navigator = Navigator.of(context);
         if (await _confirmExit() && mounted) {
           setState(() => _allowPop = true);
-          navigator.pop();
+          await WidgetsBinding.instance.endOfFrame;
+          if (mounted) navigator.pop();
         }
       },
-      child: Scaffold(
-        backgroundColor: AppColors.backgroundDark,
-        body: SafeArea(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              BgmPlayer(
-                assetPath: _currentBgmAsset,
-                volume: .32,
-                replayDelay: Duration.zero,
-                crossFadeDuration: const Duration(milliseconds: 1400),
-              ),
-              if (!_assetsReady)
-                const Center(child: CircularProgressIndicator())
-              else
-                RepaintBoundary(
-                  child: CustomPaint(
-                    painter: CivilizationEchoPainter(
-                      controller: _controller,
-                      background: _background,
-                      characterSprites: _characterSprites,
-                      objectSprites: _objectSprites,
-                      effectSprites: _effectSprites,
-                      animalSprites: _animalSprites,
-                      sceneEffectSprites: _sceneEffectSprites,
-                      guardianFrames: _guardianFrames,
-                      guardianFrameDurations: _guardianFrameDurations,
-                      repaint: _controller.sceneRepaint,
-                    ),
-                  ),
-                ),
-              AnimatedBuilder(
-                animation: _controller.hudRepaint,
-                builder: (context, _) => _buildHud(),
-              ),
-              AnimatedBuilder(
-                animation: _controller.hudRepaint,
-                builder: (context, _) => _buildControls(),
-              ),
-              AnimatedBuilder(
-                animation: _controller,
-                builder: (context, _) => _buildStateOverlays(),
-              ),
-            ],
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // BGM 放在遊戲頁與結算結果頁共同的最外層。
+          // 設定 _result 後不會被移除，因此結算成功到按下返回按鈕前
+          // 都會持續播放同一首 BGM。
+          BgmPlayer(
+            key: ValueKey(_currentBgmAsset),
+            assetPath: _currentBgmAsset,
+            volume: .32,
+            replayDelay: Duration.zero,
+            crossFadeDuration: const Duration(milliseconds: 700),
           ),
-        ),
+          if (_result != null)
+            _CivilizationResultView(
+              result: _result!,
+              title: widget.run.dungeon.resultTitle,
+              onDone: () => unawaited(_returnToRegionalEvent()),
+            )
+          else
+            Scaffold(
+              backgroundColor: AppColors.backgroundDark,
+              body: SafeArea(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (!_assetsReady)
+                      const Center(child: CircularProgressIndicator())
+                    else
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          painter: CivilizationEchoPainter(
+                            controller: _controller,
+                            background: _background,
+                            characterSprites: _characterSprites,
+                            objectSprites: _objectSprites,
+                            effectSprites: _effectSprites,
+                            animalSprites: _animalSprites,
+                            sceneEffectSprites: _sceneEffectSprites,
+                            guardianFrames: _guardianFrames,
+                            guardianFrameDurations: _guardianFrameDurations,
+                            repaint: _controller.sceneRepaint,
+                          ),
+                        ),
+                      ),
+                    AnimatedBuilder(
+                      animation: _controller.hudRepaint,
+                      builder: (context, _) => _buildHud(),
+                    ),
+                    AnimatedBuilder(
+                      animation: _controller.hudRepaint,
+                      builder: (context, _) => _buildControls(),
+                    ),
+                    AnimatedBuilder(
+                      animation: _controller,
+                      builder: (context, _) => _buildStateOverlays(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1420,12 +1449,6 @@ class _CivilizationResultView extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 460),
               child: Column(
                 children: [
-                  const Icon(
-                    Icons.local_florist_rounded,
-                    size: 68,
-                    color: AppColors.accentPink,
-                  ),
-                  const SizedBox(height: 18),
                   Text(
                     title,
                     textAlign: TextAlign.center,

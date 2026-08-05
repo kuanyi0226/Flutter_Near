@@ -165,16 +165,10 @@ class CivilizationEchoService {
     }
   }
 
-  /// 結算完全交由 Callable Function 執行。
+  /// 將本局暫存物資交給 Callable Function 寫入使用者 inventory。
   ///
-  /// 上傳內容只有 stationId：
-  /// - 不上傳 characterId
-  /// - 不上傳 experience
-  /// - 不上傳 rewards
-  /// - 不上傳 runId
-  /// - 不上傳 seed
-  ///
-  /// 日期、掉落、經驗、每日次數與背包更新都由伺服器決定。
+  /// 只上傳 stationId、本局實際取得的 rewards 與本局 experience；
+  /// 不上傳 characterId、runId 或 seed。
   Future<CivilizationEchoResult> settle(CivilizationEchoRun run) async {
     if (_settling || run.settling) {
       throw RegionalEventException(
@@ -207,8 +201,15 @@ class CivilizationEchoService {
         ),
       );
 
+      final rewards = run.temporaryInventory.quantities;
+      if (rewards.isEmpty) {
+        throw const RegionalEventException('沒有可結算的物資。');
+      }
+
       final response = await callable.call<dynamic>({
         'stationId': stationId,
+        'rewards': rewards,
+        'experience': run.experience,
       });
 
       final raw = response.data;

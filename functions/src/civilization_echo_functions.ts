@@ -1,4 +1,3 @@
-import {createHash} from "node:crypto";
 import * as admin from "firebase-admin";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 
@@ -8,66 +7,7 @@ const db = admin.firestore();
 const civilizationEchoDailyLimit = 3;
 const retryWindowMs = 90 * 1000;
 
-type RewardMap = Record<string, number>;
-
-type RewardRule = {
-  itemId: string;
-  chancePercent: number;
-  minQuantity: number;
-  maxQuantity: number;
-};
-
-const forestRules: readonly RewardRule[] = [
-  {
-    itemId: "[material]plant_fiber",
-    chancePercent: 72,
-    minQuantity: 1,
-    maxQuantity: 4,
-  },
-  {
-    itemId: "[material]raw_timber",
-    chancePercent: 62,
-    minQuantity: 1,
-    maxQuantity: 4,
-  },
-  {
-    itemId: "[material]natural_dye",
-    chancePercent: 38,
-    minQuantity: 1,
-    maxQuantity: 2,
-  },
-];
-
-const factoryRules: readonly RewardRule[] = [
-  {
-    itemId: "[material]mechanical_parts",
-    chancePercent: 82,
-    minQuantity: 1,
-    maxQuantity: 5,
-  },
-  {
-    itemId: "[material]purified_water",
-    chancePercent: 62,
-    minQuantity: 1,
-    maxQuantity: 4,
-  },
-  {
-    itemId: "[material]circuit_board",
-    chancePercent: 48,
-    minQuantity: 1,
-    maxQuantity: 3,
-  },
-  {
-    itemId: "[material]polymer_plastic",
-    chancePercent: 52,
-    minQuantity: 1,
-    maxQuantity: 3,
-  },
-];
-
-function requireAuthUid(
-  auth: {uid: string} | undefined,
-): string {
+function requireAuthUid(auth: {uid: string} | undefined): string {
   if (!auth?.uid) {
     throw new HttpsError("unauthenticated", "請先登入再結算。");
   }
@@ -85,17 +25,59 @@ function requireStationId(value: unknown): string {
 }
 
 function safeObject(value: unknown): Record<string, unknown> {
-  return value &&
-      typeof value === "object" &&
-      !Array.isArray(value) ?
-    {...value as Record<string, unknown>} :
-    {};
+  if (value == null || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return {...value as Record<string, unknown>};
 }
 
 function safeCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ?
     Math.max(0, Math.floor(value)) :
     0;
+}
+
+function requireExperience(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new HttpsError("invalid-argument", "experience 不合法。");
+  }
+
+  const experience = Math.floor(value);
+  if (experience < 0) {
+    throw new HttpsError("invalid-argument", "experience 不可小於 0。");
+  }
+
+  return Math.min(experience, 100000);
+}
+
+function requireRewards(value: unknown): Record<string, number> {
+  const source = safeObject(value);
+  const rewards: Record<string, number> = {};
+
+  for (const [itemId, rawAmount] of Object.entries(source)) {
+    if (typeof itemId !== "string" || itemId.length === 0 || itemId.length > 150) {
+      continue;
+    }
+
+    if (typeof rawAmount !== "number" || !Number.isFinite(rawAmount)) {
+      continue;
+    }
+
+    const amount = Math.floor(rawAmount);
+    if (amount <= 0) continue;
+
+    rewards[itemId] = Math.min(amount, 999);
+  }
+
+  if (Object.keys(rewards).length === 0) {
+    throw new HttpsError("invalid-argument", "沒有可結算的物資。");
+  }
+
+  if (Object.keys(rewards).length > 50) {
+    throw new HttpsError("invalid-argument", "結算物資種類過多。");
+  }
+
+  return rewards;
 }
 
 function taipeiDateKey(date: Date): string {
@@ -113,81 +95,6 @@ function taipeiDateKey(date: Date): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-function hashUInt32(value: string, offset = 0): number {
-  const digest = createHash("sha256").update(value).digest();
-  return digest.readUInt32BE(offset % 28);
-}
-
-function assignedDungeonId(stationId: string): "forest" | "factory" {
-  // 與 Flutter CivilizationEchoCatalog.forStationId 相同：
-  // stationId 最後一個 UTF-16 code unit 對 2 取餘數。
-  const lastCodeUnit = stationId.charCodeAt(stationId.length - 1);
-  return lastCodeUnit % 2 === 0 ? "forest" : "factory";
-}
-
-function deterministicRewards(options: {
-  uid: string;
-  dateKey: string;
-  stationId: string;
-  completedCount: number;
-  dungeonId: "forest" | "factory";
-}): RewardMap {
-  const rules = options.dungeonId === "forest" ?
-    forestRules :
-    factoryRules;
-
-  const baseSeed = [
-    "civilization_echo",
-    options.uid,
-    options.dateKey,
-    options.stationId,
-    options.completedCount.toString(),
-    options.dungeonId,
-  ].join("|");
-
-  const rewards: RewardMap = {};
-
-  rules.forEach((rule, index) => {
-    const roll = hashUInt32(`${baseSeed}|roll|${rule.itemId}`, index) % 100;
-    if (roll >= rule.chancePercent) return;
-
-    const quantityRange = rule.maxQuantity - rule.minQuantity + 1;
-    const quantity =
-      rule.minQuantity +
-      hashUInt32(`${baseSeed}|quantity|${rule.itemId}`, index + 7) %
-      quantityRange;
-
-    rewards[rule.itemId] = quantity;
-  });
-
-  // 避免合法通關後完全沒有素材。
-  if (Object.keys(rewards).length === 0) {
-    const fallback = rules[
-      hashUInt32(`${baseSeed}|fallback`) % rules.length
-    ];
-    rewards[fallback.itemId] = fallback.minQuantity;
-  }
-
-  return rewards;
-}
-
-function safeRewardMap(value: unknown): RewardMap {
-  const source = safeObject(value);
-  const result: RewardMap = {};
-
-  for (const [itemId, amount] of Object.entries(source)) {
-    if (
-      typeof amount === "number" &&
-      Number.isFinite(amount) &&
-      amount > 0
-    ) {
-      result[itemId] = Math.floor(amount);
-    }
-  }
-
-  return result;
-}
-
 export const settleCivilizationEcho = onCall(
   {
     timeoutSeconds: 30,
@@ -197,10 +104,11 @@ export const settleCivilizationEcho = onCall(
   async (request) => {
     const uid = requireAuthUid(request.auth ?? undefined);
     const stationId = requireStationId(request.data?.stationId);
+    const rewards = requireRewards(request.data?.rewards);
+    const experienceAwarded = requireExperience(request.data?.experience);
 
     const now = admin.firestore.Timestamp.now();
     const dateKey = taipeiDateKey(now.toDate());
-    const dungeonId = assignedDungeonId(stationId);
 
     const userRef = db.collection("users").doc(uid);
     const dailyRef = userRef.collection("regional_event").doc(dateKey);
@@ -226,20 +134,18 @@ export const settleCivilizationEcho = onCall(
       const lastSettlement = safeObject(echo.lastSettlement);
       const lastSettledAt = lastSettlement.settledAt;
 
-      // Callable 已成功提交但 Android 沒收到回應時，短時間重試直接回傳
-      // 上一次結果，不再次扣每日次數或發放素材。
+      // Android 已成功提交、但沒有收到回應時，短時間內重試只回傳
+      // 上一次結果，不會重複寫入 inventory，也不會重複增加每日次數。
       if (
         lastSettlement.stationId === stationId &&
         lastSettledAt instanceof admin.firestore.Timestamp &&
         now.toMillis() - lastSettledAt.toMillis() <= retryWindowMs
       ) {
         return {
-          rewards: safeRewardMap(lastSettlement.rewards),
-          experienceAwarded: safeCount(
-            lastSettlement.experienceAwarded,
-          ),
+          rewards: safeObject(lastSettlement.rewards),
+          experienceAwarded: safeCount(lastSettlement.experienceAwarded),
           totalExperience: safeCount(
-            lastSettlement.totalExperience,
+            safeObject(userData.civilizationEcho).experience,
           ),
           completedCount,
           remainingCount: Math.max(
@@ -257,53 +163,39 @@ export const settleCivilizationEcho = onCall(
         );
       }
 
-      const rewards = deterministicRewards({
-        uid,
-        dateKey,
-        stationId,
-        completedCount,
-        dungeonId,
-      });
+      // 直接讀出現有 inventory，把這次獲得的物資加上去後寫回。
+      // 物資 ID 即使包含 [] 也只是 Map key，不會被 Firestore 當成欄位路徑。
+      const inventory = safeObject(userData.inventory);
+      const nextInventory: Record<string, unknown> = {...inventory};
 
-      // 經驗由伺服器固定決定，不接收客戶端 experience。
-      const experienceAwarded = dungeonId === "forest" ? 120 : 150;
-      const civilization = safeObject(userData.civilizationEcho);
-      const previousExperience = safeCount(civilization.experience);
-      const totalExperience = previousExperience + experienceAwarded;
-      const nextCount = completedCount + 1;
-
-      const userUpdates: Record<string, unknown> = {
-        "civilizationEcho.experience": totalExperience,
-        "civilizationEcho.lastDungeonId":
-          dungeonId === "forest" ?
-            "forest_after_storm" :
-            "abandoned_factory",
-        "civilizationEcho.updatedAt":
-          admin.firestore.FieldValue.serverTimestamp(),
-      };
-
-      // 使用欄位增量，不讀寫整份 inventory map，降低 payload，
-      // 也避免覆蓋其他背包欄位。
       for (const [itemId, amount] of Object.entries(rewards)) {
-        userUpdates[`inventory.${itemId}`] =
-          admin.firestore.FieldValue.increment(amount);
+        nextInventory[itemId] = safeCount(inventory[itemId]) + amount;
       }
 
-      transaction.update(userRef, userUpdates);
+      const nextCount = completedCount + 1;
+      const civilizationEcho = safeObject(userData.civilizationEcho);
+      const totalExperience =
+        safeCount(civilizationEcho.experience) + experienceAwarded;
+
+      transaction.update(userRef, {
+        inventory: nextInventory,
+        civilizationEcho: {
+          ...civilizationEcho,
+          experience: totalExperience,
+        },
+      });
 
       transaction.set(
         dailyRef,
         {
-          schemaVersion: 6,
+          schemaVersion: 7,
           dateKey,
           civilizationEcho: {
             completedCount: nextCount,
             lastSettlement: {
               stationId,
-              dungeonId,
               rewards,
               experienceAwarded,
-              totalExperience,
               settledAt: now,
             },
             updatedAt: now,
