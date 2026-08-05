@@ -1,12 +1,12 @@
 // lib/screens/login_page.dart
 import 'package:flutter/material.dart';
 
-import '../materials/app_colors.dart';
-import '../widgets/my_text.dart';
-import '../services/auth_service.dart';
-import '../home_page.dart';
+import '../../materials/app_colors.dart';
+import '../../widgets/my_text.dart';
+import '../../services/auth_service.dart';
+import '../../home_page.dart';
 import 'forgot_password_page.dart';
-import 'drawer/terms_privacy_page.dart';
+import '../drawer/terms_privacy_page.dart';
 
 class LoginPage extends StatefulWidget {
   final VoidCallback onTapToggle; // 切換到註冊頁

@@ -1,11 +1,11 @@
 // lib/screens/register_page.dart
 import 'package:flutter/material.dart';
 
-import '../materials/app_colors.dart';
-import '../widgets/my_text.dart';
-import '../services/auth_service.dart';
-import '../home_page.dart';
-import 'drawer/terms_privacy_page.dart';
+import '../../materials/app_colors.dart';
+import '../../widgets/my_text.dart';
+import '../../services/auth_service.dart';
+import '../../home_page.dart';
+import '../drawer/terms_privacy_page.dart';
 
 class RegisterPage extends StatefulWidget {
   final VoidCallback onTapToggle; // 切換回登入頁

@@ -1,9 +1,9 @@
 // lib/screens/forgot_password_page.dart
 import 'package:flutter/material.dart';
 
-import '../materials/app_colors.dart';
-import '../widgets/my_text.dart';
-import '../services/auth_service.dart';
+import '../../materials/app_colors.dart';
+import '../../widgets/my_text.dart';
+import '../../services/auth_service.dart';
 
 class ForgotPasswordPage extends StatefulWidget {
   const ForgotPasswordPage({super.key});

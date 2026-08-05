@@ -55,6 +55,7 @@ android/keystore/
 ios/build/ 
 
 assets/img/raw/
+assets/data/all_stations/
 test/
 
 # Near cafe local-only files and reproducible Blender artifacts
