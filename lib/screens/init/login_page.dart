@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import '../../materials/app_colors.dart';
 import '../../widgets/my_text.dart';
 import '../../services/auth_service.dart';
-import '../../home_page.dart';
+import 'init_page.dart';
 import 'forgot_password_page.dart';
 import '../drawer/terms_privacy_page.dart';
 
@@ -153,8 +153,19 @@ class _LoginPageState extends State<LoginPage> {
 
       if (!mounted) return;
 
+      final showTutorial = AuthService.consumeNewUserTutorialFlag();
+
+      await precacheImage(
+        const AssetImage(InitPage.backgroundAsset),
+        context,
+      );
+
+      if (!mounted) return;
+
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => const HomePage()),
+        MaterialPageRoute<void>(
+          builder: (_) => InitPage(showTutorial: showTutorial),
+        ),
         (route) => false,
       );
     } catch (error, stackTrace) {
@@ -183,8 +194,19 @@ class _LoginPageState extends State<LoginPage> {
 
       if (!mounted) return;
 
+      final showTutorial = AuthService.consumeNewUserTutorialFlag();
+
+      await precacheImage(
+        const AssetImage(InitPage.backgroundAsset),
+        context,
+      );
+
+      if (!mounted) return;
+
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => const HomePage()),
+        MaterialPageRoute<void>(
+          builder: (_) => InitPage(showTutorial: showTutorial),
+        ),
         (route) => false,
       );
     } catch (error, stackTrace) {

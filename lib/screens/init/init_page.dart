@@ -3,8 +3,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'dart:ui' show FontFeature;
 
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,30 +14,46 @@ import '../../home_page.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/init_lines.dart';
 import '../../services/station_service.dart';
+import 'tutorial_page.dart';
 
 class InitPage extends StatefulWidget {
   static const String backgroundAsset = 'assets/img/init_background.webp';
 
-  const InitPage({super.key});
+  final bool showTutorial;
+
+  const InitPage({
+    super.key,
+    this.showTutorial = false,
+  });
 
   @override
   State<InitPage> createState() => _InitPageState();
 }
 
 class _InitPageState extends State<InitPage> {
+  static const List<String> _tutorialStoragePaths = <String>[
+    'resources/tutorial/page_1.webp',
+    'resources/tutorial/page_2.webp',
+    'resources/tutorial/page_3.webp',
+  ];
+
+  static const int _maxTutorialImageBytes = 20 * 1024 * 1024;
+
   final Random _random = Random();
 
   double _targetProgress = 0;
-
   String _status = '正在準備倖存者網路';
-
   late String _hint;
 
   bool _isLoading = true;
   bool _showOverlay = true;
   bool _hasError = false;
 
+  bool _showTutorialLayer = false;
+  bool _tutorialVisible = false;
+
   String _errorMessage = '';
+  List<Uint8List> _tutorialImages = const <Uint8List>[];
 
   int _runToken = 0;
 
@@ -60,7 +78,10 @@ class _InitPageState extends State<InitPage> {
       _showOverlay = true;
       _hasError = false;
       _errorMessage = '';
-      _targetProgress = 0.01;
+      _tutorialImages = const <Uint8List>[];
+      _showTutorialLayer = false;
+      _tutorialVisible = false;
+      _targetProgress = 0.0;
       _status = '正在確認網路連線';
       _hint = InitLines.random(_random);
     });
@@ -69,30 +90,23 @@ class _InitPageState extends State<InitPage> {
       final online = await _hasInternetConnection();
 
       if (!online) {
-        throw const _InitFailure('目前無法連接網路，請確認 Wi-Fi 或行動網路後重試。');
+        throw const _InitFailure(
+          '目前無法連接網路，請確認 Wi-Fi 或行動網路後重試。',
+        );
       }
 
       if (!_isCurrent(token)) return;
 
-      /*
-       * init_background.webp 應該已經在 AuthPage 的
-       * _AuthenticatedInitGate 中完成 precacheImage。
-       *
-       * 因此這裡不再重新解碼背景，避免進入 InitPage 後
-       * 才出現背景圖片。
-       */
-      _setProgress(0.08, '初始化畫面已就緒');
+      _setProgress(0.05, '網路連線正常');
 
       await StationService.ensureLoaded(
         forceReload: true,
         onProgress: (stationProgress, status) {
           if (!_isCurrent(token)) return;
 
-          /*
-           * StationService 回傳的 0～1，
-           * 映射至初始化頁面的 8%～86%。
-           */
-          final mapped = 0.08 + stationProgress.clamp(0.0, 1.0) * 0.78;
+          final end = widget.showTutorial ? 0.76 : 0.86;
+          final mapped =
+              0.05 + stationProgress.clamp(0.0, 1.0) * (end - 0.05);
 
           _setProgress(mapped, status);
         },
@@ -100,33 +114,55 @@ class _InitPageState extends State<InitPage> {
 
       if (!_isCurrent(token)) return;
 
-      _setProgress(0.88, '正在預熱首頁資源');
+      if (widget.showTutorial) {
+        _setProgress(0.77, '正在接收倖存者引導資料');
+
+        final images = await _loadTutorialImages(
+          token: token,
+          onFileLoaded: (loadedCount) {
+            final mapped = 0.77 + (loadedCount / 3.0) * 0.13;
+            _setProgress(
+              mapped,
+              '正在讀取新手指引 $loadedCount / 3',
+            );
+          },
+        );
+
+        if (!_isCurrent(token)) return;
+
+        _tutorialImages = images;
+
+        for (final bytes in images) {
+          if (!_isCurrent(token)) return;
+          await precacheImage(MemoryImage(bytes), context);
+        }
+
+        if (!_isCurrent(token)) return;
+
+        setState(() {
+          _showTutorialLayer = true;
+          _tutorialVisible = true;
+        });
+      }
+
+      _setProgress(widget.showTutorial ? 0.91 : 0.88, '正在預熱首頁資源');
 
       await _precachePromoAssets();
 
-      /*
-       * HomePage 從 InitPage 建立時就已經存在於遮罩後方。
-       *
-       * 等待至少兩個 frame，讓首頁及 PromoCarouselWidget
-       * 完成 build、layout 與圖片解碼。
-       */
       await WidgetsBinding.instance.endOfFrame;
       await WidgetsBinding.instance.endOfFrame;
 
       if (!_isCurrent(token)) return;
 
-      _setProgress(0.97, '即將進入 near');
+      _setProgress(0.97, widget.showTutorial ? '新手引導準備完成' : '即將進入 near');
 
-      await Future<void>.delayed(const Duration(milliseconds: 380));
+      await Future<void>.delayed(const Duration(milliseconds: 360));
 
       if (!_isCurrent(token)) return;
 
       _setProgress(1.0, '連線完成');
 
-      /*
-       * 稍微保留完成畫面，讓 100% 不會一閃而過。
-       */
-      await Future<void>.delayed(const Duration(milliseconds: 420));
+      await Future<void>.delayed(const Duration(milliseconds: 460));
 
       if (!_isCurrent(token) || !mounted) return;
 
@@ -134,7 +170,10 @@ class _InitPageState extends State<InitPage> {
         _isLoading = false;
         _showOverlay = false;
       });
-    } catch (error) {
+    } catch (error, stackTrace) {
+      debugPrint('InitPage initialization failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
       if (!_isCurrent(token) || !mounted) return;
 
       final message = switch (error) {
@@ -147,9 +186,65 @@ class _InitPageState extends State<InitPage> {
         _isLoading = false;
         _hasError = true;
         _errorMessage = message;
-        _status = '連線中斷';
+        _status = '等待重新連線';
+        _targetProgress = 0.0;
       });
     }
+  }
+
+  Future<List<Uint8List>> _loadTutorialImages({
+    required int token,
+    required ValueChanged<int> onFileLoaded,
+  }) async {
+    final result = <Uint8List>[];
+
+    for (var index = 0; index < _tutorialStoragePaths.length; index++) {
+      if (!_isCurrent(token)) {
+        throw const _InitFailure('初始化流程已取消。');
+      }
+
+      final path = _tutorialStoragePaths[index];
+
+      try {
+        final bytes = await FirebaseStorage.instance
+            .ref(path)
+            .getData(_maxTutorialImageBytes)
+            .timeout(const Duration(seconds: 20));
+
+        if (bytes == null || bytes.isEmpty) {
+          throw _InitFailure('新手指引圖片為空：$path');
+        }
+
+        result.add(bytes);
+        onFileLoaded(index + 1);
+      } on TimeoutException {
+        throw _InitFailure('讀取新手指引逾時，請重新連線後再試。');
+      } on FirebaseException catch (error) {
+        debugPrint(
+          'Tutorial image download failed: path=$path, code=${error.code}',
+        );
+        throw const _InitFailure('無法讀取新手指引資源，請稍後重試。');
+      }
+    }
+
+    return List<Uint8List>.unmodifiable(result);
+  }
+
+  Future<void> _finishTutorial() async {
+    if (!mounted || !_showTutorialLayer) return;
+
+    setState(() {
+      _tutorialVisible = false;
+    });
+
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+
+    if (!mounted) return;
+
+    setState(() {
+      _showTutorialLayer = false;
+      _tutorialImages = const <Uint8List>[];
+    });
   }
 
   bool _isCurrent(int token) {
@@ -160,11 +255,7 @@ class _InitPageState extends State<InitPage> {
     if (!mounted) return;
 
     setState(() {
-      /*
-       * 不允許進度倒退，避免進度條突然向左縮短。
-       */
       _targetProgress = max(_targetProgress, value.clamp(0.0, 1.0));
-
       _status = status;
     });
   }
@@ -185,50 +276,34 @@ class _InitPageState extends State<InitPage> {
     try {
       final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
 
-      final assetPaths = manifest
-          .listAssets()
-          .where((path) {
-            final lower = path.toLowerCase();
+      final assetPaths = manifest.listAssets().where((path) {
+        final lower = path.toLowerCase();
 
-            final isImage =
-                lower.endsWith('.png') ||
-                lower.endsWith('.jpg') ||
-                lower.endsWith('.jpeg') ||
-                lower.endsWith('.webp');
+        final isImage =
+            lower.endsWith('.png') ||
+            lower.endsWith('.jpg') ||
+            lower.endsWith('.jpeg') ||
+            lower.endsWith('.webp');
 
-            /*
-         * 自動預載常見 promo、carousel、banner
-         * 資料夾中的圖片。
-         */
-            return isImage &&
-                (lower.contains('/promo') ||
-                    lower.contains('/carousel') ||
-                    lower.contains('/banner'));
-          })
-          .toList(growable: false);
+        return isImage &&
+            (lower.contains('/promo') ||
+                lower.contains('/carousel') ||
+                lower.contains('/banner'));
+      }).toList(growable: false);
 
       for (final path in assetPaths) {
         if (!mounted) return;
-
         await precacheImage(AssetImage(path), context);
       }
     } catch (error, stackTrace) {
-      /*
-       * Promo 圖片預載失敗不應該阻擋進入首頁。
-       */
       debugPrint('Promo image precache skipped: $error');
-
       debugPrintStack(stackTrace: stackTrace);
     }
   }
 
   @override
   void dispose() {
-    /*
-     * 讓正在執行中的舊初始化流程失效。
-     */
     _runToken++;
-
     super.dispose();
   }
 
@@ -241,11 +316,24 @@ class _InitPageState extends State<InitPage> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            /*
-             * HomePage 一開始就存在於載入遮罩後方，
-             * 避免完成載入後才第一次建立首頁。
-             */
-            IgnorePointer(ignoring: _showOverlay, child: const HomePage()),
+            IgnorePointer(
+              ignoring: _showOverlay || _showTutorialLayer,
+              child: const HomePage(),
+            ),
+
+            if (_showTutorialLayer && _tutorialImages.length == 3)
+              IgnorePointer(
+                ignoring: !_tutorialVisible || _showOverlay,
+                child: AnimatedOpacity(
+                  opacity: _tutorialVisible ? 1 : 0,
+                  duration: const Duration(milliseconds: 620),
+                  curve: Curves.easeInOutCubic,
+                  child: TutorialPage(
+                    imageBytes: _tutorialImages,
+                    onFinished: _finishTutorial,
+                  ),
+                ),
+              ),
 
             IgnorePointer(
               ignoring: !_showOverlay,
@@ -277,12 +365,9 @@ class _InitOverlay extends StatelessWidget {
   final double progress;
   final String status;
   final String hint;
-
   final bool isLoading;
   final bool hasError;
-
   final String errorMessage;
-
   final VoidCallback onRetry;
 
   const _InitOverlay({
@@ -307,10 +392,6 @@ class _InitOverlay extends StatelessWidget {
           filterQuality: FilterQuality.medium,
           gaplessPlayback: true,
         ),
-
-        /*
-         * 下方漸暗，增加提示字、狀態與進度條的可讀性。
-         */
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -325,18 +406,12 @@ class _InitOverlay extends StatelessWidget {
             ),
           ),
         ),
-
         SafeArea(
           child: Padding(
-            /*
-             * SafeArea 已經處理底部 Home Indicator，
-             * 因此這裡不用再重複加入 MediaQuery bottom padding。
-             */
             padding: const EdgeInsets.fromLTRB(24, 24, 24, 22),
             child: Column(
               children: [
                 const Spacer(),
-
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 280),
                   switchInCurve: Curves.easeOut,
@@ -347,17 +422,18 @@ class _InitOverlay extends StatelessWidget {
                           message: errorMessage,
                           onRetry: onRetry,
                         )
-                      : const SizedBox.shrink(key: ValueKey<String>('normal')),
+                      : const SizedBox.shrink(
+                          key: ValueKey<String>('normal'),
+                        ),
                 ),
-
                 if (hasError) const SizedBox(height: 26),
-
-                _BottomLoadingPanel(
-                  progress: progress,
-                  status: status,
-                  hint: hint,
-                  isLoading: isLoading,
-                ),
+                if (!hasError)
+                  _BottomLoadingPanel(
+                    progress: progress,
+                    status: status,
+                    hint: hint,
+                    isLoading: isLoading,
+                  ),
               ],
             ),
           ),
@@ -368,13 +444,8 @@ class _InitOverlay extends StatelessWidget {
 }
 
 class _BottomLoadingPanel extends StatelessWidget {
-  /*
-   * 燈塔光源的淡青色。
-   */
   static const Color _lighthouseCyan = Color(0xFFBCEDE8);
-
   static const Color _lighthouseCyanBright = Color(0xFFD9FFFA);
-
   static const Color _progressTrack = Color(0x4D9CB4BB);
 
   final double progress;
@@ -399,14 +470,6 @@ class _BottomLoadingPanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          /*
-           * 遊戲提示：
-           *
-           * 1. 佔滿可用寬度。
-           * 2. FittedBox 使用 center。
-           * 3. Text 使用 TextAlign.center。
-           * 4. 固定一行，過長時縮小，不換行。
-           */
           SizedBox(
             width: double.infinity,
             height: 26,
@@ -434,9 +497,7 @@ class _BottomLoadingPanel extends StatelessWidget {
               ),
             ),
           ),
-
           const SizedBox(height: 14),
-
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -465,9 +526,7 @@ class _BottomLoadingPanel extends StatelessWidget {
                   ),
                 ),
               ),
-
               const SizedBox(width: 16),
-
               Text(
                 '$percentage%',
                 style: const TextStyle(
@@ -484,12 +543,7 @@ class _BottomLoadingPanel extends StatelessWidget {
               ),
             ],
           ),
-
           const SizedBox(height: 10),
-
-          /*
-           * 外層淡青色邊框讓進度條在深色背景上更清楚。
-           */
           Container(
             width: double.infinity,
             height: 10,
@@ -514,14 +568,7 @@ class _BottomLoadingPanel extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  /*
-                   * 未完成部分。
-                   */
                   const ColoredBox(color: _progressTrack),
-
-                  /*
-                   * 已完成部分。
-                   */
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TweenAnimationBuilder<double>(
@@ -563,10 +610,6 @@ class _BottomLoadingPanel extends StatelessWidget {
               ),
             ),
           ),
-
-          /*
-           * 保留少量底部空間，避免進度條過度貼近螢幕邊緣。
-           */
           if (isLoading) const SizedBox(height: 2),
         ],
       ),
@@ -578,7 +621,11 @@ class _ErrorPanel extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;
 
-  const _ErrorPanel({super.key, required this.message, required this.onRetry});
+  const _ErrorPanel({
+    super.key,
+    required this.message,
+    required this.onRetry,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -605,9 +652,7 @@ class _ErrorPanel extends StatelessWidget {
             color: Colors.white,
             size: 34,
           ),
-
           const SizedBox(height: 10),
-
           const Text(
             '無法完成初始化',
             style: TextStyle(
@@ -616,9 +661,7 @@ class _ErrorPanel extends StatelessWidget {
               fontWeight: FontWeight.w700,
             ),
           ),
-
           const SizedBox(height: 8),
-
           Text(
             message,
             textAlign: TextAlign.center,
@@ -628,9 +671,7 @@ class _ErrorPanel extends StatelessWidget {
               height: 1.45,
             ),
           ),
-
           const SizedBox(height: 16),
-
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(

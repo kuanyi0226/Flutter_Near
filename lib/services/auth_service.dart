@@ -16,6 +16,17 @@ class AuthService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
+  // 只存在目前 App 執行期間；不寫入 Firestore。
+  // 當 users/{uid} 原本不存在、並由本次登入流程建立時設為 true。
+  static bool _shouldShowNewUserTutorial = false;
+
+  /// 讀取並立即清除新手教學狀態，確保同一次註冊只播放一次。
+  static bool consumeNewUserTutorialFlag() {
+    final value = _shouldShowNewUserTutorial;
+    _shouldShowNewUserTutorial = false;
+    return value;
+  }
+
   static CollectionReference<Map<String, dynamic>> get _userCol =>
       _db.collection('users');
 
@@ -48,6 +59,8 @@ class AuthService {
     final guardianIds = _readGuardianIds(guardianSnapshot);
 
     if (snap.exists) {
+      _shouldShowNewUserTutorial = false;
+
       // User exists, load data and update AppData
       final data = snap.data()!;
 
@@ -96,6 +109,9 @@ class AuthService {
       await _updateFcmToken(uid, data);
       return info;
     } else {
+      // Firestore 尚無 users/{uid}，代表這次登入初始化了全新使用者。
+      _shouldShowNewUserTutorial = true;
+
       // New user, create default data
       final defaultName = userName ?? '匿名用戶';
 
@@ -185,6 +201,8 @@ class AuthService {
 
   /// Load user info when the app starts if already authenticated
   static Future<StationUser?> loadCurrentUserInfo() async {
+    _shouldShowNewUserTutorial = false;
+
     final user = _auth.currentUser;
     if (user == null) return null;
 
@@ -250,6 +268,8 @@ class AuthService {
 
   /// Sign out
   static Future<void> signOut() async {
+    _shouldShowNewUserTutorial = false;
+
     final uid = _auth.currentUser?.uid;
     if (uid != null) {
       await MailNotificationService.unregisterForUser(uid);

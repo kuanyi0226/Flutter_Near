@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import '../../materials/app_colors.dart';
 import '../../widgets/my_text.dart';
 import '../../services/auth_service.dart';
-import '../../home_page.dart';
+import 'init_page.dart';
 import '../drawer/terms_privacy_page.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -64,8 +64,19 @@ class _RegisterPageState extends State<RegisterPage> {
       );
 
       if (!mounted) return;
+      final showTutorial = AuthService.consumeNewUserTutorialFlag();
+
+      await precacheImage(
+        const AssetImage(InitPage.backgroundAsset),
+        context,
+      );
+
+      if (!mounted) return;
+
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const HomePage()),
+        MaterialPageRoute<void>(
+          builder: (_) => InitPage(showTutorial: showTutorial),
+        ),
         (route) => false,
       );
     } catch (e) {

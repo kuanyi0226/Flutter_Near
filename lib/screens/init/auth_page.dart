@@ -51,6 +51,7 @@ class _AuthenticatedInitGate extends StatefulWidget {
 
 class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
   Future<void>? _prepareFuture;
+  bool _showTutorial = false;
 
   @override
   void didChangeDependencies() {
@@ -71,6 +72,9 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
     }
 
     if (!mounted) return;
+
+    // 冷啟動的既有登入者會是 false；剛完成註冊或首次 Google 登入則為 true。
+    _showTutorial = AuthService.consumeNewUserTutorialFlag();
 
     /*
      * 在 AuthLoadingPage 仍顯示時，先把初始化背景完整解碼並放進快取。
@@ -112,7 +116,7 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
          * 到這裡時 init_background.webp 已經完成解碼。
          * InitPage 第一幀會直接顯示背景，不會露出後方 HomePage。
          */
-        return const InitPage();
+        return InitPage(showTutorial: _showTutorial);
       },
     );
   }
