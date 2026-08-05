@@ -150,7 +150,7 @@ flutter_launcher_icons:
 
 # ====== Splash Screen ======
 flutter_native_splash:
-  color: "#FFFFFF"
+  color: "#000000"
   image: "assets/img/app_icon.png"
   android: true
   ios: true
