@@ -1,4 +1,6 @@
 // lib/screens/login_page.dart
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../materials/app_colors.dart';
@@ -9,7 +11,7 @@ import 'forgot_password_page.dart';
 import '../drawer/terms_privacy_page.dart';
 
 class LoginPage extends StatefulWidget {
-  final VoidCallback onTapToggle; // 切換到註冊頁
+  final VoidCallback onTapToggle;
 
   const LoginPage({super.key, required this.onTapToggle});
 
@@ -20,6 +22,7 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   final _emailC = TextEditingController();
   final _passwordC = TextEditingController();
+
   bool _loading = false;
 
   @override
@@ -29,102 +32,211 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  void _showError(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  void _showError(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+  }
+
+  String _getEmailLoginErrorMessage(Object error) {
+    if (error is FirebaseAuthException) {
+      switch (error.code) {
+        /*
+         * Firebase 為了避免洩漏帳號是否存在，
+         * 某些版本會把密碼錯誤與帳號不存在統一回傳
+         * invalid-credential。
+         */
+        case 'invalid-credential':
+        case 'wrong-password':
+          return '密碼錯誤，請重新輸入';
+
+        case 'user-not-found':
+          return '找不到這個帳號';
+
+        case 'invalid-email':
+          return 'Email 格式不正確';
+
+        case 'user-disabled':
+          return '這個帳號已被停用';
+
+        case 'too-many-requests':
+          return '嘗試登入次數過多，請稍後再試';
+
+        case 'network-request-failed':
+          return '網路連線失敗，請確認網路後重試';
+
+        case 'operation-not-allowed':
+          return '目前無法使用 Email 登入';
+
+        default:
+          debugPrint(
+            'Email login FirebaseAuthException: '
+            'code=${error.code}, message=${error.message}',
+          );
+          return '登入失敗，請稍後再試';
+      }
+    }
+
+    debugPrint('Email login error: $error');
+    return '登入失敗，請稍後再試';
+  }
+
+  String _getGoogleLoginErrorMessage(Object error) {
+    if (error is FirebaseAuthException) {
+      switch (error.code) {
+        case 'account-exists-with-different-credential':
+          return '這個 Email 已使用其他登入方式註冊';
+
+        case 'credential-already-in-use':
+          return '這個 Google 帳號已被其他帳號使用';
+
+        case 'user-disabled':
+          return '這個帳號已被停用';
+
+        case 'network-request-failed':
+          return '網路連線失敗，請確認網路後重試';
+
+        case 'too-many-requests':
+          return '嘗試登入次數過多，請稍後再試';
+
+        default:
+          debugPrint(
+            'Google login FirebaseAuthException: '
+            'code=${error.code}, message=${error.message}',
+          );
+          return 'Google 登入失敗，請稍後再試';
+      }
+    }
+
+    debugPrint('Google login error: $error');
+    return 'Google 登入失敗，請稍後再試';
   }
 
   Future<void> _handleEmailLogin() async {
     final email = _emailC.text.trim();
-    final password = _passwordC.text.trim();
-    if (email.isEmpty || password.isEmpty) {
+
+    /*
+     * 密碼不應 trim。
+     *
+     * 使用者的合法密碼可能真的包含開頭或結尾空白，
+     * 自動移除可能導致正確密碼被判定為錯誤。
+     */
+    final password = _passwordC.text;
+
+    if (email.isEmpty && password.isEmpty) {
       _showError('請輸入 Email 與密碼');
       return;
     }
 
-    setState(() => _loading = true);
+    if (email.isEmpty) {
+      _showError('請輸入 Email');
+      return;
+    }
+
+    if (password.isEmpty) {
+      _showError('請輸入密碼');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _loading = true;
+    });
+
     try {
       await AuthService.signInWithEmail(email: email, password: password);
 
       if (!mounted) return;
+
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const HomePage()),
+        MaterialPageRoute<void>(builder: (_) => const HomePage()),
         (route) => false,
       );
-    } catch (e) {
-      _showError('登入失敗：$e');
+    } catch (error, stackTrace) {
+      debugPrint('Email login failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      _showError(_getEmailLoginErrorMessage(error));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
     }
   }
 
   Future<void> _handleGoogleLogin() async {
-    setState(() => _loading = true);
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _loading = true;
+    });
+
     try {
       await AuthService.signInWithGoogle();
 
       if (!mounted) return;
+
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const HomePage()),
+        MaterialPageRoute<void>(builder: (_) => const HomePage()),
         (route) => false,
       );
-    } catch (e) {
-      _showError('Google 登入失敗：$e');
+    } catch (error, stackTrace) {
+      debugPrint('Google login failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      _showError(_getGoogleLoginErrorMessage(error));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
     }
+  }
+
+  InputDecoration _buildInputDecoration(String labelText) {
+    return InputDecoration(
+      labelText: labelText,
+      labelStyle: const TextStyle(color: AppColors.bodyText),
+      floatingLabelStyle: const TextStyle(color: AppColors.primaryBlue),
+      filled: true,
+      fillColor: AppColors.cardBackground,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: Colors.transparent),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppColors.primaryBlue, width: 1.5),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    // 💡 建立符合設計規範的統一輸入框樣式
-    InputDecoration _buildInputDecoration(String labelText) {
-      return InputDecoration(
-        labelText: labelText,
-        labelStyle: const TextStyle(color: AppColors.bodyText),
-        floatingLabelStyle: const TextStyle(color: AppColors.primaryBlue),
-        filled: true,
-        fillColor: AppColors.cardBackground, // 💡 使用卡片背景色作為填充
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16.0), // 💡 採用溫馨的 16.0 圓角
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16.0),
-          borderSide: const BorderSide(color: Colors.transparent),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16.0),
-          borderSide: const BorderSide(
-            color: AppColors.primaryBlue,
-            width: 1.5,
-          ),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 20.0,
-          vertical: 18.0,
-        ),
-      );
-    }
-
     return Scaffold(
-      backgroundColor: AppColors.backgroundDark, // 💡 修改為高質感深色背景
+      backgroundColor: AppColors.backgroundDark,
       body: SafeArea(
-        // 1. 使用 LayoutBuilder 取得目前畫面的最大可用高度
         child: LayoutBuilder(
           builder: (context, constraints) {
-            // 2. 加入 SingleChildScrollView 讓鍵盤彈出時可以滑動
             return SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: ConstrainedBox(
-                // 3. 限制最小高度為螢幕高度，這樣 Spacer() 才能正常發揮作用
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    24,
-                    24,
-                    24,
-                    24,
-                  ), // 💡 微調為規範的 24 邊距
-                  // 4. IntrinsicHeight 是關鍵，它能讓 Column 知道真正的內部高度
+                  padding: const EdgeInsets.all(24),
                   child: IntrinsicHeight(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -143,32 +255,52 @@ class _LoginPageState extends State<LoginPage> {
 
                         TextField(
                           controller: _emailC,
+                          enabled: !_loading,
                           keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          autofillHints: const [AutofillHints.email],
                           style: const TextStyle(color: AppColors.titleText),
                           decoration: _buildInputDecoration('Email'),
                         ),
-                        const SizedBox(height: 16), // 💡 採用設計規範中的元件間距 (16.0)
+
+                        const SizedBox(height: 16),
+
                         TextField(
                           controller: _passwordC,
+                          enabled: !_loading,
                           obscureText: true,
+                          textInputAction: TextInputAction.done,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          autofillHints: const [AutofillHints.password],
+                          onSubmitted: (_) {
+                            if (!_loading) {
+                              _handleEmailLogin();
+                            }
+                          },
                           style: const TextStyle(color: AppColors.titleText),
                           decoration: _buildInputDecoration('密碼'),
                         ),
 
                         const SizedBox(height: 8),
+
                         Align(
                           alignment: Alignment.centerRight,
                           child: TextButton(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const ForgotPasswordPage(),
-                                ),
-                              );
-                            },
+                            onPressed: _loading
+                                ? null
+                                : () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const ForgotPasswordPage(),
+                                      ),
+                                    );
+                                  },
                             style: TextButton.styleFrom(
-                              foregroundColor:
-                                  AppColors.accentPink, // 💡 採用溫馨粉橘色作為連結點綴
+                              foregroundColor: AppColors.accentPink,
                               textStyle: const TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
@@ -180,18 +312,17 @@ class _LoginPageState extends State<LoginPage> {
 
                         const SizedBox(height: 16),
 
-                        // 💡 按鈕區塊加上科技藍微光 (Glow Shadow)
                         Container(
                           width: double.infinity,
                           height: 56,
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(16.0),
+                            borderRadius: BorderRadius.circular(16),
                             boxShadow: _loading
                                 ? null
                                 : const [
                                     BoxShadow(
                                       color: AppColors.glowShadow,
-                                      blurRadius: 16.0,
+                                      blurRadius: 16,
                                       offset: Offset(0, 4),
                                     ),
                                   ],
@@ -200,23 +331,22 @@ class _LoginPageState extends State<LoginPage> {
                             onPressed: _loading ? null : _handleEmailLogin,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primaryBlue,
-                              foregroundColor:
-                                  AppColors.backgroundDark, // 💡 高對比反白文字
+                              foregroundColor: AppColors.backgroundDark,
                               disabledBackgroundColor: AppColors.primaryBlue
                                   .withOpacity(0.3),
                               elevation: 0,
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16.0),
+                                borderRadius: BorderRadius.circular(16),
                               ),
                             ),
                             child: _loading
                                 ? const SizedBox(
-                                    height: 20,
                                     width: 20,
+                                    height: 20,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2.5,
                                       valueColor: AlwaysStoppedAnimation<Color>(
-                                        AppColors.primaryBlue,
+                                        AppColors.backgroundDark,
                                       ),
                                     ),
                                   )
@@ -232,7 +362,6 @@ class _LoginPageState extends State<LoginPage> {
 
                         const SizedBox(height: 16),
 
-                        // 💡 質感 Google 登入外框按鈕
                         SizedBox(
                           width: double.infinity,
                           height: 56,
@@ -240,21 +369,17 @@ class _LoginPageState extends State<LoginPage> {
                             onPressed: _loading ? null : _handleGoogleLogin,
                             icon: Image.asset(
                               'assets/img/google_icon.png',
-                              height: 24,
                               width: 24,
+                              height: 24,
                             ),
                             style: OutlinedButton.styleFrom(
                               side: BorderSide(
-                                color: AppColors.primaryBlue.withOpacity(
-                                  0.5,
-                                ), // 💡 微暗科技藍外框
+                                color: AppColors.primaryBlue.withOpacity(0.5),
                                 width: 1.5,
                               ),
                               foregroundColor: AppColors.primaryBlue,
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                  16.0,
-                                ), // 💡 統一使用 16.0 圓角
+                                borderRadius: BorderRadius.circular(16),
                               ),
                             ),
                             label: const Text(
@@ -267,7 +392,6 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                         ),
 
-                        // Spacer 現在可以完美運作，鍵盤彈出時也不會報錯
                         const Spacer(),
 
                         Row(
@@ -283,8 +407,7 @@ class _LoginPageState extends State<LoginPage> {
                             TextButton(
                               onPressed: _loading ? null : widget.onTapToggle,
                               style: TextButton.styleFrom(
-                                foregroundColor:
-                                    AppColors.accentPink, // 💡 採用溫馨粉橘色作為切換連結
+                                foregroundColor: AppColors.accentPink,
                                 textStyle: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w600,
@@ -294,17 +417,21 @@ class _LoginPageState extends State<LoginPage> {
                             ),
                           ],
                         ),
+
                         const SizedBox(height: 2),
 
                         Center(
                           child: TextButton(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const TermsPrivacyPage(),
-                                ),
-                              );
-                            },
+                            onPressed: _loading
+                                ? null
+                                : () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const TermsPrivacyPage(),
+                                      ),
+                                    );
+                                  },
                             style: TextButton.styleFrom(
                               foregroundColor: AppColors.bodyText,
                               padding: const EdgeInsets.symmetric(

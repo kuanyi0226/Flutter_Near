@@ -12,7 +12,7 @@ import '../materials/app_colors.dart';
 import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
 import '../services/mail_notification_service.dart';
-import 'auth_page.dart';
+import 'init/auth_page.dart';
 import './drawer/profile_page.dart';
 import './drawer/my_houses_page.dart';
 import 'drawer/inventory_page.dart';

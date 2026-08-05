@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 
 import './materials/app_colors.dart';
 import 'firebase_options.dart';
-import './screens/auth_page.dart';
+import 'screens/init/auth_page.dart';
 import './services/app_update_service.dart';
 import './services/mail_notification_service.dart';
 import './widgets/app_update_gate.dart';
