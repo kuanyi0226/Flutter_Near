@@ -59,8 +59,6 @@ class AuthService {
     final guardianIds = _readGuardianIds(guardianSnapshot);
 
     if (snap.exists) {
-      _shouldShowNewUserTutorial = false;
-
       // User exists, load data and update AppData
       final data = snap.data()!;
 
@@ -154,14 +152,25 @@ class AuthService {
     required String password,
     required String userName,
   }) async {
-    final cred = await _auth.createUserWithEmailAndPassword(
-      email: email,
-      password: password,
-    );
-    final user = cred.user!;
-    await user.updateDisplayName(userName);
+    // Email 註冊在 Firebase Auth 建立帳號成功前就先標記為「註冊流程」。
+    // createUserWithEmailAndPassword 成功時 authStateChanges 會立刻觸發 AuthPage，
+    // 如果等到 Firestore users/{uid} 建立後才設 flag，AuthPage 可能已經先消耗掉 false。
+    _shouldShowNewUserTutorial = true;
 
-    return _loadOrCreateUserInfo(firebaseUser: user, userName: userName);
+    try {
+      final cred = await _auth.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+      final user = cred.user!;
+      await user.updateDisplayName(userName);
+
+      return _loadOrCreateUserInfo(firebaseUser: user, userName: userName);
+    } catch (_) {
+      // 註冊失敗時不能把下一次普通登入誤判為新手。
+      _shouldShowNewUserTutorial = false;
+      rethrow;
+    }
   }
 
   /// Sign in with Email and Password
@@ -169,6 +178,10 @@ class AuthService {
     required String email,
     required String password,
   }) async {
+    // 一般登入先清掉舊的暫存狀態；只有 Firestore user 不存在時，
+    // _loadOrCreateUserInfo 才會重新標記為新手。
+    _shouldShowNewUserTutorial = false;
+
     final cred = await _auth.signInWithEmailAndPassword(
       email: email,
       password: password,
@@ -178,6 +191,10 @@ class AuthService {
 
   /// Sign in with Google (Enforce name as "匿名用戶" per requirements)
   static Future<StationUser> signInWithGoogle() async {
+    // Google 同時負責登入與註冊：先視為一般登入，若 users/{uid} 不存在，
+    // _loadOrCreateUserInfo 會在建立 Firestore user 時改成 true。
+    _shouldShowNewUserTutorial = false;
+
     final googleUser = await GoogleSignIn().signIn();
     if (googleUser == null) {
       throw Exception('Google Sign-In canceled');
@@ -201,8 +218,9 @@ class AuthService {
 
   /// Load user info when the app starts if already authenticated
   static Future<StationUser?> loadCurrentUserInfo() async {
-    _shouldShowNewUserTutorial = false;
-
+    // 這裡不能清除 _shouldShowNewUserTutorial。
+    // Email createUser 成功後 AuthPage 可能會立刻呼叫此方法；若在這裡歸零，
+    // 就會造成 Email 註冊沒有新手教學、Google 首次登入卻正常的競態問題。
     final user = _auth.currentUser;
     if (user == null) return null;
 

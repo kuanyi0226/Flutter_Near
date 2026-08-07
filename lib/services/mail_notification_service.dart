@@ -53,14 +53,11 @@ class MailNotificationService {
   _privateUnreadSubscription;
   static StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
   _officialMailSubscription;
-  static StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
-  _userMailStateSubscription;
 
   static bool _watcherPausedForMailbox = false;
   static bool _privateHasUnread = false;
   static List<dynamic> _officialMailList = const <dynamic>[];
-  static Set<String> _readGlobalMailIds = <String>{};
-  static Set<String> _deletedGlobalMailIds = <String>{};
+  static Timer? _officialActivationTimer;
 
   static String? _currentToken;
   static String? _registeredUid;
@@ -166,8 +163,7 @@ class MailNotificationService {
 
     if (_unreadCacheUid == uid &&
         _privateUnreadSubscription != null &&
-        _officialMailSubscription != null &&
-        _userMailStateSubscription != null) {
+        _officialMailSubscription != null) {
       return;
     }
 
@@ -207,29 +203,6 @@ class MailNotificationService {
           },
         );
 
-    _userMailStateSubscription = FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .snapshots()
-        .listen(
-          (snapshot) {
-            final data = snapshot.data() ?? const <String, dynamic>{};
-
-            _readGlobalMailIds = <String>{
-              ...((data['readGlobalMails'] as List?) ?? const <dynamic>[])
-                  .whereType<String>(),
-            };
-            _deletedGlobalMailIds = <String>{
-              ...((data['deletedGlobalMails'] as List?) ?? const <dynamic>[])
-                  .whereType<String>(),
-            };
-
-            _recomputeUnreadFromWatcher(uid);
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            debugPrint('監聽官方信件讀取狀態失敗：$error');
-          },
-        );
   }
 
   /// 進入 MailboxPage 時呼叫，避免 service 與頁面同時監聽相同資料。
@@ -255,27 +228,61 @@ class MailNotificationService {
   static Future<void> _stopUnreadWatcherSubscriptions() async {
     await _privateUnreadSubscription?.cancel();
     await _officialMailSubscription?.cancel();
-    await _userMailStateSubscription?.cancel();
+    _officialActivationTimer?.cancel();
 
     _privateUnreadSubscription = null;
     _officialMailSubscription = null;
-    _userMailStateSubscription = null;
+    _officialActivationTimer = null;
   }
 
   static void _recomputeUnreadFromWatcher(String uid) {
     if (_unreadCacheUid != uid || _watcherPausedForMailbox) return;
 
-    final hasOfficialUnread = _officialMailList.reversed.take(100).any((
-      rawMail,
-    ) {
+    _officialActivationTimer?.cancel();
+    _officialActivationTimer = null;
+
+    final now = DateTime.now();
+    final registeredAt = FirebaseAuth.instance.currentUser?.metadata.creationTime;
+    DateTime? nextActivationAt;
+
+    final hasOfficialUnread = _officialMailList.reversed.take(100).any((rawMail) {
       if (rawMail is! Map) return false;
 
       final id = rawMail['id'];
       if (id is! String || id.isEmpty) return false;
 
-      return !_readGlobalMailIds.contains(id) &&
-          !_deletedGlobalMailIds.contains(id);
+      final rawSendAt = rawMail['createAt'] ?? rawMail['createdAt'];
+      if (rawSendAt is! Timestamp) return false;
+
+      final sendAt = rawSendAt.toDate();
+      if (sendAt.isAfter(now)) {
+        if (nextActivationAt == null || sendAt.isBefore(nextActivationAt!)) {
+          nextActivationAt = sendAt;
+        }
+        return false;
+      }
+
+      if (registeredAt != null && registeredAt.isAfter(sendAt)) {
+        return false;
+      }
+
+      final readBy = <String>{
+        ...((rawMail['readBy'] as List?) ?? const <dynamic>[]).whereType<String>(),
+      };
+      final deletedBy = <String>{
+        ...((rawMail['deletedBy'] as List?) ?? const <dynamic>[]).whereType<String>(),
+      };
+
+      return !readBy.contains(uid) && !deletedBy.contains(uid);
     });
+
+    if (nextActivationAt != null) {
+      final delay = nextActivationAt!.difference(DateTime.now());
+      _officialActivationTimer = Timer(
+        delay.isNegative ? Duration.zero : delay + const Duration(milliseconds: 80),
+        () => _recomputeUnreadFromWatcher(uid),
+      );
+    }
 
     setUnreadStatusFromMailbox(
       uid: uid,
@@ -334,6 +341,8 @@ class MailNotificationService {
   }
 
   static void clearUnreadState() {
+    _officialActivationTimer?.cancel();
+    _officialActivationTimer = null;
     _unreadStateVersion++;
     _unreadCacheUid = null;
     _unreadCacheLoadedAt = null;

@@ -2,6 +2,7 @@ import 'dart:async';
 
 // lib/screens/mailbox_page.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -170,6 +171,8 @@ class MailboxPage extends StatefulWidget {
 }
 
 class _MailboxPageState extends State<MailboxPage> {
+  Timer? _officialActivationTimer;
+
   @override
   void initState() {
     super.initState();
@@ -178,8 +181,23 @@ class _MailboxPageState extends State<MailboxPage> {
 
   @override
   void dispose() {
+    _officialActivationTimer?.cancel();
     unawaited(MailNotificationService.resumeUnreadWatcherAfterMailbox());
     super.dispose();
+  }
+
+  void _scheduleOfficialActivation(DateTime? nextAt) {
+    _officialActivationTimer?.cancel();
+    _officialActivationTimer = null;
+    if (nextAt == null) return;
+
+    final delay = nextAt.difference(DateTime.now());
+    _officialActivationTimer = Timer(
+      delay.isNegative ? Duration.zero : delay + const Duration(milliseconds: 80),
+      () {
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   void _openMail(BuildContext context, MailItem mail) {
@@ -284,15 +302,7 @@ class _MailboxPageState extends State<MailboxPage> {
                 .collection('mailbox')
                 .snapshots(),
             builder: (context, privateSnap) {
-              return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                stream: FirebaseFirestore.instance
-                    .collection('users')
-                    .doc(uid)
-                    .snapshots(),
-                builder: (context, userSnap) {
-                  if (globalSnap.hasError ||
-                      privateSnap.hasError ||
-                      userSnap.hasError) {
+                  if (globalSnap.hasError || privateSnap.hasError) {
                     return const Center(
                       child: Text(
                         '讀取信箱失敗，請稍後再試。',
@@ -301,9 +311,7 @@ class _MailboxPageState extends State<MailboxPage> {
                     );
                   }
 
-                  if (!globalSnap.hasData ||
-                      !privateSnap.hasData ||
-                      !userSnap.hasData) {
+                  if (!globalSnap.hasData || !privateSnap.hasData) {
                     return const Center(
                       child: CircularProgressIndicator(
                         valueColor: AlwaysStoppedAnimation<Color>(
@@ -313,16 +321,10 @@ class _MailboxPageState extends State<MailboxPage> {
                     );
                   }
 
-                  final userData = userSnap.data?.data() ?? <String, dynamic>{};
-                  final readGlobals = List<dynamic>.from(
-                    userData['readGlobalMails'] as List? ?? const [],
-                  );
-                  final deletedGlobals = List<dynamic>.from(
-                    userData['deletedGlobalMails'] as List? ?? const [],
-                  );
-                  final claimedOfficialMails = List<dynamic>.from(
-                    userData['claimedOfficialMails'] as List? ?? const [],
-                  );
+                  final registeredAt =
+                      FirebaseAuth.instance.currentUser?.metadata.creationTime;
+                  final now = DateTime.now();
+                  DateTime? nextOfficialActivationAt;
 
                   final allMails = <MailItem>[];
 
@@ -337,7 +339,36 @@ class _MailboxPageState extends State<MailboxPage> {
                     if (rawMail is! Map) continue;
                     final data = Map<String, dynamic>.from(rawMail);
                     final id = data['id'] as String? ?? '';
-                    if (id.isEmpty || deletedGlobals.contains(id)) continue;
+                    if (id.isEmpty) continue;
+
+                    final rawSendAt = data['createAt'] ?? data['createdAt'];
+                    if (rawSendAt is! Timestamp) continue;
+                    final sendAt = rawSendAt.toDate();
+
+                    if (sendAt.isAfter(now)) {
+                      if (nextOfficialActivationAt == null ||
+                          sendAt.isBefore(nextOfficialActivationAt!)) {
+                        nextOfficialActivationAt = sendAt;
+                      }
+                      continue;
+                    }
+
+                    // 只有寄送時間以前已建立的 Firebase Auth 帳號能看到此信。
+                    if (registeredAt != null && registeredAt.isAfter(sendAt)) {
+                      continue;
+                    }
+
+                    final readBy = List<dynamic>.from(
+                      data['readBy'] as List? ?? const [],
+                    );
+                    final claimedBy = List<dynamic>.from(
+                      data['claimedBy'] as List? ?? const [],
+                    );
+                    final deletedBy = List<dynamic>.from(
+                      data['deletedBy'] as List? ?? const [],
+                    );
+                    if (deletedBy.contains(uid)) continue;
+
                     final type =
                         data['type'] as String? ?? MailType.system.name;
                     final reward = Map<String, dynamic>.from(
@@ -351,10 +382,8 @@ class _MailboxPageState extends State<MailboxPage> {
                         senderName:
                             data['senderName'] as String? ?? 'SHELTER 官方',
                         content: data['content'] as String? ?? '',
-                        isRead: readGlobals.contains(id),
-                        createdAt:
-                            (data['createdAt'] as Timestamp?)?.toDate() ??
-                            DateTime.fromMillisecondsSinceEpoch(0),
+                        isRead: readBy.contains(uid),
+                        createdAt: sendAt,
                         isGlobal: true,
                         type: type,
                         envelopeType:
@@ -364,11 +393,17 @@ class _MailboxPageState extends State<MailboxPage> {
                             (reward['old_world_gold'] as num?)?.toInt() ?? 0,
                         rewardItems: _parseInventoryReward(reward),
                         isClaimed: type == MailType.reward.name
-                            ? claimedOfficialMails.contains(id)
+                            ? claimedBy.contains(uid)
                             : true,
                       ),
                     );
                   }
+
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) {
+                      _scheduleOfficialActivation(nextOfficialActivationAt);
+                    }
+                  });
 
                   for (final doc in privateSnap.data!.docs) {
                     final data = doc.data();
@@ -403,7 +438,7 @@ class _MailboxPageState extends State<MailboxPage> {
 
                   final hasUnread = allMails.any((mail) => !mail.isRead);
 
-                  // 直接使用本頁既有的三個 Firestore streams 計算結果，
+                  // 直接使用本頁既有的兩個 Firestore streams 計算結果，
                   // 只同步到記憶體快取，不增加任何 Firestore read。
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     MailNotificationService.setUnreadStatusFromMailbox(
@@ -554,8 +589,6 @@ class _MailboxPageState extends State<MailboxPage> {
                       );
                     },
                   );
-                },
-              );
             },
           );
         },

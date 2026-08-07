@@ -61,14 +61,18 @@ class MailService {
   }
 
   /// 將信件標記為已讀。
+  ///
+  /// 官方信件的已讀狀態不再寫入 users/{uid}。
+  /// 後端會把目前 uid 加到該官方信件 element 的 readBy field。
   static Future<void> markAsRead(String mailId, bool isGlobal) async {
     final uid = AppData.stationUser?.uid;
     if (uid == null) return;
 
     if (isGlobal) {
-      await _db.collection('users').doc(uid).update({
-        'readGlobalMails': FieldValue.arrayUnion([mailId]),
-      });
+      final callable = FirebaseFunctions.instance.httpsCallable(
+        'markOfficialMailRead',
+      );
+      await callable.call<Map<String, dynamic>>({'mailId': mailId});
     } else {
       await _myMailboxRef(uid).doc(mailId).update({'isRead': true});
     }
