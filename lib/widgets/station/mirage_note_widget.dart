@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:near/services/achievement_service.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
+import '../../limited_time_events/core/limited_time_event_manager.dart';
+import '../../limited_time_events/core/limited_time_event_reward.dart';
 import '../../services/station/mirage_note_service.dart';
 import '../../classes/mirage_note.dart';
 import '../report_dialog.dart';
@@ -229,12 +231,22 @@ class _MirageNoteWidgetState extends State<MirageNoteWidget> {
     try {
       await _noteService.leaveNote(content: text, showOnCover: _showOnCover);
       AchievementService.trackProgress(achievementId: 'mirage_count', count: 1);
+
+      final userId = AppData.stationUser?.uid ?? '';
+      final limitedRewards =
+          await LimitedTimeEventManager.instance.handleStationFacilityUse(
+        userId: userId,
+        stationId: widget.stationId,
+        facilityId: LimitedTimeEventStationFacility.mirageNoteLeave,
+      );
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text(
-              '你的秘密已化為幻象留在這裡了',
-              style: TextStyle(
+            content: Text(
+              '你的秘密已化為幻象留在這裡了'
+              '${limitedRewards.isEmpty ? '' : '\n獲得活動素材：${limitedRewards.displayText}'}',
+              style: const TextStyle(
                 fontWeight: FontWeight.bold,
                 color: AppColors.backgroundDark,
               ),

@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' show FontFeature;
 
+import 'package:firebase_remote_config/firebase_remote_config.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import 'package:flutter/services.dart';
 import '../../home_page.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/init_lines.dart';
+import '../../limited_time_events/core/limited_time_event_manager.dart';
 import '../../services/station_service.dart';
 import 'tutorial_page.dart';
 
@@ -99,14 +101,35 @@ class _InitPageState extends State<InitPage> {
 
       _setProgress(0.05, '網路連線正常');
 
+      // Remote Config 只在 Init 流程 fetch 一次。StationService 與
+      // LimitedTimeEventManager 共用同一份已 activate 的記憶體設定。
+      final remoteConfig = FirebaseRemoteConfig.instance;
+      await remoteConfig.setDefaults(<String, Object>{
+        'all_stations': '[]',
+        LimitedTimeEventManager.remoteConfigKey:
+            '{"schemaVersion":1,"events":[]}',
+      });
+
+      _setProgress(0.08, '正在同步限時活動與站點設定');
+      await remoteConfig.fetchAndActivate();
+
+      if (!_isCurrent(token)) return;
+
+      LimitedTimeEventManager.instance.initializeFromRemoteConfigJson(
+        remoteConfig.getString(LimitedTimeEventManager.remoteConfigKey),
+      );
+
+      _setProgress(0.10, '限時活動設定已就緒');
+
       await StationService.ensureLoaded(
         forceReload: true,
+        activatedRemoteConfig: remoteConfig,
         onProgress: (stationProgress, status) {
           if (!_isCurrent(token)) return;
 
           final end = widget.showTutorial ? 0.76 : 0.86;
           final mapped =
-              0.05 + stationProgress.clamp(0.0, 1.0) * (end - 0.05);
+              0.10 + stationProgress.clamp(0.0, 1.0) * (end - 0.10);
 
           _setProgress(mapped, status);
         },

@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart';
+import '../../limited_time_events/core/limited_time_event_manager.dart';
+import '../../limited_time_events/core/limited_time_event_reward.dart';
 import '../../services/achievement_service.dart';
 import '../../services/station/coffee_shop_service.dart';
 import '../../services/mail_service.dart';
@@ -220,14 +222,27 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
         artJson: artJson,
       );
 
+      final limitedRewards =
+          await LimitedTimeEventManager.instance.handleStationFacilityUse(
+        userId: user.uid,
+        stationId: widget.stationId,
+        facilityId: LimitedTimeEventStationFacility.coffeeLeave,
+      );
+
       if (mounted) {
         AchievementService.trackProgress(
           achievementId: 'coffee_leave_count',
           count: 1,
         );
+        final activityRewardText = limitedRewards.isEmpty
+            ? ''
+            : '\n獲得活動素材：${limitedRewards.displayText}';
         messenger.showSnackBar(
-          const SnackBar(
-            content: Text('你將這杯特調留在了吧台上，將這份溫暖傳給下一位過客。'),
+          SnackBar(
+            content: Text(
+              '你將這杯特調留在了吧台上，將這份溫暖傳給下一位過客。'
+              '$activityRewardText',
+            ),
             backgroundColor: Colors.brown,
           ),
         );

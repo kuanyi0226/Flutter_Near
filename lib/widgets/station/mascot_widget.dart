@@ -10,6 +10,8 @@ import '../../services/achievement_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/station/mascot_service.dart';
 import '../../materials/app_data.dart';
+import '../../limited_time_events/core/limited_time_event_manager.dart';
+import '../../limited_time_events/core/limited_time_event_reward.dart';
 
 // ============================================================================
 // 🌌 核心一：極速純數學軌跡引擎 (輕量化參數)
@@ -486,6 +488,12 @@ class _MascotWidgetState extends State<MascotWidget>
     try {
       await _mascotService.feedMascot(currentUserId, emotions);
       final newBalance = await AuthService.incrementUserCoin(amount: 1);
+      final limitedRewards =
+          await LimitedTimeEventManager.instance.handleStationFacilityUse(
+        userId: currentUserId,
+        stationId: widget.stationId,
+        facilityId: LimitedTimeEventStationFacility.mascotFeed,
+      );
 
       if (mounted) {
         AchievementService.trackProgress(
@@ -499,7 +507,8 @@ class _MascotWidgetState extends State<MascotWidget>
                 const Text('🪙 ', style: TextStyle(fontSize: 18)),
                 Expanded(
                   child: Text(
-                    '注入成功！獲得 1 枚站緣幣 (目前共有 $newBalance 枚)',
+                    '注入成功！獲得 1 枚站緣幣 (目前共有 $newBalance 枚)'
+                    '${limitedRewards.isEmpty ? '' : '\n獲得活動素材：${limitedRewards.displayText}'}',
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       color: Colors.white,

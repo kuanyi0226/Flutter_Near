@@ -9,12 +9,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 ///
 /// Inventory:
 ///   [collectable]vinyl_{id}
+///   [collectable]brew_{id}
 ///   [collectable]pottery_{id}
 ///   ...
 class CraftedArtifact {
   final String id;
 
-  // vinyl / pottery / textile / stamp ...
+  // vinyl / brew / pottery / textile / stamp ...
   final String craftType;
   final String name;
   final String creatorId;
@@ -113,7 +114,7 @@ class CraftedArtifact {
 
 /// 將 inventory 的 [collectable] key 解析成通用參考。
 ///
-/// 現在只有 vinyl 需要 artifacts/{id} 查表；未來新增 pottery、textile
+/// vinyl 與 brew 需要 artifacts/{id} 查表；未來新增 pottery、textile
 /// 等，只要加入 [artifactBackedCraftTypes]，InventoryPage 不用改資料流。
 ///
 /// 不需要查表的收藏品也能存在，例如：
@@ -124,6 +125,7 @@ class CollectableRef {
 
   static const Set<String> artifactBackedCraftTypes = <String>{
     'vinyl',
+    'brew',
     // Future:
     // 'pottery',
     // 'textile',

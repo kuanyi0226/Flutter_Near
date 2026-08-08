@@ -9,6 +9,8 @@ import 'package:near/screens/drawer/my_achievements_page.dart';
 import 'package:intl/intl.dart';
 
 import '../materials/app_colors.dart';
+import '../limited_time_events/core/limited_time_event_manager.dart';
+import '../limited_time_events/core/limited_time_event_page.dart';
 import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
 import '../services/mail_notification_service.dart';
@@ -22,6 +24,11 @@ class HomeDrawerPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final limitedTimeEventManager = LimitedTimeEventManager.instance;
+    final runningLimitedTimeEventCount =
+        limitedTimeEventManager.activeLimitedTimeEvents.length +
+        limitedTimeEventManager.graceLimitedTimeEvents.length;
+
     return Drawer(
       width: MediaQuery.of(context).size.width * 0.75,
       backgroundColor: AppColors.backgroundDark,
@@ -80,6 +87,23 @@ class HomeDrawerPage extends StatelessWidget {
                       padding: EdgeInsets.zero,
                       shrinkWrap: true,
                       children: [
+                        _DrawerCard(
+                          icon: Icons.radar_rounded,
+                          title: '活動訊號',
+                          subtitle: runningLimitedTimeEventCount > 0
+                              ? '有 $runningLimitedTimeEventCount 個限時活動正在進行'
+                              : '查看目前與過往的限時活動',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const LimitedTimeEventPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
                         _DrawerCard(
                           icon: Icons.person_rounded,
                           title: '用戶中心',
@@ -472,9 +496,14 @@ class _DailyCheckInButtonState extends State<DailyCheckInButton> {
             achievementId: 'daily_check_in',
             count: 1,
           );
+          final limitedRewards = await LimitedTimeEventManager.instance
+              .grantDailyCheckInRewards(AppData.stationUser?.uid ?? '');
+          if (!mounted) return;
           _showResultDialog(
             title: '簽到成功',
-            content: '獲得${AppData.CheckInCoin}枚站緣幣',
+            content:
+                '獲得${AppData.CheckInCoin}枚站緣幣'
+                '${limitedRewards.isEmpty ? '' : '\n活動素材：${limitedRewards.displayText}'}',
             isSuccess: true,
           );
         } else {

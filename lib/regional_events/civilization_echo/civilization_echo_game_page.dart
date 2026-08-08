@@ -8,6 +8,8 @@ import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../materials/guardian_info.dart';
 import '../../materials/inventory_dictionary.dart';
+import '../../limited_time_events/core/limited_time_event_manager.dart';
+import '../../limited_time_events/core/limited_time_event_reward.dart';
 import '../regional_event_service.dart';
 import '../../widgets/bgm_player.dart';
 import 'civilization_echo_audio.dart';
@@ -52,6 +54,8 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   bool _allowPop = false;
   String? _settlementError;
   CivilizationEchoResult? _result;
+  LimitedTimeEventRewardSummary _limitedTimeEventRewards =
+      const LimitedTimeEventRewardSummary();
 
   String get _currentBgmAsset {
     final isFinalStage =
@@ -490,10 +494,18 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       // 並會對暫時性錯誤自動重試一次。
       final result = await widget.service.settle(widget.run);
 
+      var limitedTimeEventRewards = const LimitedTimeEventRewardSummary();
+      final userId = AppData.stationUser?.uid ?? '';
+      if (!result.alreadyClaimed && userId.isNotEmpty) {
+        limitedTimeEventRewards = await LimitedTimeEventManager.instance
+            .grantRegionalEventCompletionRewards(userId);
+      }
+
       if (!mounted) return;
 
       setState(() {
         _result = result;
+        _limitedTimeEventRewards = limitedTimeEventRewards;
       });
     } on RegionalEventException catch (error) {
       if (!mounted) return;
@@ -567,6 +579,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
           if (_result != null)
             _CivilizationResultView(
               result: _result!,
+              limitedTimeEventRewards: _limitedTimeEventRewards,
               title: widget.run.dungeon.resultTitle,
               onDone: () => unawaited(_returnToRegionalEvent()),
             )
@@ -1428,11 +1441,13 @@ class _SkillButton extends StatelessWidget {
 
 class _CivilizationResultView extends StatelessWidget {
   final CivilizationEchoResult result;
+  final LimitedTimeEventRewardSummary limitedTimeEventRewards;
   final VoidCallback onDone;
   final String title;
 
   const _CivilizationResultView({
     required this.result,
+    required this.limitedTimeEventRewards,
     required this.onDone,
     required this.title,
   });
@@ -1479,6 +1494,32 @@ class _CivilizationResultView extends StatelessWidget {
                           style: const TextStyle(
                             color: AppColors.accentPink,
                             fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (limitedTimeEventRewards.sourceWasHandled)
+                    Card(
+                      color: AppColors.cardBackground,
+                      child: ListTile(
+                        leading: Icon(
+                          limitedTimeEventRewards.isNotEmpty
+                              ? Icons.local_florist_rounded
+                              : Icons.hourglass_empty_rounded,
+                          color: limitedTimeEventRewards.isNotEmpty
+                              ? AppColors.accentPink
+                              : AppColors.bodyText,
+                        ),
+                        title: const Text('限時活動素材'),
+                        subtitle: Text(
+                          limitedTimeEventRewards.isNotEmpty
+                              ? limitedTimeEventRewards.displayText
+                              : '本次未獲得',
+                          style: TextStyle(
+                            color: limitedTimeEventRewards.isNotEmpty
+                                ? AppColors.accentPink
+                                : AppColors.bodyText,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),

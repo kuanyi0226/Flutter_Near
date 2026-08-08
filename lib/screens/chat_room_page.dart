@@ -31,6 +31,8 @@ import '../widgets/avatar_projection_widget.dart';
 import '../widgets/station/station_law_widget.dart';
 import '../widgets/station/info_center_widget.dart';
 import '../regional_events/regional_event_page.dart';
+import '../limited_time_events/core/limited_time_event_manager.dart';
+import '../limited_time_events/core/limited_time_event_module.dart';
 
 enum StationViewMode {
   chat,
@@ -44,6 +46,7 @@ enum StationViewMode {
   gather,
   law,
   infoCenter,
+  limitedTimeEvent,
 }
 
 class ChatRoomPage extends StatefulWidget {
@@ -66,6 +69,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _plusButtonKey = GlobalKey();
+  final GlobalKey<ScaffoldMessengerState> _chatMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   final Set<String> _claimingBlessingIds = <String>{};
 
   late ChatroomService _chatroomService;
@@ -73,6 +78,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   // UI State Control
   StationViewMode _currentView = StationViewMode.chat;
+  String? _selectedLimitedTimeEventStationToolId;
   bool _isBottom = true;
   int _messageLimit = 20;
 
@@ -108,6 +114,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     super.initState();
     _chatroomService = ChatroomService(stationId: widget.station.id);
     _loadStream();
+
+    // 等聊天室自己的 ScaffoldMessenger 掛載後再處理進站活動獎勵，
+    // 避免 SnackBar 被上一頁 StationSelectionPage 的 messenger 接走。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_handleLimitedTimeEventStationVisit());
+    });
 
     if (widget.isDimensionalConnection && widget.dimensionalEndTime != null) {
       _startDimensionalTimer();
@@ -158,6 +171,22 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   void _loadStream() {
     _firebaseStream = _chatroomService.readMessages(_messageLimit);
+  }
+
+  Future<void> _handleLimitedTimeEventStationVisit() async {
+    // 次元連結不是實際抵達站點，不計入站點走訪與活動進站掉落。
+    if (widget.isDimensionalConnection) return;
+
+    final userId = AppData.stationUser?.uid ?? '';
+    if (userId.isEmpty) return;
+
+    final rewards = await LimitedTimeEventManager.instance.handleStationVisit(
+      userId: userId,
+      stationId: widget.station.id,
+    );
+
+    if (!mounted || rewards.isEmpty) return;
+    _showChatMessage('獲得活動素材：${rewards.displayText}');
   }
 
   void _loadMoreMessages() {
@@ -673,10 +702,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     final normalizedMessage = message.trim();
     if (!mounted || normalizedMessage.isEmpty) return;
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    void showOnChatRoom() {
       if (!mounted) return;
 
-      final messenger = ScaffoldMessenger.of(context);
+      final messenger = _chatMessengerKey.currentState;
+      if (messenger == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          showOnChatRoom();
+        });
+        return;
+      }
 
       messenger
         ..hideCurrentSnackBar()
@@ -718,10 +753,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             ),
           ),
         );
-    });
+    }
+
+    showOnChatRoom();
   }
 
   void _showToolList() {
+    final limitedTimeEventTools =
+        LimitedTimeEventManager.instance.stationToolModules;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.cardBackground, // 💡 改用深色卡片背景
@@ -814,6 +854,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       label: '採集場',
                       mode: StationViewMode.gather,
                       isActive: _currentView == StationViewMode.gather,
+                    ),
+                    ...limitedTimeEventTools.map(
+                      _buildLimitedTimeEventToolItem,
                     ),
                     _buildRouteToolItem(
                       icon: Icons.crisis_alert_rounded,
@@ -914,6 +957,56 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               color: isLocked
                   ? Colors.grey
                   : AppColors.titleText, // 💡 文字改用標題珍珠白
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLimitedTimeEventToolItem(LimitedTimeEventModule module) {
+    final isActive =
+        _currentView == StationViewMode.limitedTimeEvent &&
+        _selectedLimitedTimeEventStationToolId ==
+            module.limitedTimeEventConfig.id;
+    final activeColor = AppColors.primaryBlue;
+
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _selectedLimitedTimeEventStationToolId =
+              module.limitedTimeEventConfig.id;
+          _currentView = StationViewMode.limitedTimeEvent;
+        });
+        Navigator.pop(context);
+      },
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: isActive ? activeColor : AppColors.backgroundDark,
+              shape: BoxShape.circle,
+              border: isActive
+                  ? null
+                  : Border.all(color: Colors.white10, width: 0.5),
+            ),
+            child: Icon(
+              module.stationToolIcon,
+              color: isActive ? AppColors.backgroundDark : activeColor,
+              size: 24,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            module.stationToolLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+              color: AppColors.titleText,
             ),
           ),
         ],
@@ -1051,179 +1144,190 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     String mmss =
         '${(_dimensionalSecondsLeft ~/ 60).toString().padLeft(2, '0')}:${(_dimensionalSecondsLeft % 60).toString().padLeft(2, '0')}';
 
-    return Scaffold(
-      backgroundColor: AppColors.backgroundDark, // 💡 套用高質感深色背景
-      appBar: AppBar(
-        backgroundColor: AppColors.backgroundDark, // 💡 套用符合規範的深色背景
-        elevation: 0,
-        title: SizedBox(
-          width: (MediaQuery.sizeOf(context).width * 0.48).clamp(150.0, 220.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                height: 21,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.center,
-                  child: Text(
-                    widget.station.nameZh,
-                    maxLines: 1,
-                    softWrap: false,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      color: AppColors.titleText,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 2),
-              if (widget.isDimensionalConnection)
-                SizedBox(
-                  width: double.infinity,
-                  height: 17,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.center,
-                    child: Text(
-                      '次元連結中... 剩餘 $mmss',
-                      maxLines: 1,
-                      softWrap: false,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.accentPink,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                SizedBox(
-                  width: double.infinity,
-                  height: 17,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.center,
-                    child: Text(
-                      widget.station.nameEn,
-                      maxLines: 1,
-                      softWrap: false,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.bodyText,
-                        fontWeight: FontWeight.normal,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(
-              Icons.account_balance_rounded,
-              color: AppColors.primaryBlue,
+    return ScaffoldMessenger(
+      key: _chatMessengerKey,
+      child: Scaffold(
+        backgroundColor: AppColors.backgroundDark, // 💡 套用高質感深色背景
+        appBar: AppBar(
+          backgroundColor: AppColors.backgroundDark, // 💡 套用符合規範的深色背景
+          elevation: 0,
+          title: SizedBox(
+            width: (MediaQuery.sizeOf(context).width * 0.48).clamp(
+              150.0,
+              220.0,
             ),
-            onPressed: () => setState(() {
-              if (_currentView == StationViewMode.law)
-                _currentView = StationViewMode.chat;
-              else
-                _currentView = StationViewMode.law;
-            }),
-          ),
-          IconButton(
-            icon: const Icon(Icons.apps_rounded, color: AppColors.primaryBlue),
-            onPressed: _showToolList,
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          // 聊天室主體
-          GestureDetector(
-            onTap: () => FocusScope.of(context).unfocus(),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (_isOutOfRange && !widget.isDimensionalConnection)
-                  Container(
-                    width: double.infinity,
-                    color: AppColors.accentPink, // 💡 改用符合溫馨感點綴警示色
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 10,
-                      horizontal: 16,
-                    ),
+                SizedBox(
+                  width: double.infinity,
+                  height: 21,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
                     child: Text(
-                      '已離開站點範圍，將於 $_outOfRangeCountdown 秒後退出聊天室',
+                      widget.station.nameZh,
+                      maxLines: 1,
+                      softWrap: false,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        color: AppColors.titleText, // 💡 高對比反白
+                        fontSize: 16,
+                        color: AppColors.titleText,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
-                Expanded(child: _buildMainContent()),
-                if (_currentView == StationViewMode.chat) _buildInputArea(),
+                ),
+                const SizedBox(height: 2),
+                if (widget.isDimensionalConnection)
+                  SizedBox(
+                    width: double.infinity,
+                    height: 17,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: Text(
+                        '次元連結中... 剩餘 $mmss',
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.accentPink,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SizedBox(
+                    width: double.infinity,
+                    height: 17,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: Text(
+                        widget.station.nameEn,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.bodyText,
+                          fontWeight: FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
+          centerTitle: true,
+          actions: [
+            IconButton(
+              icon: const Icon(
+                Icons.account_balance_rounded,
+                color: AppColors.primaryBlue,
+              ),
+              onPressed: () => setState(() {
+                if (_currentView == StationViewMode.law)
+                  _currentView = StationViewMode.chat;
+                else
+                  _currentView = StationViewMode.law;
+              }),
+            ),
+            IconButton(
+              icon: const Icon(
+                Icons.apps_rounded,
+                color: AppColors.primaryBlue,
+              ),
+              onPressed: _showToolList,
+            ),
+          ],
+        ),
+        body: Stack(
+          children: [
+            // 聊天室主體
+            GestureDetector(
+              onTap: () => FocusScope.of(context).unfocus(),
+              child: Column(
+                children: [
+                  if (_isOutOfRange && !widget.isDimensionalConnection)
+                    Container(
+                      width: double.infinity,
+                      color: AppColors.accentPink, // 💡 改用符合溫馨感點綴警示色
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 10,
+                        horizontal: 16,
+                      ),
+                      child: Text(
+                        '已離開站點範圍，將於 $_outOfRangeCountdown 秒後退出聊天室',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.titleText, // 💡 高對比反白
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  Expanded(child: _buildMainContent()),
+                  if (_currentView == StationViewMode.chat) _buildInputArea(),
+                ],
+              ),
+            ),
 
-          // 英靈投影的覆蓋層 (全螢幕，忽略點擊以免擋住下面)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Center(
-                // AnimatedSwitcher 來接管出現與消失的動畫
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 600), // 動畫持續時間 (0.6秒)
-                  switchInCurve: Curves.easeOutCubic, // 出現時帶有呼吸感的緩動
-                  switchOutCurve: Curves.easeIn, // 消失時平滑淡出
-                  // 當 _summonedAvatarId 有值時顯示英靈，沒有值時顯示透明的 SizedBox
-                  child: _summonedAvatarId != null
-                      ? AvatarProjectionWidget(
-                          // AnimatedSwitcher 必須認得 Key，才知道要播切換動畫！
-                          key: ValueKey(_summonedAvatarId),
-                          imagePath: AvatarDictionary.get(
-                            _summonedAvatarId!,
-                          ).imagePath,
-                          themeColor: AvatarDictionary.get(
-                            _summonedAvatarId!,
-                          ).color,
-                          width: MediaQuery.of(context).size.width * 0.9,
-                          height: MediaQuery.of(context).size.height * 0.7,
-                          showSparks: true,
-                        )
-                      : const SizedBox.shrink(key: ValueKey('empty')),
+            // 英靈投影的覆蓋層 (全螢幕，忽略點擊以免擋住下面)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  // AnimatedSwitcher 來接管出現與消失的動畫
+                  child: AnimatedSwitcher(
+                    duration: const Duration(
+                      milliseconds: 600,
+                    ), // 動畫持續時間 (0.6秒)
+                    switchInCurve: Curves.easeOutCubic, // 出現時帶有呼吸感的緩動
+                    switchOutCurve: Curves.easeIn, // 消失時平滑淡出
+                    // 當 _summonedAvatarId 有值時顯示英靈，沒有值時顯示透明的 SizedBox
+                    child: _summonedAvatarId != null
+                        ? AvatarProjectionWidget(
+                            // AnimatedSwitcher 必須認得 Key，才知道要播切換動畫！
+                            key: ValueKey(_summonedAvatarId),
+                            imagePath: AvatarDictionary.get(
+                              _summonedAvatarId!,
+                            ).imagePath,
+                            themeColor: AvatarDictionary.get(
+                              _summonedAvatarId!,
+                            ).color,
+                            width: MediaQuery.of(context).size.width * 0.9,
+                            height: MediaQuery.of(context).size.height * 0.7,
+                            showSparks: true,
+                          )
+                        : const SizedBox.shrink(key: ValueKey('empty')),
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
-      ),
-      floatingActionButton: Visibility(
-        visible: !_isBottom && _currentView == StationViewMode.chat,
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 70),
-          child: FloatingActionButton.small(
-            backgroundColor: AppColors.primaryBlue,
-            elevation: 4,
-            onPressed: () {
-              _scrollController.animateTo(
-                0.0,
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeOut,
-              );
-            },
-            child: const Icon(Icons.arrow_downward, color: Colors.white),
+          ],
+        ),
+        floatingActionButton: Visibility(
+          visible: !_isBottom && _currentView == StationViewMode.chat,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 70),
+            child: FloatingActionButton.small(
+              backgroundColor: AppColors.primaryBlue,
+              elevation: 4,
+              onPressed: () {
+                _scrollController.animateTo(
+                  0.0,
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOut,
+                );
+              },
+              child: const Icon(Icons.arrow_downward, color: Colors.white),
+            ),
           ),
         ),
+        floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
     );
   }
 
@@ -1252,6 +1356,27 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return MailSenderWidget(stationId: widget.station.id);
       case StationViewMode.gather:
         return GatheringFieldWidget(stationId: widget.station.id);
+      case StationViewMode.limitedTimeEvent:
+        final limitedTimeEventId = _selectedLimitedTimeEventStationToolId;
+        final module = limitedTimeEventId == null
+            ? null
+            : LimitedTimeEventManager.instance.getById(limitedTimeEventId);
+        if (module == null ||
+            !module.exposesStationTool ||
+            !(module.isActive || module.isGrace)) {
+          return const Center(
+            child: Text(
+              '這個限時活動目前沒有可用的站點功能。',
+              style: TextStyle(color: AppColors.bodyText),
+            ),
+          );
+        }
+        return module.buildStationToolWidget(
+          context: context,
+          stationId: widget.station.id,
+          stationNameZh: widget.station.nameZh,
+          stationNameEn: widget.station.nameEn,
+        );
       case StationViewMode.law:
         return StationLawWidget(stationId: widget.station.id);
       case StationViewMode.infoCenter:

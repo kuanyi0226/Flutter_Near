@@ -7,11 +7,108 @@ import 'package:firebase_remote_config/firebase_remote_config.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path/path.dart' as path;
+import 'package:sqflite/sqflite.dart';
 
 import '../classes/station.dart';
 import '../materials/app_data.dart';
 
 typedef StationLoadProgress = void Function(double progress, String status);
+
+class StationVisitRecord {
+  final int? id;
+  final String userId;
+  final String stationId;
+  final DateTime visitedAtUtc;
+  final String taipeiDateKey;
+  final Set<String> triggerKeys;
+
+  const StationVisitRecord({
+    this.id,
+    required this.userId,
+    required this.stationId,
+    required this.visitedAtUtc,
+    required this.taipeiDateKey,
+    this.triggerKeys = const <String>{},
+  });
+
+  factory StationVisitRecord.fromSqlite(Map<String, Object?> row) {
+    final rawTriggerKeys = row['trigger_keys_json']?.toString() ?? '[]';
+    final triggerKeys = <String>{};
+    try {
+      final decoded = jsonDecode(rawTriggerKeys);
+      if (decoded is List) {
+        triggerKeys.addAll(
+          decoded.map((value) => value.toString()).where((value) => value.isNotEmpty),
+        );
+      }
+    } catch (_) {
+      // 舊資料或損壞資料視為沒有活動 trigger，不影響走訪歷史本身。
+    }
+
+    final visitedAtMs = (row['visited_at_utc_ms'] as num?)?.toInt() ?? 0;
+    return StationVisitRecord(
+      id: (row['id'] as num?)?.toInt(),
+      userId: row['user_id']?.toString() ?? '',
+      stationId: row['station_id']?.toString() ?? '',
+      visitedAtUtc: DateTime.fromMillisecondsSinceEpoch(visitedAtMs, isUtc: true),
+      taipeiDateKey: row['taipei_date_key']?.toString() ?? '',
+      triggerKeys: Set<String>.unmodifiable(triggerKeys),
+    );
+  }
+}
+
+
+class StationFacilityUsageRecord {
+  final int? id;
+  final String userId;
+  final String stationId;
+  final String facilityId;
+  final DateTime usedAtUtc;
+  final String taipeiDateKey;
+  final Map<String, int> rewardCounts;
+
+  const StationFacilityUsageRecord({
+    this.id,
+    required this.userId,
+    required this.stationId,
+    required this.facilityId,
+    required this.usedAtUtc,
+    required this.taipeiDateKey,
+    this.rewardCounts = const <String, int>{},
+  });
+
+  factory StationFacilityUsageRecord.fromSqlite(Map<String, Object?> row) {
+    final rewards = <String, int>{};
+    final rawRewards = row['reward_counts_json']?.toString() ?? '{}';
+
+    try {
+      final decoded = jsonDecode(rawRewards);
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          final key = entry.key.toString();
+          final amount = entry.value is num ? (entry.value as num).toInt() : 0;
+          if (key.isNotEmpty && amount > 0) {
+            rewards[key] = amount;
+          }
+        }
+      }
+    } catch (_) {
+      // 舊資料或損壞資料視為本次沒有活動素材，不影響設施使用紀錄。
+    }
+
+    final usedAtMs = (row['used_at_utc_ms'] as num?)?.toInt() ?? 0;
+    return StationFacilityUsageRecord(
+      id: (row['id'] as num?)?.toInt(),
+      userId: row['user_id']?.toString() ?? '',
+      stationId: row['station_id']?.toString() ?? '',
+      facilityId: row['facility_id']?.toString() ?? '',
+      usedAtUtc: DateTime.fromMillisecondsSinceEpoch(usedAtMs, isUtc: true),
+      taipeiDateKey: row['taipei_date_key']?.toString() ?? '',
+      rewardCounts: Map<String, int>.unmodifiable(rewards),
+    );
+  }
+}
 
 /// Station data provider.
 ///
@@ -29,6 +126,11 @@ class StationService {
   static Future<void>? _loadFuture;
   static final List<Station> _allStations = <Station>[];
 
+  static const String _visitDatabaseName = 'near_station_visits.db';
+  static const String _visitTable = 'station_visit_history';
+  static const String _facilityUsageTable = 'station_facility_usage_history';
+  static Future<Database>? _visitDatabaseFuture;
+
   /// 初始化全部站點。
   ///
   /// 既有程式仍可維持：
@@ -36,6 +138,7 @@ class StationService {
   static Future<void> ensureLoaded({
     StationLoadProgress? onProgress,
     bool forceReload = false,
+    FirebaseRemoteConfig? activatedRemoteConfig,
   }) {
     if (_initialized && !forceReload) {
       onProgress?.call(1.0, '站點資料已就緒');
@@ -46,7 +149,10 @@ class StationService {
       return _loadFuture!;
     }
 
-    final future = _loadStations(onProgress: onProgress);
+    final future = _loadStations(
+      onProgress: onProgress,
+      activatedRemoteConfig: activatedRemoteConfig,
+    );
     _loadFuture = future;
 
     return future.whenComplete(() {
@@ -56,17 +162,26 @@ class StationService {
     });
   }
 
-  static Future<void> _loadStations({StationLoadProgress? onProgress}) async {
+  static Future<void> _loadStations({
+    StationLoadProgress? onProgress,
+    FirebaseRemoteConfig? activatedRemoteConfig,
+  }) async {
     onProgress?.call(0.04, '正在連接站點索引');
 
     try {
-      final remoteConfig = FirebaseRemoteConfig.instance;
+      final remoteConfig =
+          activatedRemoteConfig ?? FirebaseRemoteConfig.instance;
 
       // 保留 AppUpdateService 已經設定好的 fetchSettings，這裡只補預設值。
       await remoteConfig.setDefaults(<String, Object>{_remoteConfigKey: '[]'});
 
       onProgress?.call(0.10, '正在同步區域清單');
-      await remoteConfig.fetchAndActivate();
+      // InitPage can pass the already activated Remote Config instance so the
+      // whole initialization flow performs only one fetchAndActivate(). Keep
+      // the old fallback for callers outside InitPage.
+      if (activatedRemoteConfig == null) {
+        await remoteConfig.fetchAndActivate();
+      }
 
       final rawConfig = remoteConfig.getString(_remoteConfigKey).trim();
       if (rawConfig.isEmpty) {
@@ -312,6 +427,149 @@ class StationService {
     }
   }
 
+  /// 將任意時間轉成台北時間的 yyyyMMdd。
+  ///
+  /// 使用固定 UTC+8，而不是手機 local timezone，避免使用者人在其他時區時
+  /// 「每日午夜刷新」的判斷漂移。
+  static String taipeiDateKey(DateTime time) {
+    final taipei = time.toUtc().add(const Duration(hours: 8));
+    return '${taipei.year.toString().padLeft(4, '0')}'
+        '${taipei.month.toString().padLeft(2, '0')}'
+        '${taipei.day.toString().padLeft(2, '0')}';
+  }
+
+  /// 讀取某玩家在「台北時間同一天」進入某站點的所有本地走訪紀錄。
+  ///
+  /// 只讀 SQLite，不會產生 Firebase usage。
+  static Future<List<StationVisitRecord>> getLocalStationVisitsForTaipeiDay({
+    required String userId,
+    required String stationId,
+    DateTime? dayContaining,
+  }) async {
+    final normalizedUserId = userId.trim();
+    final normalizedStationId = stationId.trim();
+    if (normalizedUserId.isEmpty || normalizedStationId.isEmpty) {
+      return const <StationVisitRecord>[];
+    }
+
+    final dateKey = taipeiDateKey(dayContaining ?? DateTime.now());
+    final database = await _stationVisitDatabase();
+    final rows = await database.query(
+      _visitTable,
+      where: 'user_id = ? AND station_id = ? AND taipei_date_key = ?',
+      whereArgs: <Object?>[normalizedUserId, normalizedStationId, dateKey],
+      orderBy: 'visited_at_utc_ms ASC',
+    );
+
+    return rows
+        .map(StationVisitRecord.fromSqlite)
+        .toList(growable: false);
+  }
+
+  /// 紀錄一次實際進站。
+  ///
+  /// [triggerKeys] 是這次進站已經「嘗試過」的限時活動掉落規則。
+  /// 不論掉落是否命中都會記錄，所以同站點、同一天、同一 triggerKey
+  /// 不會再次骰機率；不同 triggerKey 仍彼此獨立。
+  static Future<void> recordLocalStationVisit({
+    required String userId,
+    required String stationId,
+    DateTime? visitedAt,
+    Set<String> triggerKeys = const <String>{},
+  }) async {
+    final normalizedUserId = userId.trim();
+    final normalizedStationId = stationId.trim();
+    if (normalizedUserId.isEmpty || normalizedStationId.isEmpty) return;
+
+    final visitedAtUtc = (visitedAt ?? DateTime.now()).toUtc();
+    final database = await _stationVisitDatabase();
+    final normalizedTriggerKeys = triggerKeys
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .toSet()
+        .toList(growable: false)
+      ..sort();
+
+    await database.insert(_visitTable, <String, Object?>{
+      'user_id': normalizedUserId,
+      'station_id': normalizedStationId,
+      'visited_at_utc_ms': visitedAtUtc.millisecondsSinceEpoch,
+      'taipei_date_key': taipeiDateKey(visitedAtUtc),
+      'trigger_keys_json': jsonEncode(normalizedTriggerKeys),
+    });
+  }
+
+
+  /// 讀取某玩家在「台北時間同一天」的所有站點設施使用紀錄。
+  ///
+  /// 這是 Limited Time Event 每日上限判斷的本地資料來源，
+  /// 只讀 SQLite，不會產生 Firebase usage。
+  static Future<List<StationFacilityUsageRecord>>
+      getLocalStationFacilityUsesForTaipeiDay({
+    required String userId,
+    DateTime? dayContaining,
+  }) async {
+    final normalizedUserId = userId.trim();
+    if (normalizedUserId.isEmpty) {
+      return const <StationFacilityUsageRecord>[];
+    }
+
+    final dateKey = taipeiDateKey(dayContaining ?? DateTime.now());
+    final database = await _stationVisitDatabase();
+    final rows = await database.query(
+      _facilityUsageTable,
+      where: 'user_id = ? AND taipei_date_key = ?',
+      whereArgs: <Object?>[normalizedUserId, dateKey],
+      orderBy: 'used_at_utc_ms ASC',
+    );
+
+    return rows
+        .map(StationFacilityUsageRecord.fromSqlite)
+        .toList(growable: false);
+  }
+
+  /// 紀錄一次「成功使用站點設施」。
+  ///
+  /// [rewardCounts] 只記錄這次實際取得的 Limited Time Event 素材。
+  /// 即使沒有命中任何掉落，也仍會留下設施使用紀錄。
+  static Future<void> recordLocalStationFacilityUse({
+    required String userId,
+    required String stationId,
+    required String facilityId,
+    DateTime? usedAt,
+    Map<String, int> rewardCounts = const <String, int>{},
+  }) async {
+    final normalizedUserId = userId.trim();
+    final normalizedStationId = stationId.trim();
+    final normalizedFacilityId = facilityId.trim();
+    if (normalizedUserId.isEmpty ||
+        normalizedStationId.isEmpty ||
+        normalizedFacilityId.isEmpty) {
+      return;
+    }
+
+    final usedAtUtc = (usedAt ?? DateTime.now()).toUtc();
+    final normalizedRewards = <String, int>{};
+    for (final entry in rewardCounts.entries) {
+      final key = entry.key.trim();
+      if (key.isNotEmpty && entry.value > 0) {
+        normalizedRewards[key] = entry.value;
+      }
+    }
+
+    final database = await _stationVisitDatabase();
+    await database.insert(_facilityUsageTable, <String, Object?>{
+      'user_id': normalizedUserId,
+      'station_id': normalizedStationId,
+      'facility_id': normalizedFacilityId,
+      'used_at_utc_ms': usedAtUtc.millisecondsSinceEpoch,
+      'taipei_date_key': taipeiDateKey(usedAtUtc),
+      'reward_counts_json': jsonEncode(normalizedRewards),
+    });
+  }
+
+  /// 既有的 Firestore 走訪紀錄保留，避免影響專案中原本依賴 station_history 的功能。
+  /// Limited Time Event 的每日觸發判斷不讀這份資料，而是使用上面的 SQLite API。
   static Future<void> trackStationVisit(String stationId) async {
     try {
       final uid = AppData.stationUser?.uid;
@@ -331,6 +589,74 @@ class StationService {
     } catch (error) {
       debugPrint('Error tracking station visit: $error');
     }
+  }
+
+  static Future<Database> _stationVisitDatabase() {
+    return _visitDatabaseFuture ??= _openStationVisitDatabase();
+  }
+
+  static Future<Database> _openStationVisitDatabase() async {
+    final databaseDirectory = await getDatabasesPath();
+    final databasePath = path.join(databaseDirectory, _visitDatabaseName);
+
+    return openDatabase(
+      databasePath,
+      version: 2,
+      onCreate: (database, version) async {
+        await database.execute('''
+          CREATE TABLE $_visitTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            station_id TEXT NOT NULL,
+            visited_at_utc_ms INTEGER NOT NULL,
+            taipei_date_key TEXT NOT NULL,
+            trigger_keys_json TEXT NOT NULL DEFAULT '[]'
+          )
+        ''');
+
+        await database.execute('''
+          CREATE INDEX idx_station_visit_daily
+          ON $_visitTable(user_id, station_id, taipei_date_key)
+        ''');
+
+        await database.execute('''
+          CREATE TABLE $_facilityUsageTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            station_id TEXT NOT NULL,
+            facility_id TEXT NOT NULL,
+            used_at_utc_ms INTEGER NOT NULL,
+            taipei_date_key TEXT NOT NULL,
+            reward_counts_json TEXT NOT NULL DEFAULT '{}'
+          )
+        ''');
+
+        await database.execute('''
+          CREATE INDEX idx_station_facility_usage_daily
+          ON $_facilityUsageTable(user_id, taipei_date_key)
+        ''');
+      },
+      onUpgrade: (database, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await database.execute('''
+            CREATE TABLE IF NOT EXISTS $_facilityUsageTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              user_id TEXT NOT NULL,
+              station_id TEXT NOT NULL,
+              facility_id TEXT NOT NULL,
+              used_at_utc_ms INTEGER NOT NULL,
+              taipei_date_key TEXT NOT NULL,
+              reward_counts_json TEXT NOT NULL DEFAULT '{}'
+            )
+          ''');
+
+          await database.execute('''
+            CREATE INDEX IF NOT EXISTS idx_station_facility_usage_daily
+            ON $_facilityUsageTable(user_id, taipei_date_key)
+          ''');
+        }
+      },
+    );
   }
 }
 

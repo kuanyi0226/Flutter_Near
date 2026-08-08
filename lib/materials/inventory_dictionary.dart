@@ -283,6 +283,51 @@ class InventoryDictionary {
       imagePath: 'assets/img/guardian/summon/thor_summon.png',
       description: '用來迎請守護神「索爾」。',
     ),
+
+    // Limited Time Event：初釀祭素材。活動結束後仍保留在背包中，
+    // 因此名稱、圖片與描述永久由 InventoryDictionary 作為唯一資料來源。
+    '[material]star_dew_fruit': InventoryItemDef(
+      id: '[material]star_dew_fruit',
+      nameZh: '星露果',
+      nameEn: 'Star Dew Fruit',
+      imagePath: 'assets/img/collections/materials/star_dew_fruit.png',
+      description: '夜露凝在果皮上形成微弱星光的果實，釀造時會帶來柔和而明亮的甜味。',
+    ),
+    '[material]first_bloom': InventoryItemDef(
+      id: '[material]first_bloom',
+      nameZh: '初識花',
+      nameEn: 'First Bloom',
+      imagePath: 'assets/img/collections/materials/first_bloom.png',
+      description: '只在初秋短暫盛開的花朵，香氣清晰而短暫，是調整酒香的重要素材。',
+    ),
+    '[material]wasteland_berry': InventoryItemDef(
+      id: '[material]wasteland_berry',
+      nameZh: '荒原莓',
+      nameEn: 'Wasteland Berry',
+      imagePath: 'assets/img/collections/materials/wasteland_berry.png',
+      description: '在荒地邊緣頑強生長的酸味莓果，能讓初釀呈現更鮮明清爽的輪廓。',
+    ),
+    '[material]september_wheat': InventoryItemDef(
+      id: '[material]september_wheat',
+      nameZh: '九月麥穗',
+      nameEn: 'September Wheat',
+      imagePath: 'assets/img/collections/materials/september_wheat.png',
+      description: '九月成熟的金色麥穗，乾燥後仍留有溫暖穀香，能增加酒體的醇厚感。',
+    ),
+    '[material]twilight_spice': InventoryItemDef(
+      id: '[material]twilight_spice',
+      nameZh: '夜色香料',
+      nameEn: 'Night Spice',
+      imagePath: 'assets/img/collections/materials/night_spice.png',
+      description: '入夜後才散出氣味的深色香料，少量便能留下乾燥、收斂而深沉的尾韻澀味。',
+    ),
+    '[material]oak_barrel': InventoryItemDef(
+      id: '[material]oak_barrel',
+      nameZh: '橡木桶',
+      nameEn: 'Oak Barrel',
+      imagePath: 'assets/img/collections/materials/oak_barrel.png',
+      description: '保存狀況良好的舊世橡木桶。可於一年一度的初釀祭製作獨一無二風味的佳釀。',
+    ),
   };
 
   // 取得道具定義，若查無此道具則回傳預設未知物品

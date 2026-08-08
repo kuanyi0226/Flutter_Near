@@ -731,9 +731,7 @@ class _InventoryPageState extends State<InventoryPage> {
     final ref = CollectableRef.parse(itemData.key);
     final artifact = _artifactByInventoryKey[itemData.key];
     final isVinyl = ref.craftType == 'vinyl';
-    final vinylImagePath = InventoryDictionary.get(
-      RadioService.miniVinylInventoryKey,
-    ).imagePath;
+    final isBrew = ref.craftType == 'brew';
 
     return Stack(
       children: [
@@ -757,11 +755,28 @@ class _InventoryPageState extends State<InventoryPage> {
                   ? Padding(
                       padding: const EdgeInsets.all(5),
                       child: Image.asset(
-                        vinylImagePath,
+                        InventoryDictionary.get(
+                          RadioService.miniVinylInventoryKey,
+                        ).imagePath,
                         fit: BoxFit.contain,
                         errorBuilder: (_, __, ___) => const Center(
                           child: Icon(
                             Icons.album_rounded,
+                            color: AppColors.primaryBlue,
+                            size: 38,
+                          ),
+                        ),
+                      ),
+                    )
+                  : isBrew && artifact != null
+                  ? Padding(
+                      padding: const EdgeInsets.all(5),
+                      child: Image.asset(
+                        'assets/img/collections/collectable/wine_bottle.png',
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Center(
+                          child: Icon(
+                            Icons.wine_bar,
                             color: AppColors.primaryBlue,
                             size: 38,
                           ),
@@ -985,6 +1000,8 @@ class _InventoryPageState extends State<InventoryPage> {
         return _detailLayout(
           ref.craftType == 'vinyl'
               ? '黑膠唱片'
+              : ref.craftType == 'brew'
+              ? '釀造酒'
               : (ref.craftType?.toUpperCase() ?? 'COLLECTABLE'),
           title,
           description,
@@ -992,6 +1009,8 @@ class _InventoryPageState extends State<InventoryPage> {
           null,
           fallbackIcon: ref.craftType == 'vinyl'
               ? Icons.album_rounded
+              : ref.craftType == 'brew'
+              ? Icons.wine_bar_rounded
               : Icons.inventory_2_rounded,
         );
       }
@@ -1093,19 +1112,45 @@ class _InventoryPageState extends State<InventoryPage> {
         '${created.day.toString().padLeft(2, '0')}';
 
     final craftData = artifact.craftData;
-    final eventCount = (craftData['eventCount'] as num?)?.toInt();
-    final tracks = craftData['tracks'];
-    final trackCount = tracks is List ? tracks.length : null;
     final isVinyl = artifact.craftType == 'vinyl';
+    final isBrew = artifact.craftType == 'brew';
 
-    final metadata = <String>[
+    final commonMetadata = <String>[
       '製作者：${artifact.creatorName}',
       if (artifact.stationName.isNotEmpty)
         '製作站點：${artifact.stationName}'
       else if (artifact.stationId.isNotEmpty)
         '製作站點：${artifact.stationId}',
       '製作日期：$dateText',
-    ].join('\n');
+    ];
+
+    if (isBrew) {
+      final sweetness = (craftData['sweetness'] as num?)?.toInt() ?? 0;
+      final aroma = (craftData['aroma'] as num?)?.toInt() ?? 0;
+      final acidity = (craftData['acidity'] as num?)?.toInt() ?? 0;
+      final body = (craftData['body'] as num?)?.toInt() ?? 0;
+      final tannin = (craftData['tannin'] as num?)?.toInt() ?? 0;
+      final intensity = (craftData['intensity'] as num?)?.toInt() ?? 0;
+      final color = _parseHexColor(craftData['colorHex']);
+      final metadata = <String>[
+        ...commonMetadata,
+        '封存時間：${_formatBrewAge(artifact.createdAt)}',
+        '',
+        '甜：$sweetness　香：$aroma　酸：$acidity',
+        '醇：$body　澀：$tannin',
+        '濃烈度：$intensity',
+      ].join('\n');
+
+      return _detailLayout(
+        '釀造酒',
+        artifact.name,
+        metadata,
+        '',
+        null,
+        fallbackIcon: Icons.wine_bar_rounded,
+        imageOverride: Center(child: _buildBrewBottle(color)),
+      );
+    }
 
     final vinylDef = InventoryDictionary.get(
       RadioService.miniVinylInventoryKey,
@@ -1114,11 +1159,88 @@ class _InventoryPageState extends State<InventoryPage> {
     return _detailLayout(
       isVinyl ? '黑膠唱片' : artifact.craftType.toUpperCase(),
       artifact.name,
-      metadata,
+      commonMetadata.join('\n'),
       isVinyl ? vinylDef.imagePath : '',
       null,
       fallbackIcon: isVinyl ? Icons.album_rounded : Icons.inventory_2_rounded,
       imageFit: isVinyl ? BoxFit.contain : BoxFit.cover,
+    );
+  }
+
+  Color _parseHexColor(dynamic raw) {
+    final value = raw?.toString().trim() ?? '';
+    final normalized = value.replaceFirst('#', '');
+    if (normalized.length == 6) {
+      final parsed = int.tryParse(normalized, radix: 16);
+      if (parsed != null) return Color(0xFF000000 | parsed);
+    }
+    return const Color(0xFF8E4A55);
+  }
+
+  String _formatBrewAge(DateTime createdAt) {
+    final now = DateTime.now();
+    var days = now.difference(createdAt.toLocal()).inDays;
+    if (days < 0) days = 0;
+    if (days < 365) return '$days 日';
+    final years = days ~/ 365;
+    final remainingDays = days % 365;
+    return '$years年$remainingDays日';
+  }
+
+  Widget _buildBrewBottle(Color color, {bool compact = false}) {
+    final width = compact ? 31.0 : 46.0;
+    final height = compact ? 61.0 : 91.0;
+    return SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          Container(
+            width: width * 0.86,
+            height: height * 0.72,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.90),
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(compact ? 5 : 7),
+                bottom: Radius.circular(compact ? 7 : 10),
+              ),
+              border: Border.all(color: Colors.white24),
+              boxShadow: [
+                BoxShadow(
+                  color: color.withOpacity(0.22),
+                  blurRadius: compact ? 6 : 12,
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            top: 1,
+            child: Container(
+              width: width * 0.36,
+              height: height * 0.34,
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.84),
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(compact ? 2 : 3),
+                ),
+                border: Border.all(color: Colors.white24),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: height * 0.27,
+            child: Container(
+              width: width * 0.70,
+              height: height * 0.16,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE5D8BE).withOpacity(0.92),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1143,6 +1265,7 @@ class _InventoryPageState extends State<InventoryPage> {
     Color? effectColor,
     IconData fallbackIcon = Icons.widgets_rounded,
     BoxFit imageFit = BoxFit.cover,
+    Widget? imageOverride,
   }) {
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 0, 20, 24), // 💡 符合標準 20 邊距規範
@@ -1168,7 +1291,9 @@ class _InventoryPageState extends State<InventoryPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (imagePath.isNotEmpty)
+                  if (imageOverride != null)
+                    imageOverride
+                  else if (imagePath.isNotEmpty)
                     Image.asset(
                       imagePath,
                       fit: imageFit,

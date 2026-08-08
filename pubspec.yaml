@@ -99,6 +99,7 @@ flutter:
     - assets/img/google_icon.png
     - assets/img/collections/materials/
     - assets/img/collections/items/
+    - assets/img/collections/collectable/
     - assets/img/avatars/
     - assets/img/firmament_station/
     - assets/img/guardian/summon/

@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../materials/app_data.dart';
 import '../materials/guardian_info.dart';
+import '../limited_time_events/core/limited_time_event_manager.dart';
+import '../limited_time_events/core/limited_time_event_reward.dart';
 import '../widgets/bgm_player.dart';
 import 'bastet_rat_disaster_game.dart';
 import 'regional_event_models.dart';
@@ -313,6 +316,14 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
         eventId: widget.event.eventId,
         performanceScore: _totalScore.clamp(0, 100),
       );
+
+      var limitedTimeEventRewards = const LimitedTimeEventRewardSummary();
+      final userId = AppData.stationUser?.uid ?? '';
+      if (!result.alreadyCompleted && userId.isNotEmpty) {
+        limitedTimeEventRewards = await LimitedTimeEventManager.instance
+            .grantRegionalEventCompletionRewards(userId);
+      }
+
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -345,6 +356,22 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text('${_reward.primaryDrop.name} ×1'),
+                  ),
+                if (limitedTimeEventRewards.sourceWasHandled)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      limitedTimeEventRewards.isNotEmpty
+                          ? '活動素材：${limitedTimeEventRewards.displayText}'
+                          : '活動素材：本次未獲得',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: limitedTimeEventRewards.isNotEmpty
+                            ? const Color(0xFFE0C17C)
+                            : const Color(0xFF9E978E),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
