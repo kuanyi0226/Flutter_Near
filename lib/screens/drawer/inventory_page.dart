@@ -1,22 +1,27 @@
 // lib/screens/drawer/inventory_page.dart
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../materials/avatar_info.dart';
 import '../../materials/app_colors.dart';
+import '../../classes/artifact.dart';
+import '../../services/station/radio_service.dart';
+import '../../widgets/turntable_widget.dart';
 import '../../widgets/stamp_book_widget.dart';
 
 class _InventoryImageFallback extends StatelessWidget {
-  const _InventoryImageFallback();
+  final IconData icon;
+
+  const _InventoryImageFallback({this.icon = Icons.widgets_rounded});
 
   @override
   Widget build(BuildContext context) {
-    return const ColoredBox(
+    return ColoredBox(
       color: AppColors.backgroundDark,
-      child: Center(
-        child: Icon(Icons.widgets_rounded, color: AppColors.bodyText, size: 34),
-      ),
+      child: Center(child: Icon(icon, color: AppColors.bodyText, size: 34)),
     );
   }
 }
@@ -29,11 +34,19 @@ class InventoryPage extends StatefulWidget {
 }
 
 class _InventoryPageState extends State<InventoryPage> {
+  static const String _gramophoneInventoryKey = '[item]old_world_gramophone';
+
+  final RadioService _radioService = RadioService();
+
   bool _isLoading = true;
 
   List<MapEntry<String, int>> _materialItems = [];
   List<MapEntry<String, int>> _usableItems = [];
+  List<MapEntry<String, int>> _collectableItems = [];
   List<MapEntry<String, List<int>>> _memoryItems = [];
+
+  /// inventoryKey -> cached / fetched artifact.
+  Map<String, CraftedArtifact> _artifactByInventoryKey = {};
 
   // 用來記錄玩家已經合成過哪些英靈
   List<String> _unlockedAvatars = [];
@@ -45,12 +58,19 @@ class _InventoryPageState extends State<InventoryPage> {
   int _currentTab = 0;
   int? _selectedMaterialIndex;
   int? _selectedItemIndex;
+  int? _selectedCollectableIndex;
   int? _selectedMemoryIndex;
 
   @override
   void initState() {
     super.initState();
     _fetchInventoryOnce();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_radioService.disposeStudioAudio());
+    super.dispose();
   }
 
   Future<void> _fetchInventoryOnce() async {
@@ -81,6 +101,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
         List<MapEntry<String, int>> loadedMats = [];
         List<MapEntry<String, int>> loadedItems = [];
+        List<MapEntry<String, int>> loadedCollectables = [];
         List<MapEntry<String, List<int>>> loadedMems = [];
         List<String> loadedAvatars = avatarsList
             .map((e) => e.toString().replaceFirst('[selected]', ''))
@@ -113,6 +134,14 @@ class _InventoryPageState extends State<InventoryPage> {
                 loadedItems.add(MapEntry(key, qty));
               }
             }
+          } else if (key.startsWith(CollectableRef.inventoryPrefix)) {
+            // 玩家製作品 / 收藏品。Artifact-backed 的資料稍後 Local-first 查詢。
+            if (value is num) {
+              final qty = value.toInt();
+              if (qty > 0) {
+                loadedCollectables.add(MapEntry(key, qty));
+              }
+            }
           } else {
             if (value is num) {
               int qty = value.toInt();
@@ -123,10 +152,16 @@ class _InventoryPageState extends State<InventoryPage> {
           }
         });
 
+        final artifactByInventoryKey = await _loadArtifactsForCollectables(
+          loadedCollectables,
+        );
+
         if (mounted) {
           setState(() {
             _materialItems = loadedMats;
             _usableItems = loadedItems;
+            _collectableItems = loadedCollectables;
+            _artifactByInventoryKey = artifactByInventoryKey;
             _memoryItems = loadedMems;
             _unlockedAvatars = loadedAvatars; // 儲存已解鎖狀態
             _ownedGuardianIds
@@ -135,6 +170,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
             if (_materialItems.isNotEmpty) _selectedMaterialIndex = 0;
             if (_usableItems.isNotEmpty) _selectedItemIndex = 0;
+            if (_collectableItems.isNotEmpty) _selectedCollectableIndex = 0;
             if (_memoryItems.isNotEmpty) _selectedMemoryIndex = 0;
             _isLoading = false;
           });
@@ -144,6 +180,86 @@ class _InventoryPageState extends State<InventoryPage> {
       debugPrint('載入背包失敗: $e');
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<Map<String, CraftedArtifact>> _loadArtifactsForCollectables(
+    List<MapEntry<String, int>> collectables,
+  ) async {
+    final refs = collectables
+        .map((entry) => CollectableRef.parse(entry.key))
+        .where((ref) => ref.isArtifactBacked)
+        .toList(growable: false);
+
+    if (refs.isEmpty) return <String, CraftedArtifact>{};
+
+    final artifactIds = refs
+        .map((ref) => ref.artifactId!)
+        .toSet()
+        .toList(growable: false);
+
+    try {
+      final byId = await _radioService.getArtifacts(artifactIds);
+      final result = <String, CraftedArtifact>{};
+
+      for (final ref in refs) {
+        final artifact = byId[ref.artifactId];
+        if (artifact != null) {
+          result[ref.inventoryKey] = artifact;
+        }
+      }
+
+      return result;
+    } catch (e) {
+      debugPrint('載入收藏品 artifact 失敗: $e');
+      return <String, CraftedArtifact>{};
+    }
+  }
+
+  Future<void> _openTurntable() async {
+    final vinylArtifactIds = _collectableItems
+        .map((entry) => CollectableRef.parse(entry.key))
+        .where((ref) => ref.isArtifactBacked && ref.craftType == 'vinyl')
+        .map((ref) => ref.artifactId!)
+        .toSet()
+        .toList(growable: false);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withOpacity(0.72),
+      builder: (_) => TurntableWidget(
+        vinylArtifactIds: vinylArtifactIds,
+        radioService: _radioService,
+      ),
+    );
+  }
+
+  Widget _buildTurntableActionButton() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ElevatedButton.icon(
+          onPressed: _openTurntable,
+          icon: const Icon(Icons.play_circle_fill_rounded, size: 18),
+          label: const Text(
+            '播放音樂',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primaryBlue,
+            foregroundColor: AppColors.backgroundDark,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   // 🌟 3. 新增合成投影的方法
@@ -438,7 +554,9 @@ class _InventoryPageState extends State<InventoryPage> {
               const SizedBox(width: 12),
               _buildTabItem('道具', 1),
               const SizedBox(width: 12),
-              _buildTabItem('記憶殘片', 2),
+              _buildTabItem('收藏', 2),
+              const SizedBox(width: 12),
+              _buildTabItem('記憶殘片', 3),
             ],
           ),
         ),
@@ -479,12 +597,17 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   Widget _buildGrid() {
-    const int totalSlots = 25;
+    const int minimumSlots = 25;
 
     int itemCount = 0;
     if (_currentTab == 0) itemCount = _materialItems.length;
     if (_currentTab == 1) itemCount = _usableItems.length;
-    if (_currentTab == 2) itemCount = _memoryItems.length;
+    if (_currentTab == 2) itemCount = _collectableItems.length;
+    if (_currentTab == 3) itemCount = _memoryItems.length;
+
+    // 前 25 格維持 5x5；超過 25 件後 itemCount 直接繼續增加。
+    // GridView 會每 5 個自動建立下一 row，並保持垂直捲動。
+    final slotCount = itemCount < minimumSlots ? minimumSlots : itemCount;
 
     return GridView.builder(
       physics: const BouncingScrollPhysics(),
@@ -493,14 +616,17 @@ class _InventoryPageState extends State<InventoryPage> {
         crossAxisSpacing: 8,
         mainAxisSpacing: 8,
       ),
-      itemCount: totalSlots,
+      itemCount: slotCount,
       itemBuilder: (context, index) {
         bool hasItem = index < itemCount;
 
         bool isSelected = false;
         if (_currentTab == 0) isSelected = (_selectedMaterialIndex == index);
         if (_currentTab == 1) isSelected = (_selectedItemIndex == index);
-        if (_currentTab == 2) isSelected = (_selectedMemoryIndex == index);
+        if (_currentTab == 2) {
+          isSelected = (_selectedCollectableIndex == index);
+        }
+        if (_currentTab == 3) isSelected = (_selectedMemoryIndex == index);
 
         return GestureDetector(
           onTap: () {
@@ -508,7 +634,8 @@ class _InventoryPageState extends State<InventoryPage> {
               setState(() {
                 if (_currentTab == 0) _selectedMaterialIndex = index;
                 if (_currentTab == 1) _selectedItemIndex = index;
-                if (_currentTab == 2) _selectedMemoryIndex = index;
+                if (_currentTab == 2) _selectedCollectableIndex = index;
+                if (_currentTab == 3) _selectedMemoryIndex = index;
               });
             }
           },
@@ -545,6 +672,8 @@ class _InventoryPageState extends State<InventoryPage> {
   Widget _buildActiveSlot(int index) {
     if (_currentTab == 0) return _buildGeneralItemSlot(_materialItems[index]);
     if (_currentTab == 1) return _buildGeneralItemSlot(_usableItems[index]);
+    if (_currentTab == 2)
+      return _buildCollectableSlot(_collectableItems[index]);
     return _buildMemorySlot(_memoryItems[index]);
   }
 
@@ -591,6 +720,92 @@ class _InventoryPageState extends State<InventoryPage> {
                     ],
                   ),
                 ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildCollectableSlot(MapEntry<String, int> itemData) {
+    final ref = CollectableRef.parse(itemData.key);
+    final artifact = _artifactByInventoryKey[itemData.key];
+    final isVinyl = ref.craftType == 'vinyl';
+    final vinylImagePath = InventoryDictionary.get(
+      RadioService.miniVinylInventoryKey,
+    ).imagePath;
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: AppColors.backgroundDark,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: artifact == null && ref.isArtifactBacked
+                  ? const Center(
+                      child: Icon(
+                        Icons.cloud_off_rounded,
+                        color: Colors.white24,
+                        size: 34,
+                      ),
+                    )
+                  : isVinyl
+                  ? Padding(
+                      padding: const EdgeInsets.all(5),
+                      child: Image.asset(
+                        vinylImagePath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Center(
+                          child: Icon(
+                            Icons.album_rounded,
+                            color: AppColors.primaryBlue,
+                            size: 38,
+                          ),
+                        ),
+                      ),
+                    )
+                  : const Center(
+                      child: Icon(
+                        Icons.inventory_2_rounded,
+                        color: AppColors.primaryBlue,
+                        size: 38,
+                      ),
+                    ),
+            ),
+          ),
+        ),
+        if (itemData.value > 1)
+          Positioned(
+            right: 6,
+            top: 4,
+            child: Text(
+              'x${itemData.value}',
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+              ),
+            ),
+          ),
+        if (artifact != null)
+          Positioned(
+            left: 5,
+            right: 5,
+            bottom: 4,
+            child: Text(
+              artifact.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 8,
+                shadows: [Shadow(color: Colors.black, blurRadius: 3)],
               ),
             ),
           ),
@@ -676,7 +891,9 @@ class _InventoryPageState extends State<InventoryPage> {
           !_ownedGuardianIds.contains(normalizedGuardianId);
 
       Widget? actionButton;
-      if (canSummonGuardian) {
+      if (itemData.key == _gramophoneInventoryKey) {
+        actionButton = _buildTurntableActionButton();
+      } else if (canSummonGuardian) {
         actionButton = Padding(
           padding: const EdgeInsets.only(top: 12),
           child: Align(
@@ -747,6 +964,39 @@ class _InventoryPageState extends State<InventoryPage> {
         def.imagePath,
         actionButton,
       );
+    }
+
+    if (_currentTab == 2) {
+      if (_selectedCollectableIndex == null ||
+          _selectedCollectableIndex! >= _collectableItems.length) {
+        return _emptyDetail();
+      }
+
+      final itemData = _collectableItems[_selectedCollectableIndex!];
+      final ref = CollectableRef.parse(itemData.key);
+      final artifact = _artifactByInventoryKey[itemData.key];
+
+      if (artifact == null) {
+        final title = ref.isArtifactBacked ? '製品資料尚未取得' : '收藏品';
+        final description = ref.isArtifactBacked
+            ? '本機沒有此製品資料，且目前無法從 artifacts/${ref.artifactId} 取得。'
+            : '這是一件不需要 artifact 查表的收藏品。ID：${ref.rawId}';
+
+        return _detailLayout(
+          ref.craftType == 'vinyl'
+              ? '黑膠唱片'
+              : (ref.craftType?.toUpperCase() ?? 'COLLECTABLE'),
+          title,
+          description,
+          '',
+          null,
+          fallbackIcon: ref.craftType == 'vinyl'
+              ? Icons.album_rounded
+              : Icons.inventory_2_rounded,
+        );
+      }
+
+      return _buildArtifactDetail(artifact);
     }
 
     if (_selectedMemoryIndex == null ||
@@ -835,6 +1085,43 @@ class _InventoryPageState extends State<InventoryPage> {
     );
   }
 
+  Widget _buildArtifactDetail(CraftedArtifact artifact) {
+    final created = artifact.createdAt.toLocal();
+    final dateText =
+        '${created.year.toString().padLeft(4, '0')}.'
+        '${created.month.toString().padLeft(2, '0')}.'
+        '${created.day.toString().padLeft(2, '0')}';
+
+    final craftData = artifact.craftData;
+    final eventCount = (craftData['eventCount'] as num?)?.toInt();
+    final tracks = craftData['tracks'];
+    final trackCount = tracks is List ? tracks.length : null;
+    final isVinyl = artifact.craftType == 'vinyl';
+
+    final metadata = <String>[
+      '製作者：${artifact.creatorName}',
+      if (artifact.stationName.isNotEmpty)
+        '製作站點：${artifact.stationName}'
+      else if (artifact.stationId.isNotEmpty)
+        '製作站點：${artifact.stationId}',
+      '製作日期：$dateText',
+    ].join('\n');
+
+    final vinylDef = InventoryDictionary.get(
+      RadioService.miniVinylInventoryKey,
+    );
+
+    return _detailLayout(
+      isVinyl ? '黑膠唱片' : artifact.craftType.toUpperCase(),
+      artifact.name,
+      metadata,
+      isVinyl ? vinylDef.imagePath : '',
+      null,
+      fallbackIcon: isVinyl ? Icons.album_rounded : Icons.inventory_2_rounded,
+      imageFit: isVinyl ? BoxFit.contain : BoxFit.cover,
+    );
+  }
+
   Widget _emptyDetail() {
     return Center(
       child: Text(
@@ -854,6 +1141,8 @@ class _InventoryPageState extends State<InventoryPage> {
     String imagePath,
     Widget? extraAction, {
     Color? effectColor,
+    IconData fallbackIcon = Icons.widgets_rounded,
+    BoxFit imageFit = BoxFit.cover,
   }) {
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 0, 20, 24), // 💡 符合標準 20 邊距規範
@@ -882,13 +1171,13 @@ class _InventoryPageState extends State<InventoryPage> {
                   if (imagePath.isNotEmpty)
                     Image.asset(
                       imagePath,
-                      fit: BoxFit.cover,
+                      fit: imageFit,
                       alignment: Alignment.topCenter,
                       errorBuilder: (context, error, stackTrace) =>
-                          const _InventoryImageFallback(),
+                          _InventoryImageFallback(icon: fallbackIcon),
                     )
                   else
-                    const _InventoryImageFallback(),
+                    _InventoryImageFallback(icon: fallbackIcon),
                   if (effectColor != null)
                     CustomPaint(painter: _CrackPainter(effectColor)),
                 ],

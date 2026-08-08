@@ -7,13 +7,75 @@ import 'package:flutter/services.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../services/firmament_service.dart';
+import '../../services/station/radio_service.dart';
+import '../../classes/artifact.dart';
 import '../../materials/app_data.dart';
 import '../../widgets/bgm_player.dart';
 
-/// 古銅金：唯一在 AppColors 之外沿用的材質色，僅用於中式市集裝飾
-/// （燈籠束座、回紋邊框、布置中狀態燈），與 design.md 中「一個主題例外」
-/// 的既有慣例一致，不作為新的品牌色使用。
 const Color _antiqueGold = Color(0xFFD4AF37);
+
+const String _marketVinylBaseItemId = '[item]mini_vinyl';
+
+bool _isVinylCollectable(String itemId) {
+  final ref = CollectableRef.parse(itemId);
+  return ref.isArtifactBacked && ref.craftType == 'vinyl';
+}
+
+InventoryItemDef _marketDisplayDef(
+  String itemId,
+  Map<String, CraftedArtifact> artifactsByInventoryKey,
+) {
+  if (!itemId.startsWith(CollectableRef.inventoryPrefix)) {
+    return InventoryDictionary.get(itemId);
+  }
+
+  final ref = CollectableRef.parse(itemId);
+  final artifact = artifactsByInventoryKey[itemId];
+
+  String imagePath = '';
+  if (ref.craftType == 'vinyl') {
+    imagePath = InventoryDictionary.get(_marketVinylBaseItemId).imagePath;
+  }
+
+  return InventoryItemDef(
+    id: itemId,
+    nameZh: artifact?.name ?? '製品資料載入中',
+    nameEn: artifact?.craftType.toUpperCase() ?? 'COLLECTABLE',
+    imagePath: imagePath,
+    description: artifact == null
+        ? '正在讀取製品資料。'
+        : '由 ${artifact.creatorName} 製作的${artifact.craftType == 'vinyl' ? '黑膠唱片' : '製品'}。',
+  );
+}
+
+Future<Map<String, CraftedArtifact>> _loadMarketArtifacts(
+  RadioService radioService,
+  Iterable<String> inventoryKeys,
+) async {
+  final refs = inventoryKeys
+      .map(CollectableRef.parse)
+      .where((ref) => ref.isArtifactBacked)
+      .toList(growable: false);
+
+  if (refs.isEmpty) return <String, CraftedArtifact>{};
+
+  final ids = refs
+      .map((ref) => ref.artifactId!)
+      .toSet()
+      .toList(growable: false);
+
+  final byId = await radioService.getArtifacts(ids);
+  final result = <String, CraftedArtifact>{};
+
+  for (final ref in refs) {
+    final artifact = byId[ref.artifactId];
+    if (artifact != null) {
+      result[ref.inventoryKey] = artifact;
+    }
+  }
+
+  return result;
+}
 
 class MarketplacePage extends StatefulWidget {
   const MarketplacePage({super.key});
@@ -1769,8 +1831,10 @@ class _SetupStallDialog extends StatefulWidget {
 
 class _SetupStallDialogState extends State<_SetupStallDialog> {
   final ScrollController _inventoryScrollController = ScrollController();
+  final RadioService _radioService = RadioService();
 
   Map<String, int> _inventory = {};
+  Map<String, CraftedArtifact> _artifactByInventoryKey = {};
 
   final Map<String, int> _selectedQuantities = {};
   final Map<String, int> _selectedPrices = {};
@@ -1791,6 +1855,7 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
   @override
   void dispose() {
     _inventoryScrollController.dispose();
+    unawaited(_radioService.disposeStudioAudio());
     super.dispose();
   }
 
@@ -1823,10 +1888,21 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
         }
       });
 
+      Map<String, CraftedArtifact> artifactByInventoryKey = {};
+      try {
+        artifactByInventoryKey = await _loadMarketArtifacts(
+          _radioService,
+          parsedInventory.keys,
+        );
+      } catch (e) {
+        debugPrint('[Marketplace] seller artifact lookup failed: $e');
+      }
+
       if (!mounted) return;
 
       setState(() {
         _inventory = parsedInventory;
+        _artifactByInventoryKey = artifactByInventoryKey;
         _isLoadingInventory = false;
       });
     } catch (e) {
@@ -2156,7 +2232,7 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
     final focusedItemId = _focusedItem;
     final InventoryItemDef? currentDef = focusedItemId == null
         ? null
-        : InventoryDictionary.get(focusedItemId);
+        : _marketDisplayDef(focusedItemId, _artifactByInventoryKey);
 
     final int currentQuantity = focusedItemId == null
         ? 0
@@ -2312,7 +2388,7 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
           itemBuilder: (context, index) {
             final itemId = entries[index].key;
             final inventoryCount = entries[index].value;
-            final itemDef = InventoryDictionary.get(itemId);
+            final itemDef = _marketDisplayDef(itemId, _artifactByInventoryKey);
             final bool isIncluded = _selectedQuantities.containsKey(itemId);
             final bool isFocused = _focusedItem == itemId;
 
@@ -2461,7 +2537,7 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final itemId = _selectedQuantities.keys.elementAt(index);
-          final itemDef = InventoryDictionary.get(itemId);
+          final itemDef = _marketDisplayDef(itemId, _artifactByInventoryKey);
           final quantity = _selectedQuantities[itemId] ?? 1;
           final price = _selectedPrices[itemId] ?? 10;
           final bool isFocused = itemId == _focusedItem;
@@ -2707,9 +2783,14 @@ class _PurchaseStallDialog extends StatefulWidget {
 }
 
 class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
+  final RadioService _radioService = RadioService();
+
   String? _selectedItemId;
   int _purchaseQuantity = 1;
   bool _isSubmitting = false;
+
+  final Map<String, CraftedArtifact> _artifactByInventoryKey = {};
+  final Set<String> _artifactLookupAttempted = <String>{};
 
   Timer? _kickTimer;
   DateTime? _expiresAt;
@@ -2756,7 +2837,45 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
   @override
   void dispose() {
     _kickTimer?.cancel(); // 🌟 記得釋放資源
+    unawaited(_radioService.disposeStudioAudio());
     super.dispose();
+  }
+
+  Future<void> _ensureArtifactNames(Iterable<String> inventoryKeys) async {
+    final targets = inventoryKeys
+        .where((key) => key.startsWith(CollectableRef.inventoryPrefix))
+        .where((key) => !_artifactLookupAttempted.contains(key))
+        .toList(growable: false);
+
+    if (targets.isEmpty) return;
+
+    _artifactLookupAttempted.addAll(targets);
+
+    try {
+      final loaded = await _loadMarketArtifacts(_radioService, targets);
+      if (!mounted || loaded.isEmpty) return;
+      setState(() {
+        _artifactByInventoryKey.addAll(loaded);
+      });
+    } catch (e) {
+      debugPrint('[Marketplace] buyer artifact lookup failed: $e');
+    }
+  }
+
+  Future<void> _showVinylInfo(String itemId) async {
+    final ref = CollectableRef.parse(itemId);
+    if (!ref.isArtifactBacked || ref.craftType != 'vinyl') return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _MarketVinylInfoDialog(
+        inventoryKey: itemId,
+        radioService: _radioService,
+        initialArtifact: _artifactByInventoryKey[itemId],
+      ),
+    );
+
+    await _radioService.stopMusicPlayback(stopVoices: true);
   }
 
   void _selectItem(String itemId, int currentStock) {
@@ -2973,6 +3092,8 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
               }
 
               final itemsMap = Map<String, dynamic>.from(rawItems);
+              unawaited(_ensureArtifactNames(itemsMap.keys));
+
               final currentUserId = AppData.stationUser?.uid;
               final isMyStall = sellerId == currentUserId;
 
@@ -3076,7 +3197,7 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
         final stock = (itemData['stock'] as num?)?.toInt() ?? 0;
         final price = (itemData['price'] as num?)?.toInt() ?? 0;
 
-        final itemDef = InventoryDictionary.get(itemId);
+        final itemDef = _marketDisplayDef(itemId, _artifactByInventoryKey);
         final bool isSelected = _selectedItemId == itemId;
         final bool isOutOfStock = stock <= 0;
 
@@ -3164,7 +3285,25 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  if (_isVinylCollectable(itemId)) ...[
+                    SizedBox(
+                      width: 34,
+                      height: 34,
+                      child: IconButton(
+                        tooltip: '製品資訊',
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _showVinylInfo(itemId),
+                        icon: const Icon(
+                          Icons.info_outline_rounded,
+                          color: AppColors.primaryBlue,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ] else
+                    const SizedBox(width: 8),
                   Container(
                     constraints: const BoxConstraints(minWidth: 62),
                     padding: const EdgeInsets.symmetric(
@@ -3243,7 +3382,10 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     }
 
     final totalCost = _purchaseQuantity * unitPrice;
-    final itemDef = InventoryDictionary.get(_selectedItemId!);
+    final itemDef = _marketDisplayDef(
+      _selectedItemId!,
+      _artifactByInventoryKey,
+    );
 
     return Container(
       width: double.infinity,
@@ -3304,6 +3446,316 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _MarketVinylInfoDialog extends StatefulWidget {
+  final String inventoryKey;
+  final RadioService radioService;
+  final CraftedArtifact? initialArtifact;
+
+  const _MarketVinylInfoDialog({
+    required this.inventoryKey,
+    required this.radioService,
+    this.initialArtifact,
+  });
+
+  @override
+  State<_MarketVinylInfoDialog> createState() => _MarketVinylInfoDialogState();
+}
+
+class _MarketVinylInfoDialogState extends State<_MarketVinylInfoDialog> {
+  CraftedArtifact? _artifact;
+  bool _isLoading = true;
+  bool _isPlaying = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _artifact = widget.initialArtifact;
+    if (_artifact != null) {
+      _isLoading = false;
+    } else {
+      _loadArtifact();
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(widget.radioService.stopMusicPlayback(stopVoices: true));
+    super.dispose();
+  }
+
+  Future<void> _loadArtifact() async {
+    final ref = CollectableRef.parse(widget.inventoryKey);
+    if (!ref.isArtifactBacked || ref.artifactId == null) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = '找不到這張黑膠的製品 ID。';
+      });
+      return;
+    }
+
+    try {
+      final artifact = await widget.radioService.getArtifact(ref.artifactId!);
+      if (!mounted) return;
+      setState(() {
+        _artifact = artifact;
+        _isLoading = false;
+        _error = artifact == null ? '目前無法取得這張黑膠的製品資料。' : null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = '讀取製品資料失敗：$e';
+      });
+    }
+  }
+
+  Future<void> _togglePreview() async {
+    final artifact = _artifact;
+    if (artifact == null) return;
+
+    if (_isPlaying) {
+      await widget.radioService.stopMusicPlayback(stopVoices: true);
+      if (mounted) setState(() => _isPlaying = false);
+      return;
+    }
+
+    setState(() => _isPlaying = true);
+
+    try {
+      await widget.radioService.playMusicData(
+        artifact.craftData,
+        onCompleted: () {
+          if (mounted) {
+            setState(() => _isPlaying = false);
+          }
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isPlaying = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('試聽失敗：$e'),
+            backgroundColor: AppColors.cardBackground,
+          ),
+        );
+    }
+  }
+
+  String _dateText(DateTime value) {
+    final local = value.toLocal();
+    return '${local.year.toString().padLeft(4, '0')}.'
+        '${local.month.toString().padLeft(2, '0')}.'
+        '${local.day.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final artifact = _artifact;
+    final vinylImage = InventoryDictionary.get(
+      _marketVinylBaseItemId,
+    ).imagePath;
+
+    return AlertDialog(
+      backgroundColor: AppColors.cardBackground,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: AppColors.primaryBlue.withOpacity(0.35)),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(18, 16, 8, 0),
+      contentPadding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      title: Row(
+        children: [
+          const Icon(
+            Icons.album_rounded,
+            color: AppColors.primaryBlue,
+            size: 22,
+          ),
+          const SizedBox(width: 9),
+          const Expanded(
+            child: Text(
+              '黑膠唱片資訊',
+              style: TextStyle(
+                color: AppColors.titleText,
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(
+              Icons.close_rounded,
+              color: AppColors.bodyText,
+              size: 20,
+            ),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 390),
+        child: _isLoading
+            ? const SizedBox(
+                height: 180,
+                child: Center(
+                  child: CircularProgressIndicator(
+                    color: AppColors.primaryBlue,
+                    strokeWidth: 2,
+                  ),
+                ),
+              )
+            : _error != null
+            ? SizedBox(
+                height: 150,
+                child: _MarketEmptyState(
+                  icon: Icons.cloud_off_rounded,
+                  title: '製品資料無法讀取',
+                  message: _error!,
+                ),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 82,
+                        height: 82,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.backgroundDark.withOpacity(0.7),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: AppColors.primaryBlue.withOpacity(0.25),
+                          ),
+                        ),
+                        child: vinylImage.isNotEmpty
+                            ? Image.asset(
+                                vinylImage,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Icon(
+                                  Icons.album_rounded,
+                                  color: AppColors.primaryBlue,
+                                  size: 42,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.album_rounded,
+                                color: AppColors.primaryBlue,
+                                size: 42,
+                              ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              artifact!.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.titleText,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _MarketArtifactMetaRow(
+                              label: '製作者',
+                              value: artifact.creatorName,
+                            ),
+                            _MarketArtifactMetaRow(
+                              label: '製作站點',
+                              value: artifact.stationName.isNotEmpty
+                                  ? artifact.stationName
+                                  : artifact.stationId,
+                            ),
+                            _MarketArtifactMetaRow(
+                              label: '製作日期',
+                              value: _dateText(artifact.createdAt),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _togglePreview,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryBlue,
+                        side: BorderSide(
+                          color: AppColors.primaryBlue.withOpacity(0.65),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      icon: Icon(
+                        _isPlaying
+                            ? Icons.stop_rounded
+                            : Icons.play_arrow_rounded,
+                      ),
+                      label: Text(_isPlaying ? '停止試聽' : '試聽'),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _MarketArtifactMetaRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _MarketArtifactMetaRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 58,
+            child: Text(
+              '$label：',
+              style: TextStyle(
+                color: AppColors.bodyText.withOpacity(0.7),
+                fontSize: 11,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '未知' : value,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -187,6 +187,28 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/items/charm.png',
       description: '未能召來神靈時留下的溫和祝福',
     ),
+
+    '[item]xylophone': InventoryItemDef(
+      id: '[item]xylophone',
+      nameZh: '木琴',
+      nameEn: 'Xylophone',
+      imagePath: 'assets/img/collections/items/xylophone.png',
+      description: '一組保存良好的簡易木琴。可以在站點電台的錄音室演奏它，將自己的演奏記錄進黑膠。',
+    ),
+    '[item]mini_vinyl': InventoryItemDef(
+      id: '[item]mini_vinyl',
+      nameZh: '迷你黑膠',
+      nameEn: 'Mini Vinyl',
+      imagePath: 'assets/img/collections/items/mini_vinyl.png',
+      description: '尚未刻錄內容的小型黑膠唱片。完成一次錄音室創作後會消耗一張，並轉化為獨一無二的唱片收藏。',
+    ),
+    '[item]old_world_gramophone': InventoryItemDef(
+      id: '[item]old_world_gramophone',
+      nameZh: '舊時代唱片機',
+      nameEn: 'Old World Gramophone',
+      imagePath: 'assets/img/collections/items/old_world_gramophone.png',
+      description: '一台保存至今仍能運作的復古大喇叭唱片機。可放入玩家壓製的黑膠唱片，讓唱臂落針並播放其中記錄的音樂。',
+    ),
     '[item]guardian_token_konohanasakuya_hime': InventoryItemDef(
       id: '[item]guardian_token_konohanasakuya_hime',
       nameZh: '神櫻御守',

@@ -9,7 +9,6 @@ import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 
 import 'package:near/widgets/station/coffee_shop_widget.dart';
 import 'package:near/widgets/station/gathering_field_widget.dart';
 import 'package:near/widgets/station/mail_sender_widget.dart';
-import 'package:near/widgets/station/radio_widget.dart';
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
 import '../services/achievement_service.dart';
@@ -23,6 +22,7 @@ import '../widgets/station/mascot_widget.dart';
 import '../widgets/station/mirage_note_widget.dart';
 import '../widgets/station/pixel_canvas_widget.dart';
 import '../widgets/report_dialog.dart';
+import '../widgets/station/radio_widget.dart';
 import '../widgets/station/station_house_widget.dart';
 import '../materials/avatar_info.dart';
 import '../materials/guardian_info.dart';
@@ -793,7 +793,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     ),
                     _buildToolItem(
                       icon: Icons.radio,
-                      label: '收音機',
+                      label: '電台',
                       mode: StationViewMode.radio,
                       isActive: _currentView == StationViewMode.radio,
                     ),

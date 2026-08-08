@@ -11,6 +11,8 @@ import '../../services/station/radio_service.dart';
 import '../../materials/app_data.dart';
 import '../../services/avatar_service.dart';
 import '../../materials/avatar_info.dart';
+import '../../materials/app_colors.dart';
+import 'studio_widget.dart';
 
 class RadioWidget extends StatefulWidget {
   final String stationId;
@@ -18,10 +20,189 @@ class RadioWidget extends StatefulWidget {
   const RadioWidget({super.key, required this.stationId});
 
   @override
-  State<RadioWidget> createState() => _RadioWidgetState();
+  State<RadioWidget> createState() => _RadioWidgetModeState();
 }
 
-class _RadioWidgetState extends State<RadioWidget>
+class _RadioWidgetModeState extends State<RadioWidget> {
+  int _selectedMode = 0;
+
+  late final RadioService _studioService;
+  Map<String, dynamic> _studioInventory = <String, dynamic>{};
+  bool _studioInventoryLoading = true;
+  String? _studioInventoryError;
+
+  @override
+  void initState() {
+    super.initState();
+    _studioService = RadioService(stationId: widget.stationId);
+    _loadStudioInventoryOnce();
+  }
+
+  Future<void> _loadStudioInventoryOnce() async {
+    final user = AppData.stationUser;
+    if (user == null) {
+      if (!mounted) return;
+      setState(() {
+        _studioInventoryLoading = false;
+        _studioInventoryError = '使用者尚未登入。';
+      });
+      return;
+    }
+
+    try {
+      final inventory = await _studioService.loadUserInventory(user.uid);
+      if (!mounted) return;
+      setState(() {
+        _studioInventory = inventory;
+        _studioInventoryLoading = false;
+        _studioInventoryError = null;
+      });
+    } catch (e) {
+      debugPrint('[RadioWidget] initial inventory load failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _studioInventoryLoading = false;
+        _studioInventoryError = '無法讀取背包資料，請稍後重新進入站點。';
+      });
+    }
+  }
+
+  void _updateStudioInventory(Map<String, dynamic> inventory) {
+    if (!mounted) return;
+    setState(() {
+      _studioInventory = Map<String, dynamic>.from(inventory);
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_studioService.disposeStudioAudio());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: AppColors.cardBackground,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white10),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _RadioModeButton(
+                    selected: _selectedMode == 0,
+                    icon: Icons.radio_rounded,
+                    label: '收音機',
+                    onTap: () => setState(() => _selectedMode = 0),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _RadioModeButton(
+                    selected: _selectedMode == 1,
+                    icon: Icons.graphic_eq_rounded,
+                    label: '錄音室',
+                    onTap: () => setState(() => _selectedMode = 1),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        Expanded(
+          child: IndexedStack(
+            index: _selectedMode,
+            sizing: StackFit.expand,
+            children: [
+              ColoredBox(
+                color: const Color(0xFF2C2C2C),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: _OriginalRadioWidget(stationId: widget.stationId),
+                ),
+              ),
+              StudioWidget(
+                stationId: widget.stationId,
+                radioService: _studioService,
+                inventory: _studioInventory,
+                inventoryLoading: _studioInventoryLoading,
+                inventoryError: _studioInventoryError,
+                onInventoryChanged: _updateStudioInventory,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RadioModeButton extends StatelessWidget {
+  final bool selected;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _RadioModeButton({
+    required this.selected,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? AppColors.primaryBlue : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 17,
+              color: selected ? AppColors.backgroundDark : AppColors.bodyText,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected
+                    ? AppColors.backgroundDark
+                    : AppColors.titleText,
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OriginalRadioWidget extends StatefulWidget {
+  final String stationId;
+
+  const _OriginalRadioWidget({super.key, required this.stationId});
+
+  @override
+  State<_OriginalRadioWidget> createState() => _OriginalRadioWidgetState();
+}
+
+class _OriginalRadioWidgetState extends State<_OriginalRadioWidget>
     with TickerProviderStateMixin {
   late RadioService _radioService;
 
@@ -370,7 +551,7 @@ class _RadioWidgetState extends State<RadioWidget>
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 420, // 🌟 稍微把高度拉高到 420，騰出放文字的空間
+      height: MediaQuery.sizeOf(context).height, // 由整個手機高度決定；父層會約束為目前可用的剩餘高度
       padding: const EdgeInsets.all(24.0),
       decoration: const BoxDecoration(
         color: Color(0xFF2C2C2C),
