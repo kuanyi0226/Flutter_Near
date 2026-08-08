@@ -14,12 +14,18 @@ import '../../widgets/bgm_player.dart';
 
 const Color _antiqueGold = Color(0xFFD4AF37);
 
-const String _marketVinylBaseItemId = '[item]mini_vinyl';
-
 bool _isVinylCollectable(String itemId) {
   final ref = CollectableRef.parse(itemId);
   return ref.isArtifactBacked && ref.craftType == 'vinyl';
 }
+
+bool _isBrewCollectable(String itemId) {
+  final ref = CollectableRef.parse(itemId);
+  return ref.isArtifactBacked && ref.craftType == 'brew';
+}
+
+bool _hasMarketArtifactInfo(String itemId) =>
+    _isVinylCollectable(itemId) || _isBrewCollectable(itemId);
 
 InventoryItemDef _marketDisplayDef(
   String itemId,
@@ -34,8 +40,16 @@ InventoryItemDef _marketDisplayDef(
 
   String imagePath = '';
   if (ref.craftType == 'vinyl') {
-    imagePath = InventoryDictionary.get(_marketVinylBaseItemId).imagePath;
+    imagePath = InventoryDictionary.get('[item]mini_vinyl').imagePath;
+  } else if (ref.craftType == 'brew') {
+    imagePath = 'assets/img/collections/collectable/wine_bottle.png';
   }
+
+  final craftLabel = switch (artifact?.craftType ?? ref.craftType) {
+    'vinyl' => '黑膠唱片',
+    'brew' => '釀造酒',
+    _ => '製品',
+  };
 
   return InventoryItemDef(
     id: itemId,
@@ -44,7 +58,7 @@ InventoryItemDef _marketDisplayDef(
     imagePath: imagePath,
     description: artifact == null
         ? '正在讀取製品資料。'
-        : '由 ${artifact.creatorName} 製作的${artifact.craftType == 'vinyl' ? '黑膠唱片' : '製品'}。',
+        : '由 ${artifact.creatorName} 製作的$craftLabel。',
   );
 }
 
@@ -2878,6 +2892,30 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     await _radioService.stopMusicPlayback(stopVoices: true);
   }
 
+  Future<void> _showBrewInfo(String itemId) async {
+    final ref = CollectableRef.parse(itemId);
+    if (!ref.isArtifactBacked || ref.craftType != 'brew') return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _MarketBrewInfoDialog(
+        inventoryKey: itemId,
+        radioService: _radioService,
+        initialArtifact: _artifactByInventoryKey[itemId],
+      ),
+    );
+  }
+
+  Future<void> _showCollectableInfo(String itemId) async {
+    if (_isVinylCollectable(itemId)) {
+      await _showVinylInfo(itemId);
+      return;
+    }
+    if (_isBrewCollectable(itemId)) {
+      await _showBrewInfo(itemId);
+    }
+  }
+
   void _selectItem(String itemId, int currentStock) {
     if (currentStock <= 0) return;
     setState(() {
@@ -3285,7 +3323,7 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                       ],
                     ),
                   ),
-                  if (_isVinylCollectable(itemId)) ...[
+                  if (_hasMarketArtifactInfo(itemId)) ...[
                     SizedBox(
                       width: 34,
                       height: 34,
@@ -3293,7 +3331,7 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                         tooltip: '製品資訊',
                         padding: EdgeInsets.zero,
                         visualDensity: VisualDensity.compact,
-                        onPressed: () => _showVinylInfo(itemId),
+                        onPressed: () => _showCollectableInfo(itemId),
                         icon: const Icon(
                           Icons.info_outline_rounded,
                           color: AppColors.primaryBlue,
@@ -3562,9 +3600,8 @@ class _MarketVinylInfoDialogState extends State<_MarketVinylInfoDialog> {
   @override
   Widget build(BuildContext context) {
     final artifact = _artifact;
-    final vinylImage = InventoryDictionary.get(
-      _marketVinylBaseItemId,
-    ).imagePath;
+    final vinylImage = InventoryDictionary.get('[item]mini_vinyl').imagePath;
+    final brewImage = 'assets/img/collections/collectable/wine_bottle.png';
 
     return AlertDialog(
       backgroundColor: AppColors.cardBackground,
@@ -3714,6 +3751,353 @@ class _MarketVinylInfoDialogState extends State<_MarketVinylInfoDialog> {
                     ),
                   ),
                 ],
+              ),
+      ),
+    );
+  }
+}
+
+class _MarketBrewInfoDialog extends StatefulWidget {
+  final String inventoryKey;
+  final RadioService radioService;
+  final CraftedArtifact? initialArtifact;
+
+  const _MarketBrewInfoDialog({
+    required this.inventoryKey,
+    required this.radioService,
+    this.initialArtifact,
+  });
+
+  @override
+  State<_MarketBrewInfoDialog> createState() => _MarketBrewInfoDialogState();
+}
+
+class _MarketBrewInfoDialogState extends State<_MarketBrewInfoDialog> {
+  CraftedArtifact? _artifact;
+  bool _isLoading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _artifact = widget.initialArtifact;
+    if (_artifact != null) {
+      _isLoading = false;
+    } else {
+      _loadArtifact();
+    }
+  }
+
+  Future<void> _loadArtifact() async {
+    final ref = CollectableRef.parse(widget.inventoryKey);
+    if (!ref.isArtifactBacked ||
+        ref.craftType != 'brew' ||
+        ref.artifactId == null) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = '找不到這支酒的製品 ID。';
+      });
+      return;
+    }
+
+    try {
+      final artifact = await widget.radioService.getArtifact(ref.artifactId!);
+      if (!mounted) return;
+      setState(() {
+        _artifact = artifact;
+        _isLoading = false;
+        _error = artifact == null ? '目前無法取得這支酒的製品資料。' : null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = '讀取製品資料失敗：$e';
+      });
+    }
+  }
+
+  String _dateText(DateTime value) {
+    final local = value.toLocal();
+    return '${local.year.toString().padLeft(4, '0')}.'
+        '${local.month.toString().padLeft(2, '0')}.'
+        '${local.day.toString().padLeft(2, '0')}';
+  }
+
+  String _sealedAgeText(DateTime createdAt) {
+    final days = DateTime.now().difference(createdAt).inDays.clamp(0, 1 << 30);
+    if (days < 365) return '$days 日';
+    final years = days ~/ 365;
+    final remainingDays = days % 365;
+    return '$years年$remainingDays日';
+  }
+
+  int _intData(CraftedArtifact artifact, String key) {
+    final value = artifact.craftData[key];
+    return value is num ? value.toInt() : 0;
+  }
+
+  String _dominantName(CraftedArtifact artifact) {
+    return switch (artifact.craftData['dominantAttribute']?.toString()) {
+      'sweetness' => '甜',
+      'aroma' => '香',
+      'acidity' => '酸',
+      'body' => '醇',
+      'tannin' => '澀',
+      _ => '未知',
+    };
+  }
+
+  Color? _wineColor(CraftedArtifact artifact) {
+    final raw = artifact.craftData['colorHex']?.toString().trim() ?? '';
+    if (raw.isEmpty) return null;
+
+    var hex = raw.toUpperCase();
+    if (hex.startsWith('#')) {
+      hex = hex.substring(1);
+    } else if (hex.startsWith('0X')) {
+      hex = hex.substring(2);
+    }
+
+    if (hex.length == 6) hex = 'FF$hex';
+    if (hex.length != 8) return null;
+
+    final value = int.tryParse(hex, radix: 16);
+    return value == null ? null : Color(value);
+  }
+
+  String _wineColorHex(CraftedArtifact artifact) {
+    final raw = artifact.craftData['colorHex']?.toString().trim();
+    if (raw == null || raw.isEmpty) return '未知';
+    return raw.toUpperCase();
+  }
+
+  Widget _attributeChip(String label, int value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.backgroundDark.withOpacity(0.64),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppColors.primaryBlue.withOpacity(0.22)),
+      ),
+      child: Text(
+        '$label $value',
+        style: const TextStyle(
+          color: AppColors.titleText,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          fontFamily: 'monospace',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final artifact = _artifact;
+    final wineColor = artifact == null ? null : _wineColor(artifact);
+    const brewImage = 'assets/img/collections/collectable/wine_bottle.png';
+
+    return AlertDialog(
+      backgroundColor: AppColors.cardBackground,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: AppColors.primaryBlue.withOpacity(0.35)),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(18, 16, 8, 0),
+      contentPadding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      title: Row(
+        children: [
+          const Icon(
+            Icons.wine_bar_rounded,
+            color: AppColors.primaryBlue,
+            size: 22,
+          ),
+          const SizedBox(width: 9),
+          const Expanded(
+            child: Text(
+              '釀造酒資訊',
+              style: TextStyle(
+                color: AppColors.titleText,
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(
+              Icons.close_rounded,
+              color: AppColors.bodyText,
+              size: 20,
+            ),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 390),
+        child: _isLoading
+            ? const SizedBox(
+                height: 220,
+                child: Center(
+                  child: CircularProgressIndicator(
+                    color: AppColors.primaryBlue,
+                    strokeWidth: 2,
+                  ),
+                ),
+              )
+            : _error != null
+            ? SizedBox(
+                height: 150,
+                child: _MarketEmptyState(
+                  icon: Icons.cloud_off_rounded,
+                  title: '製品資料無法讀取',
+                  message: _error!,
+                ),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 82,
+                          height: 82,
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: AppColors.backgroundDark.withOpacity(0.7),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: (wineColor ?? AppColors.primaryBlue)
+                                  .withOpacity(0.42),
+                            ),
+                          ),
+                          child: Image.asset(
+                            brewImage,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.wine_bar_rounded,
+                              color: AppColors.primaryBlue,
+                              size: 42,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                artifact!.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.titleText,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              _MarketArtifactMetaRow(
+                                label: '釀造者',
+                                value: artifact.creatorName,
+                              ),
+                              _MarketArtifactMetaRow(
+                                label: '釀造站點',
+                                value: artifact.stationName.isNotEmpty
+                                    ? artifact.stationName
+                                    : artifact.stationId,
+                              ),
+                              _MarketArtifactMetaRow(
+                                label: '釀造日期',
+                                value: _dateText(artifact.createdAt),
+                              ),
+                              _MarketArtifactMetaRow(
+                                label: '封存時間',
+                                value: _sealedAgeText(artifact.createdAt),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 15),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.backgroundDark.withOpacity(0.52),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppColors.primaryBlue.withOpacity(0.2),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '酒液資料',
+                            style: TextStyle(
+                              color: AppColors.titleText,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Container(
+                                width: 24,
+                                height: 24,
+                                decoration: BoxDecoration(
+                                  color:
+                                      wineColor ??
+                                      AppColors.bodyText.withOpacity(0.24),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withOpacity(0.24),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: 5),
+                          _MarketArtifactMetaRow(
+                            label: '濃烈度',
+                            value: '${_intData(artifact, 'intensity')}',
+                          ),
+                          _MarketArtifactMetaRow(
+                            label: '釀造時間',
+                            value: '${_intData(artifact, 'brewHours')} 小時',
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 7,
+                            children: [
+                              _attributeChip(
+                                '甜',
+                                _intData(artifact, 'sweetness'),
+                              ),
+                              _attributeChip('香', _intData(artifact, 'aroma')),
+                              _attributeChip(
+                                '酸',
+                                _intData(artifact, 'acidity'),
+                              ),
+                              _attributeChip('醇', _intData(artifact, 'body')),
+                              _attributeChip('澀', _intData(artifact, 'tannin')),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
       ),
     );
