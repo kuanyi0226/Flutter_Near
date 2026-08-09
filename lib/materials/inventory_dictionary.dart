@@ -195,6 +195,13 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/items/xylophone.png',
       description: '一組保存良好的簡易木琴。可以在站點電台的錄音室演奏它，將自己的演奏記錄進黑膠。',
     ),
+    '[item]grand_piano': InventoryItemDef(
+      id: '[item]grand_piano',
+      nameZh: '鋼琴',
+      nameEn: 'Grand Piano',
+      imagePath: 'assets/img/collections/items/grand_piano.png',
+      description: '一架保存完整的三角鋼琴。可以在站點電台的錄音室演奏它，將自己的演奏記錄進黑膠。',
+    ),
     '[item]mini_vinyl': InventoryItemDef(
       id: '[item]mini_vinyl',
       nameZh: '迷你黑膠',

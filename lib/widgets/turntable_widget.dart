@@ -7,6 +7,7 @@ import '../../classes/artifact.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../services/station/radio_service.dart';
+import 'studio_instrument_download_dialog.dart';
 
 /// 復古大喇叭唱片機。
 ///
@@ -147,14 +148,26 @@ class _TurntableWidgetState extends State<TurntableWidget>
       if (!mounted) return;
 
       const startDelay = Duration(milliseconds: 120);
-      await widget.radioService.playMusicData(
+      final started = await widget.radioService.playMusicData(
         artifact.craftData,
         startDelay: startDelay,
+        confirmInstrumentDownload: (instruments) =>
+            showStudioInstrumentDownloadDialog(context, instruments),
         onCompleted: () {
           if (!mounted) return;
           unawaited(_handlePlaybackCompleted());
         },
       );
+
+      if (!started) {
+        await _armController.reverse();
+        if (!mounted) return;
+        setState(() {
+          _buffering = false;
+          _isPlaying = false;
+        });
+        return;
+      }
 
       if (!mounted) return;
       _recordRotationController.repeat();

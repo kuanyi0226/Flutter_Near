@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -34,7 +35,12 @@ class StudioNoteDefinition {
 class StudioInstrumentDefinition {
   final String id;
   final String inventoryKey;
+
+  /// 保留既有 public API；新共用 pool 以 [maxPolyphony] 控制總 player 數。
   final int voicesPerNote;
+  final int maxPolyphony;
+  final bool supportsHold;
+  final int releaseFadeDurationMs;
   final List<InstrumentFileSpec> files;
   final List<StudioNoteDefinition> notes;
 
@@ -44,6 +50,9 @@ class StudioInstrumentDefinition {
     required this.files,
     required this.notes,
     this.voicesPerNote = 4,
+    this.maxPolyphony = 16,
+    this.supportsHold = false,
+    this.releaseFadeDurationMs = 90,
   });
 
   /// 顯示名稱統一以 InventoryDictionary 為唯一來源，避免錄音室另外寫死名稱。
@@ -53,33 +62,49 @@ class StudioInstrumentDefinition {
 
 /// 黑膠內的一個音符事件。
 class StudioNoteEvent {
+  /// schema v2 會把 instrumentId 同時保留在 event，舊資料則由 track 補入。
+  final String instrumentId;
   final String note;
   final int midi;
   final int atMs;
+  final int durationMs;
   final double velocity;
 
   const StudioNoteEvent({
+    this.instrumentId = '',
     required this.note,
     required this.midi,
     required this.atMs,
+    this.durationMs = 0,
     required this.velocity,
   });
 
-  factory StudioNoteEvent.fromMap(Map<String, dynamic> map) {
+  factory StudioNoteEvent.fromMap(
+    Map<String, dynamic> map, {
+    String fallbackInstrumentId = '',
+  }) {
     return StudioNoteEvent(
+      instrumentId: (map['instrumentId'] ?? fallbackInstrumentId).toString(),
       note: (map['note'] ?? '').toString(),
       midi: (map['midi'] as num?)?.toInt() ?? 0,
       atMs: (map['atMs'] as num?)?.toInt() ?? 0,
+      durationMs: ((map['durationMs'] as num?)?.toInt() ?? 0)
+          .clamp(0, RadioService.vinylMaxDurationMs)
+          .toInt(),
       velocity: ((map['velocity'] as num?)?.toDouble() ?? 1.0)
           .clamp(0.0, 1.0)
           .toDouble(),
     );
   }
 
-  Map<String, dynamic> toMap() => <String, dynamic>{
+  Map<String, dynamic> toMap({
+    String fallbackInstrumentId = '',
+  }) => <String, dynamic>{
+    'instrumentId': instrumentId.isEmpty ? fallbackInstrumentId : instrumentId,
     'note': note,
     'midi': midi,
     'atMs': atMs,
+    'durationMs': durationMs,
     'velocity': velocity,
   };
 }
@@ -97,6 +122,7 @@ class StudioTrack {
   });
 
   factory StudioTrack.fromMap(Map<String, dynamic> map) {
+    final instrumentId = (map['instrumentId'] ?? '').toString();
     final rawEvents = map['events'];
     final events = rawEvents is List
         ? rawEvents
@@ -104,6 +130,7 @@ class StudioTrack {
               .map(
                 (event) => StudioNoteEvent.fromMap(
                   Map<String, dynamic>.from(event),
+                  fallbackInstrumentId: instrumentId,
                 ),
               )
               .where((event) => event.note.isNotEmpty)
@@ -112,7 +139,7 @@ class StudioTrack {
 
     return StudioTrack(
       id: (map['id'] ?? '').toString(),
-      instrumentId: (map['instrumentId'] ?? '').toString(),
+      instrumentId: instrumentId,
       events: events,
     );
   }
@@ -120,8 +147,39 @@ class StudioTrack {
   Map<String, dynamic> toMap() => <String, dynamic>{
     'id': id,
     'instrumentId': instrumentId,
-    'events': events.map((event) => event.toMap()).toList(growable: false),
+    'events': events
+        .map((event) => event.toMap(fallbackInstrumentId: instrumentId))
+        .toList(growable: false),
   };
+}
+
+/// 一次可被放開的樂器發聲；UI 只持有 token，不直接操作 AudioPlayer。
+class StudioNotePlayback {
+  final int voiceId;
+  final String instrumentId;
+  final String note;
+  final int maximumDurationMs;
+  final DateTime startedAt;
+
+  const StudioNotePlayback({
+    required this.voiceId,
+    required this.instrumentId,
+    required this.note,
+    required this.maximumDurationMs,
+    required this.startedAt,
+  });
+}
+
+class _StudioVoiceSlot {
+  final AudioPlayer player;
+  int voiceId = 0;
+  int generation = 0;
+  int allocationOrder = 0;
+  bool active = false;
+  double volume = 1.0;
+  Timer? completionTimer;
+
+  _StudioVoiceSlot(this.player);
 }
 
 class StudioInstrumentPrepareResult {
@@ -135,6 +193,9 @@ class StudioInstrumentPrepareResult {
     required this.alreadyReady,
   });
 }
+
+typedef StudioInstrumentDownloadConfirmation =
+    Future<bool> Function(List<StudioInstrumentDefinition> instruments);
 
 class VinylFinalizeResult {
   final CraftedArtifact artifact;
@@ -152,14 +213,51 @@ class VinylFinalizeResult {
 
 class RadioService {
   static const String xylophoneInventoryKey = '[item]xylophone';
+  static const String grandPianoInventoryKey = '[item]grand_piano';
   static const String miniVinylInventoryKey = '[item]mini_vinyl';
   static const int vinylMaxDurationMs = 30000;
+
+  static const List<String> _chromaticNoteNames = <String>[
+    'C',
+    'Cs',
+    'D',
+    'Ds',
+    'E',
+    'F',
+    'Fs',
+    'G',
+    'Gs',
+    'A',
+    'As',
+    'B',
+  ];
+
+  static String noteNameForMidi(int midi) {
+    final octave = midi ~/ 12 - 1;
+    return '${_chromaticNoteNames[midi % 12]}$octave';
+  }
+
+  static List<StudioNoteDefinition> _buildGrandPianoNotes() {
+    return List<StudioNoteDefinition>.generate(88, (index) {
+      final midi = index + 21;
+      final note = noteNameForMidi(midi);
+      return StudioNoteDefinition(note: note, solfege: note, midi: midi);
+    }, growable: false);
+  }
+
+  static List<InstrumentFileSpec> _buildGrandPianoFiles() {
+    return List<InstrumentFileSpec>.generate(88, (index) {
+      final note = noteNameForMidi(index + 21);
+      return InstrumentFileSpec(key: note, fileName: 'piano_$note.wav');
+    }, growable: false);
+  }
 
   static const StudioInstrumentDefinition xylophoneInstrument =
       StudioInstrumentDefinition(
         id: 'xylophone',
         inventoryKey: xylophoneInventoryKey,
         voicesPerNote: 4,
+        maxPolyphony: 32,
         files: <InstrumentFileSpec>[
           InstrumentFileSpec(key: 'C5', fileName: 'xylophone_C5.wav'),
           InstrumentFileSpec(key: 'D5', fileName: 'xylophone_D5.wav'),
@@ -182,6 +280,18 @@ class RadioService {
         ],
       );
 
+  static final StudioInstrumentDefinition grandPianoInstrument =
+      StudioInstrumentDefinition(
+        id: 'grand_piano',
+        inventoryKey: grandPianoInventoryKey,
+        voicesPerNote: 1,
+        maxPolyphony: 24,
+        supportsHold: true,
+        releaseFadeDurationMs: 90,
+        files: _buildGrandPianoFiles(),
+        notes: _buildGrandPianoNotes(),
+      );
+
   final String stationId;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseStorage _storage = FirebaseStorage.instance;
@@ -191,12 +301,14 @@ class RadioService {
   /// Studio audio runtime cache. 只活在目前這個 RadioWidget lifecycle。
   final Map<String, Map<String, String>> _samplePathsByInstrument =
       <String, Map<String, String>>{};
-  final Map<String, Map<String, List<AudioPlayer>>> _voicePoolsByInstrument =
-      <String, Map<String, List<AudioPlayer>>>{};
-  final Map<String, Map<String, int>> _voiceCursorByInstrument =
+  final Map<String, Map<String, int>> _sampleDurationMsByInstrument =
       <String, Map<String, int>>{};
+  final Map<String, List<_StudioVoiceSlot>> _voicePoolsByInstrument =
+      <String, List<_StudioVoiceSlot>>{};
   final Set<String> _readyInstrumentIds = <String>{};
   final Set<String> _preparingInstrumentIds = <String>{};
+  int _nextVoiceId = 1;
+  int _voiceAllocationOrder = 0;
 
   /// 共用音樂播放器排程。唱片機、聊天室與錄音室都使用同一份 music data。
   final List<Timer> _musicPlaybackTimers = <Timer>[];
@@ -358,10 +470,15 @@ class RadioService {
   String getInventoryItemNameEn(String inventoryKey) =>
       InventoryDictionary.get(inventoryKey).nameEn;
 
+  String getInventoryItemImagePath(String inventoryKey) =>
+      InventoryDictionary.get(inventoryKey).imagePath;
+
   StudioInstrumentDefinition getStudioInstrument(String instrumentId) {
     switch (instrumentId) {
       case 'xylophone':
         return xylophoneInstrument;
+      case 'grand_piano':
+        return grandPianoInstrument;
       default:
         throw ArgumentError('Unknown studio instrument: $instrumentId');
     }
@@ -416,8 +533,7 @@ class RadioService {
       await disposeStudioInstrument(instrumentId);
 
       final paths = <String, String>{};
-      final pools = <String, List<AudioPlayer>>{};
-      final cursors = <String, int>{};
+      final durations = <String, int>{};
 
       for (final note in definition.notes) {
         final path = filePaths[note.note];
@@ -425,17 +541,23 @@ class RadioService {
           throw StateError('缺少 ${note.note} 音檔');
         }
         paths[note.note] = path;
-        pools[note.note] = List<AudioPlayer>.generate(
-          definition.voicesPerNote,
-          (_) => AudioPlayer(),
-          growable: false,
-        );
-        cursors[note.note] = 0;
+        durations[note.note] = await _readWavDurationMs(path);
       }
 
+      final pool = await Future.wait(
+        List<Future<_StudioVoiceSlot>>.generate(definition.maxPolyphony, (
+          _,
+        ) async {
+          final player = AudioPlayer();
+          await player.setPlayerMode(PlayerMode.lowLatency);
+          await player.setReleaseMode(ReleaseMode.stop);
+          return _StudioVoiceSlot(player);
+        }, growable: false),
+      );
+
       _samplePathsByInstrument[instrumentId] = paths;
-      _voicePoolsByInstrument[instrumentId] = pools;
-      _voiceCursorByInstrument[instrumentId] = cursors;
+      _sampleDurationMsByInstrument[instrumentId] = durations;
+      _voicePoolsByInstrument[instrumentId] = pool;
       _readyInstrumentIds.add(instrumentId);
 
       return StudioInstrumentPrepareResult(
@@ -448,34 +570,200 @@ class RadioService {
     }
   }
 
-  Future<void> playStudioNote(
+  int getStudioNoteDurationMs(String instrumentId, String note) {
+    return _sampleDurationMsByInstrument[instrumentId]?[note] ?? 0;
+  }
+
+  Future<int> _readWavDurationMs(String path) async {
+    final file = File(path);
+    final handle = await file.open();
+    try {
+      final fileLength = await handle.length();
+      final header = await handle.read(12);
+      if (header.length != 12 ||
+          String.fromCharCodes(header.take(4)) != 'RIFF' ||
+          String.fromCharCodes(header.skip(8).take(4)) != 'WAVE') {
+        throw StateError('不是有效的 WAV：$path');
+      }
+
+      var byteRate = 0;
+      var dataBytes = 0;
+      var offset = 12;
+      while (offset + 8 <= fileLength && (byteRate == 0 || dataBytes == 0)) {
+        await handle.setPosition(offset);
+        final chunkHeader = await handle.read(8);
+        if (chunkHeader.length != 8) break;
+        final chunkId = String.fromCharCodes(chunkHeader.take(4));
+        final chunkSize = ByteData.sublistView(
+          Uint8List.fromList(chunkHeader),
+          4,
+          8,
+        ).getUint32(0, Endian.little);
+        final chunkDataOffset = offset + 8;
+
+        if (chunkId == 'fmt ' && chunkSize >= 12) {
+          await handle.setPosition(chunkDataOffset);
+          final formatData = await handle.read(min(chunkSize, 16));
+          if (formatData.length >= 12) {
+            byteRate = ByteData.sublistView(
+              Uint8List.fromList(formatData),
+              8,
+              12,
+            ).getUint32(0, Endian.little);
+          }
+        } else if (chunkId == 'data') {
+          dataBytes = chunkSize;
+        }
+
+        offset = chunkDataOffset + chunkSize + (chunkSize.isOdd ? 1 : 0);
+      }
+
+      if (byteRate <= 0 || dataBytes <= 0) {
+        throw StateError('WAV 缺少 fmt/data chunk：$path');
+      }
+      return max(1, (dataBytes * 1000 / byteRate).round());
+    } finally {
+      await handle.close();
+    }
+  }
+
+  Future<StudioNotePlayback?> startStudioNote(
     String instrumentId,
     String note, {
     double volume = 1.0,
   }) async {
     final path = _samplePathsByInstrument[instrumentId]?[note];
-    final pool = _voicePoolsByInstrument[instrumentId]?[note];
-    final cursorMap = _voiceCursorByInstrument[instrumentId];
-    if (path == null || pool == null || pool.isEmpty || cursorMap == null) {
-      return;
+    final maximumDurationMs = getStudioNoteDurationMs(instrumentId, note);
+    final pool = _voicePoolsByInstrument[instrumentId];
+    if (path == null ||
+        maximumDurationMs <= 0 ||
+        pool == null ||
+        pool.isEmpty) {
+      return null;
     }
 
-    final index = (cursorMap[note] ?? 0) % pool.length;
-    cursorMap[note] = (index + 1) % pool.length;
-    final player = pool[index];
+    var slot = pool.firstWhere(
+      (candidate) => !candidate.active,
+      orElse: () => pool.reduce(
+        (oldest, candidate) =>
+            candidate.allocationOrder < oldest.allocationOrder
+            ? candidate
+            : oldest,
+      ),
+    );
+
+    // 超過 polyphony 時才會回收最舊聲音；一般手機多點觸控不會走到這裡。
+    if (slot.active) {
+      slot.generation += 1;
+      slot.completionTimer?.cancel();
+      try {
+        await slot.player.setVolume(0);
+        await slot.player.stop();
+      } catch (_) {}
+    }
+
+    final voiceId = _nextVoiceId++;
+    final generation = ++slot.generation;
+    slot
+      ..voiceId = voiceId
+      ..allocationOrder = ++_voiceAllocationOrder
+      ..active = true
+      ..volume = volume.clamp(0.0, 1.0).toDouble();
 
     try {
-      await player.stop();
-      await player.play(
+      await slot.player.play(
         DeviceFileSource(path),
-        volume: volume.clamp(0.0, 1.0).toDouble(),
+        volume: slot.volume,
         mode: PlayerMode.lowLatency,
       );
+      final startedAt = DateTime.now();
+      slot.completionTimer = Timer(
+        Duration(milliseconds: maximumDurationMs),
+        () {
+          if (slot.generation != generation) return;
+          slot
+            ..active = false
+            ..completionTimer = null;
+        },
+      );
+      return StudioNotePlayback(
+        voiceId: voiceId,
+        instrumentId: instrumentId,
+        note: note,
+        maximumDurationMs: maximumDurationMs,
+        startedAt: startedAt,
+      );
     } catch (e) {
+      if (slot.generation == generation) {
+        slot
+          ..active = false
+          ..completionTimer = null;
+      }
       // 播放單一 sample 失敗不應中斷整個錄音 session。
       // ignore: avoid_print
       print('[RadioService] sample playback failed ($instrumentId/$note): $e');
+      return null;
     }
+  }
+
+  Future<int> releaseStudioNote(
+    StudioNotePlayback playback, {
+    Duration? fadeDuration,
+  }) async {
+    final heldMs = DateTime.now()
+        .difference(playback.startedAt)
+        .inMilliseconds
+        .clamp(0, playback.maximumDurationMs)
+        .toInt();
+    final pool = _voicePoolsByInstrument[playback.instrumentId];
+    if (pool == null) return heldMs;
+    _StudioVoiceSlot? slot;
+    for (final candidate in pool) {
+      if (candidate.voiceId == playback.voiceId) {
+        slot = candidate;
+        break;
+      }
+    }
+    if (slot == null || !slot.active) return heldMs;
+
+    final generation = slot.generation;
+    slot.completionTimer?.cancel();
+    slot.completionTimer = null;
+    final definition = getStudioInstrument(playback.instrumentId);
+    final fade =
+        fadeDuration ??
+        Duration(milliseconds: definition.releaseFadeDurationMs);
+    final steps = fade.inMilliseconds <= 0 ? 0 : 6;
+
+    try {
+      for (var step = 1; step <= steps; step++) {
+        await Future<void>.delayed(
+          Duration(milliseconds: max(1, fade.inMilliseconds ~/ steps)),
+        );
+        if (slot.generation != generation || !slot.active) return heldMs;
+        await slot.player.setVolume(slot.volume * (1 - step / steps));
+      }
+      if (slot.generation == generation && slot.active) {
+        await slot.player.stop();
+      }
+    } catch (_) {
+      // 放開單音失敗不應影響其他聲部或錄音資料。
+    } finally {
+      if (slot.generation == generation) {
+        slot
+          ..active = false
+          ..volume = 1.0;
+      }
+    }
+    return heldMs;
+  }
+
+  Future<void> playStudioNote(
+    String instrumentId,
+    String note, {
+    double volume = 1.0,
+  }) async {
+    await startStudioNote(instrumentId, note, volume: volume);
   }
 
   /// 將 Artifact.craftData / buildVinylCraftData() 產生的資料解析成 tracks。
@@ -503,27 +791,43 @@ class RadioService {
   ///   maxDurationMs,
   ///   recordedLengthMs,
   ///   instrumentIds,
-  ///   tracks: [{ instrumentId, events: [{ note, atMs, velocity, ... }] }]
+  ///   tracks: [{
+  ///     instrumentId,
+  ///     events: [{ instrumentId, note, atMs, durationMs, velocity }]
+  ///   }]
   /// }
   ///
   /// 此 function 會：
   /// 1. 解析所有 track。
   /// 2. Local-first 準備需要的樂器 sample；本機已有時不讀 Storage。
-  /// 3. 依 atMs 排程播放。
+  /// 3. 若缺檔，透過 [confirmInstrumentDownload] 由呼叫畫面取得同意。
+  /// 4. 依 atMs 排程播放，並可從 [startPositionMs] 開始。
   ///
   /// 同一個 RadioService 同時間只保留一個 music-data playback；再次呼叫會先
   /// 取消上一首的排程。手動敲擊單音仍可透過 [playStudioNote]。
-  Future<void> playMusicData(
+  /// 回傳 false 代表沒有可播放軌道，或使用者取消下載。
+  Future<bool> playMusicData(
     Map<String, dynamic> musicData, {
     Duration startDelay = const Duration(milliseconds: 70),
+    int startPositionMs = 0,
+    Set<String> mutedTrackIds = const <String>{},
+    Set<String> soloTrackIds = const <String>{},
+    StudioInstrumentDownloadConfirmation? confirmInstrumentDownload,
     void Function()? onCompleted,
   }) async {
     await stopMusicPlayback(stopVoices: true);
 
-    final tracks = parseMusicData(musicData);
+    final hasSoloTracks = soloTrackIds.isNotEmpty;
+    final tracks = parseMusicData(musicData)
+        .where(
+          (track) =>
+              !mutedTrackIds.contains(track.id) &&
+              (!hasSoloTracks || soloTrackIds.contains(track.id)),
+        )
+        .toList(growable: false);
     if (tracks.isEmpty) {
       onCompleted?.call();
-      return;
+      return false;
     }
 
     final instrumentIds = tracks
@@ -531,30 +835,93 @@ class RadioService {
         .where((id) => id.isNotEmpty)
         .toSet();
 
+    final missingInstruments = <StudioInstrumentDefinition>[];
+    for (final instrumentId in instrumentIds) {
+      if (_readyInstrumentIds.contains(instrumentId)) continue;
+      final definition = getStudioInstrument(instrumentId);
+      final existing = await _localDb.getExistingInstrumentFiles(
+        instrumentId: instrumentId,
+        files: definition.files,
+      );
+      if (existing == null) missingInstruments.add(definition);
+    }
+
+    if (missingInstruments.isNotEmpty) {
+      final confirmed = confirmInstrumentDownload == null
+          ? false
+          : await confirmInstrumentDownload(
+              List<StudioInstrumentDefinition>.unmodifiable(missingInstruments),
+            );
+      if (!confirmed) return false;
+    }
+
     // 先準備完整音源，確保真正開始計時後不會因下載造成各軌錯位。
     await Future.wait(
-      instrumentIds.map((instrumentId) => prepareStudioInstrument(instrumentId)),
+      instrumentIds.map(
+        (instrumentId) => prepareStudioInstrument(instrumentId),
+      ),
     );
 
     final generation = ++_musicPlaybackGeneration;
+    final playbackStartMs = startPositionMs
+        .clamp(0, vinylMaxDurationMs)
+        .toInt();
     var lastEventMs = 0;
 
     for (final track in tracks) {
       for (final event in track.events) {
         if (event.atMs < 0 || event.atMs > vinylMaxDurationMs) continue;
-        if (event.atMs > lastEventMs) lastEventMs = event.atMs;
+        final eventEndMs = min(
+          vinylMaxDurationMs,
+          event.atMs + max(0, event.durationMs),
+        ).toInt();
+        if (eventEndMs > lastEventMs) lastEventMs = eventEndMs;
+
+        final startsBeforePlayback = event.atMs < playbackStartMs;
+        final continuesPastPlayback =
+            event.durationMs > 0 && eventEndMs > playbackStartMs;
+        if (startsBeforePlayback && !continuesPastPlayback) continue;
+
+        final eventDelayMs = startsBeforePlayback
+            ? 0
+            : event.atMs - playbackStartMs;
 
         final timer = Timer(
-          startDelay + Duration(milliseconds: event.atMs),
-          () {
+          startDelay + Duration(milliseconds: eventDelayMs),
+          () async {
             if (generation != _musicPlaybackGeneration) return;
-            unawaited(
-              playStudioNote(
-                track.instrumentId,
-                event.note,
-                volume: event.velocity,
-              ),
+            final instrumentId = event.instrumentId.isEmpty
+                ? track.instrumentId
+                : event.instrumentId;
+            final playback = await startStudioNote(
+              instrumentId,
+              event.note,
+              volume: event.velocity,
             );
+            if (playback == null) return;
+            if (generation != _musicPlaybackGeneration) {
+              await releaseStudioNote(playback, fadeDuration: Duration.zero);
+              return;
+            }
+            if (event.durationMs <= 0) return;
+
+            final releaseAfterMs = min(
+              min(
+                startsBeforePlayback
+                    ? eventEndMs - playbackStartMs
+                    : event.durationMs,
+                playback.maximumDurationMs,
+              ),
+              vinylMaxDurationMs - max(event.atMs, playbackStartMs),
+            ).toInt();
+            final releaseTimer = Timer(
+              Duration(milliseconds: releaseAfterMs),
+              () {
+                if (generation != _musicPlaybackGeneration) return;
+                unawaited(releaseStudioNote(playback));
+              },
+            );
+            _musicPlaybackTimers.add(releaseTimer);
           },
         );
         _musicPlaybackTimers.add(timer);
@@ -563,12 +930,14 @@ class RadioService {
 
     final declaredLength =
         (musicData['recordedLengthMs'] as num?)?.toInt() ?? lastEventMs;
-    final completionAtMs = max(lastEventMs, declaredLength)
-        .clamp(0, vinylMaxDurationMs)
-        .toInt();
+    final completionAtMs = max(
+      lastEventMs,
+      declaredLength,
+    ).clamp(playbackStartMs, vinylMaxDurationMs).toInt();
 
     _musicPlaybackCompletionTimer = Timer(
-      startDelay + Duration(milliseconds: completionAtMs + 350),
+      startDelay +
+          Duration(milliseconds: completionAtMs - playbackStartMs + 350),
       () {
         if (generation != _musicPlaybackGeneration) return;
         _musicPlaybackTimers.clear();
@@ -576,6 +945,7 @@ class RadioService {
         onCompleted?.call();
       },
     );
+    return true;
   }
 
   /// 只停止由 [playMusicData] 建立的排程。
@@ -599,30 +969,33 @@ class RadioService {
   }
 
   Future<void> stopStudioAudio() async {
-    for (final pools in _voicePoolsByInstrument.values) {
-      for (final players in pools.values) {
-        for (final player in players) {
-          try {
-            await player.stop();
-          } catch (_) {}
-        }
+    for (final pool in _voicePoolsByInstrument.values) {
+      for (final slot in pool) {
+        slot.generation += 1;
+        slot.completionTimer?.cancel();
+        slot
+          ..completionTimer = null
+          ..active = false;
+        try {
+          await slot.player.stop();
+        } catch (_) {}
       }
     }
   }
 
   Future<void> disposeStudioInstrument(String instrumentId) async {
-    final pools = _voicePoolsByInstrument.remove(instrumentId);
+    final pool = _voicePoolsByInstrument.remove(instrumentId);
     _samplePathsByInstrument.remove(instrumentId);
-    _voiceCursorByInstrument.remove(instrumentId);
+    _sampleDurationMsByInstrument.remove(instrumentId);
     _readyInstrumentIds.remove(instrumentId);
 
-    if (pools == null) return;
-    for (final players in pools.values) {
-      for (final player in players) {
-        try {
-          await player.dispose();
-        } catch (_) {}
-      }
+    if (pool == null) return;
+    for (final slot in pool) {
+      slot.generation += 1;
+      slot.completionTimer?.cancel();
+      try {
+        await slot.player.dispose();
+      } catch (_) {}
     }
   }
 
@@ -638,18 +1011,22 @@ class RadioService {
   Map<String, dynamic> buildVinylCraftData(List<StudioTrack> tracks) {
     final eventCount = tracks.fold<int>(
       0,
-      (sum, track) => sum + track.events.length,
+      (total, track) => total + track.events.length,
     );
 
     var recordedLengthMs = 0;
     for (final track in tracks) {
       for (final event in track.events) {
-        if (event.atMs > recordedLengthMs) recordedLengthMs = event.atMs;
+        final eventEndMs = min(
+          vinylMaxDurationMs,
+          event.atMs + max(0, event.durationMs),
+        ).toInt();
+        if (eventEndMs > recordedLengthMs) recordedLengthMs = eventEndMs;
       }
     }
 
     return <String, dynamic>{
-      'schemaVersion': 1,
+      'schemaVersion': 2,
       'maxDurationMs': vinylMaxDurationMs,
       'recordedLengthMs': recordedLengthMs,
       'instrumentIds': tracks
@@ -718,7 +1095,9 @@ class RadioService {
       final miniVinylCount =
           (inventory[miniVinylInventoryKey] as num?)?.toInt() ?? 0;
       if (miniVinylCount <= 0) {
-        throw StateError('${getInventoryItemNameZh(miniVinylInventoryKey)}數量不足');
+        throw StateError(
+          '${getInventoryItemNameZh(miniVinylInventoryKey)}數量不足',
+        );
       }
 
       remainingMiniVinyl = miniVinylCount - 1;

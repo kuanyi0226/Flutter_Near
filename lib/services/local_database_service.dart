@@ -110,18 +110,29 @@ class LocalDatabaseService {
       }
     }
 
-    // 第一次載入時，8 個小型 sample 平行下載；之後全部命中本機，不再讀 Storage。
-    await Future.wait(
-      missing.map((entry) async {
-        await _downloadInstrumentFile(
-          instrumentId: instrumentId,
-          fileName: entry.spec.fileName,
-          target: entry.target,
-        );
-        completed += 1;
-        onProgress?.call(completed, files.length);
-      }),
-    );
+    // 以固定批次下載，避免 88 鍵樂器同時建立過多網路與檔案連線。
+    // 本機已有的檔案仍完全不碰 Storage。
+    const maxConcurrentDownloads = 4;
+    for (
+      var start = 0;
+      start < missing.length;
+      start += maxConcurrentDownloads
+    ) {
+      final end = (start + maxConcurrentDownloads)
+          .clamp(0, missing.length)
+          .toInt();
+      await Future.wait(
+        missing.sublist(start, end).map((entry) async {
+          await _downloadInstrumentFile(
+            instrumentId: instrumentId,
+            fileName: entry.spec.fileName,
+            target: entry.target,
+          );
+          completed += 1;
+          onProgress?.call(completed, files.length);
+        }),
+      );
+    }
 
     return result;
   }

@@ -11,6 +11,7 @@ import '../../services/station/radio_service.dart';
 import '../../classes/artifact.dart';
 import '../../materials/app_data.dart';
 import '../../widgets/bgm_player.dart';
+import '../../widgets/studio_instrument_download_dialog.dart';
 
 const Color _antiqueGold = Color(0xFFD4AF37);
 
@@ -3568,14 +3569,19 @@ class _MarketVinylInfoDialogState extends State<_MarketVinylInfoDialog> {
     setState(() => _isPlaying = true);
 
     try {
-      await widget.radioService.playMusicData(
+      final started = await widget.radioService.playMusicData(
         artifact.craftData,
+        confirmInstrumentDownload: (instruments) =>
+            showStudioInstrumentDownloadDialog(context, instruments),
         onCompleted: () {
           if (mounted) {
             setState(() => _isPlaying = false);
           }
         },
       );
+      if (!started && mounted) {
+        setState(() => _isPlaying = false);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _isPlaying = false);
