@@ -10,6 +10,7 @@ import '../../materials/guardian_info.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../limited_time_events/core/limited_time_event_manager.dart';
 import '../../limited_time_events/core/limited_time_event_reward.dart';
+import '../../services/achievement_service.dart';
 import '../regional_event_service.dart';
 import '../../widgets/bgm_player.dart';
 import 'civilization_echo_audio.dart';
@@ -497,6 +498,10 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
       var limitedTimeEventRewards = const LimitedTimeEventRewardSummary();
       final userId = AppData.stationUser?.uid ?? '';
       if (!result.alreadyClaimed && userId.isNotEmpty) {
+        AchievementService.trackProgress(
+          achievementId: 'civilization_echo_complete_count',
+          count: 1,
+        );
         limitedTimeEventRewards = await LimitedTimeEventManager.instance
             .grantRegionalEventCompletionRewards(userId);
       }

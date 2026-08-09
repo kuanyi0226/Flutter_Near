@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../classes/artifact.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
+import '../../services/achievement_service.dart';
 import '../../services/station/radio_service.dart';
 
 class _ActivePianoPress {
@@ -1045,6 +1046,10 @@ class _StudioWidgetState extends State<StudioWidget> {
       // 不重新讀 Firestore。
       // 直接使用 transaction 回傳結果更新 RadioWidget 的 inventory cache。
       widget.onInventoryChanged(result.updatedInventory);
+      AchievementService.trackProgress(
+        achievementId: 'vinyl_craft_count',
+        count: 1,
+      );
 
       if (!mounted) return;
 

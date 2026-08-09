@@ -117,7 +117,7 @@ class AchievementList {
       tiers: [
         AchievementTier(targetProgress: 5, rewardCoin: 50, rewardTitle: '地產大亨'),
         AchievementTier(
-          targetProgress: 20,
+          targetProgress: 50,
           rewardCoin: 100,
           rewardTitle: '比屋連甍',
         ),
@@ -140,7 +140,7 @@ class AchievementList {
           rewardTitle: '咖啡信使',
         ),
         AchievementTier(
-          targetProgress: 500,
+          targetProgress: 1000,
           rewardCoin: 100,
           rewardTitle: '相遇調飲師',
         ),
@@ -189,6 +189,90 @@ class AchievementList {
           targetProgress: 4000,
           rewardCoin: 200,
           rewardTitle: '微光加工大師',
+        ),
+      ],
+    ),
+    'market_earned_coin_count': AchievementConfig(
+      id: 'market_earned_coin_count',
+      title: '蒼穹商道',
+      descriptionPrefix: '透過交易所累計賺取 ',
+      descriptionSuffix: ' 枚站緣幣',
+      tiers: [
+        AchievementTier(
+          targetProgress: 1000,
+          rewardCoin: 25,
+          rewardTitle: '初入商道',
+        ),
+        AchievementTier(
+          targetProgress: 5000,
+          rewardCoin: 50,
+          rewardTitle: '蒼穹行商',
+        ),
+        AchievementTier(
+          targetProgress: 10000,
+          rewardCoin: 100,
+          rewardTitle: '萬國商旅',
+        ),
+      ],
+    ),
+    'vinyl_craft_count': AchievementConfig(
+      id: 'vinyl_craft_count',
+      title: '刻下餘音',
+      descriptionPrefix: '成功製作 ',
+      descriptionSuffix: ' 張黑膠唱片',
+      tiers: [
+        AchievementTier(targetProgress: 1, rewardCoin: 20, rewardTitle: '初次壓製'),
+        AchievementTier(
+          targetProgress: 10,
+          rewardCoin: 50,
+          rewardTitle: '留聲工匠',
+        ),
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 100,
+          rewardTitle: '舊世聲紋刻錄師',
+        ),
+      ],
+    ),
+    'regional_event_complete_count': AchievementConfig(
+      id: 'regional_event_complete_count',
+      title: '異常平息者',
+      descriptionPrefix: '完成並結算 ',
+      descriptionSuffix: ' 次區域異常事件',
+      tiers: [
+        AchievementTier(
+          targetProgress: 10,
+          rewardCoin: 25,
+          rewardTitle: '訊號回應者',
+        ),
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 50,
+          rewardTitle: '區域守望者',
+        ),
+        AchievementTier(
+          targetProgress: 50,
+          rewardCoin: 1000,
+          rewardTitle: '守望大將軍',
+        ),
+      ],
+    ),
+    'civilization_echo_complete_count': AchievementConfig(
+      id: 'civilization_echo_complete_count',
+      title: '文明回響',
+      descriptionPrefix: '完成並結算 ',
+      descriptionSuffix: ' 次文明回響事件',
+      tiers: [
+        AchievementTier(targetProgress: 5, rewardCoin: 25, rewardTitle: '初聞回響'),
+        AchievementTier(
+          targetProgress: 50,
+          rewardCoin: 50,
+          rewardTitle: '遺跡聆聽者',
+        ),
+        AchievementTier(
+          targetProgress: 500,
+          rewardCoin: 100,
+          rewardTitle: '文明重建者',
         ),
       ],
     ),

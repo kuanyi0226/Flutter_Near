@@ -4,6 +4,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
+import 'achievement_service.dart';
 
 /// 定義信件類型
 enum MailType { system, reward, coffeeThank, userMsg, marketReward }
@@ -284,6 +285,12 @@ class MailService {
 
     // 讓依賴 AppData 的頁面立即取得新的幣值。
     AppData.stationUser = user.copyWith(coin: newCoinBalance);
+    if (claimedCoins > 0) {
+      AchievementService.trackProgress(
+        achievementId: 'market_earned_coin_count',
+        count: claimedCoins,
+      );
+    }
 
     return MarketClaimResult(
       coins: claimedCoins,

@@ -6,6 +6,7 @@ import '../materials/app_data.dart';
 import '../materials/guardian_info.dart';
 import '../limited_time_events/core/limited_time_event_manager.dart';
 import '../limited_time_events/core/limited_time_event_reward.dart';
+import '../services/achievement_service.dart';
 import '../widgets/bgm_player.dart';
 import 'bastet_rat_disaster_game.dart';
 import 'regional_event_models.dart';
@@ -320,6 +321,10 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
       var limitedTimeEventRewards = const LimitedTimeEventRewardSummary();
       final userId = AppData.stationUser?.uid ?? '';
       if (!result.alreadyCompleted && userId.isNotEmpty) {
+        AchievementService.trackProgress(
+          achievementId: 'regional_event_complete_count',
+          count: 1,
+        );
         limitedTimeEventRewards = await LimitedTimeEventManager.instance
             .grantRegionalEventCompletionRewards(userId);
       }
