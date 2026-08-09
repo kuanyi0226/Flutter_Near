@@ -6,8 +6,24 @@ import 'package:near/screens/drawer/terms_privacy_page.dart';
 
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
-import '../../services/auth_service.dart';
-import 'about_near_page.dart'; // 用於更新本地金幣快取
+import '../../materials/inventory_dictionary.dart';
+import 'about_near_page.dart';
+
+class RedeemClaimResult {
+  final int coins;
+  final int oldWorldGold;
+  final Map<String, int> items;
+  final int coinBalance;
+  final int oldWorldGoldBalance;
+
+  const RedeemClaimResult({
+    required this.coins,
+    required this.oldWorldGold,
+    required this.items,
+    required this.coinBalance,
+    required this.oldWorldGoldBalance,
+  });
+}
 
 // ============================================================================
 // 🎁 兌換碼專屬 Service 邏輯
@@ -16,7 +32,7 @@ class RedeemService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   /// 執行兌換邏輯，回傳獲得的獎勵內容，若失敗則拋出 Exception
-  static Future<Map<String, int>> claimRedeemCode(String code) async {
+  static Future<RedeemClaimResult> claimRedeemCode(String code) async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('尚未登入，無法兌換');
     if (code.trim().isEmpty) throw Exception('請輸入兌換碼');
@@ -30,7 +46,7 @@ class RedeemService {
 
     final userRef = _firestore.collection('users').doc(user.uid);
 
-    return await _firestore.runTransaction((transaction) async {
+    final result = await _firestore.runTransaction((transaction) async {
       final codeSnap = await transaction.get(codeRef);
 
       // 1. 檢查兌換碼是否存在
@@ -39,12 +55,26 @@ class RedeemService {
       }
 
       final data = codeSnap.data()!;
-      final Timestamp? deadline = data['deadline'];
-      final int maxUsage = data['max_usage'] ?? 0; // 0 代表無限次數
-      final List<dynamic> usedBy = data['used_by'] ?? [];
+      final deadline = data['deadline'] is Timestamp
+          ? data['deadline'] as Timestamp
+          : null;
+      final maxUsage = (data['max_usage'] as num?)?.toInt() ?? 0;
+      final rawUsedBy = data['used_by'];
+      final usedBy = rawUsedBy is List
+          ? List<dynamic>.from(rawUsedBy)
+          : <dynamic>[];
 
-      final int coinReward = data['coin'] ?? 0;
-      final int paintDropReward = data['paintDrops'] ?? 0;
+      final coinReward = (data['coin'] as num?)?.toInt() ?? 0;
+      final oldWorldGoldReward = (data['old_world_gold'] as num?)?.toInt() ?? 0;
+      final itemRewards = <String, int>{};
+      final rawItems = data['items'];
+      if (rawItems is Map) {
+        for (final entry in rawItems.entries) {
+          final itemId = entry.key.toString();
+          final amount = (entry.value as num?)?.toInt() ?? 0;
+          if (amount > 0) itemRewards[itemId] = amount;
+        }
+      }
 
       // 2. 檢查是否過期
       if (deadline != null && deadline.toDate().isBefore(DateTime.now())) {
@@ -62,17 +92,42 @@ class RedeemService {
       }
 
       // 5. 確保有獎勵內容
-      if (coinReward == 0 && paintDropReward == 0) {
+      if (coinReward <= 0 && oldWorldGoldReward <= 0 && itemRewards.isEmpty) {
         throw Exception('此兌換碼內沒有任何獎勵');
       }
 
       // 6. 發放獎勵給使用者
-      Map<String, dynamic> userUpdates = {};
-      if (coinReward > 0) {
-        userUpdates['coin'] = FieldValue.increment(coinReward);
+      // 只有通過兌換碼檢查後才讀取使用者文件，無效或已領取的代碼不增加這次 read。
+      final userSnap = await transaction.get(userRef);
+      if (!userSnap.exists || userSnap.data() == null) {
+        throw Exception('找不到使用者資料');
       }
-      if (paintDropReward > 0) {
-        userUpdates['paintDrops'] = FieldValue.increment(paintDropReward);
+      final userData = userSnap.data()!;
+      final currentCoin = (userData['coin'] as num?)?.toInt() ?? 0;
+      final currentOldWorldGold =
+          (userData['old_world_gold'] as num?)?.toInt() ?? 0;
+      final newCoinBalance = currentCoin + (coinReward > 0 ? coinReward : 0);
+      final newOldWorldGoldBalance =
+          currentOldWorldGold +
+          (oldWorldGoldReward > 0 ? oldWorldGoldReward : 0);
+      final userUpdates = <String, dynamic>{};
+
+      if (coinReward > 0) {
+        userUpdates['coin'] = newCoinBalance;
+      }
+      if (oldWorldGoldReward > 0) {
+        userUpdates['old_world_gold'] = newOldWorldGoldBalance;
+      }
+      if (itemRewards.isNotEmpty) {
+        final updatedInventory = Map<String, dynamic>.from(
+          userData['inventory'] as Map? ?? const <String, dynamic>{},
+        );
+        for (final entry in itemRewards.entries) {
+          final currentAmount =
+              (updatedInventory[entry.key] as num?)?.toInt() ?? 0;
+          updatedInventory[entry.key] = currentAmount + entry.value;
+        }
+        userUpdates['inventory'] = updatedInventory;
       }
       transaction.update(userRef, userUpdates);
 
@@ -81,8 +136,20 @@ class RedeemService {
         'used_by': FieldValue.arrayUnion([user.uid]),
       });
 
-      return {'coin': coinReward, 'paintDrops': paintDropReward};
+      return RedeemClaimResult(
+        coins: coinReward > 0 ? coinReward : 0,
+        oldWorldGold: oldWorldGoldReward > 0 ? oldWorldGoldReward : 0,
+        items: Map<String, int>.unmodifiable(itemRewards),
+        coinBalance: newCoinBalance,
+        oldWorldGoldBalance: newOldWorldGoldBalance,
+      );
     });
+
+    AppData.stationUser = user.copyWith(
+      coin: result.coinBalance,
+      oldWorldGold: result.oldWorldGoldBalance,
+    );
+    return result;
   }
 }
 
@@ -232,28 +299,23 @@ class _InformationPageState extends State<InformationPage> {
                               code,
                             );
 
-                            // 更新本地前端快取[cite: 34]
-                            if (rewards['coin']! > 0) {
-                              await AuthService.incrementUserCoin(
-                                amount: rewards['coin']!,
-                              );
-                            }
-
                             if (!context.mounted) return;
                             Navigator.of(context).pop(); // 關閉 Dialog[cite: 34]
 
                             // 組合成功提示字串[cite: 34]
-                            List<String> rewardTexts = [];
-                            if (rewards['coin']! > 0) {
-                              rewardTexts.add('${rewards['coin']} 枚站緣幣');
+                            final rewardTexts = <String>[];
+                            if (rewards.coins > 0) {
+                              rewardTexts.add('${rewards.coins} 枚站緣幣');
                             }
-                            if (rewards['paintDrops']! > 0) {
-                              rewardTexts.add('${rewards['paintDrops']} 滴顏料');
+                            if (rewards.oldWorldGold > 0) {
+                              rewardTexts.add('${rewards.oldWorldGold} 枚舊世金');
+                            }
+                            for (final entry in rewards.items.entries) {
+                              final item = InventoryDictionary.get(entry.key);
+                              rewardTexts.add('${item.nameZh} ×${entry.value}');
                             }
 
-                            _showMessage(
-                              '兌換成功！獲得 ${rewardTexts.join(' 及 ')} 🎉',
-                            );
+                            _showMessage('兌換成功！獲得 ${rewardTexts.join('、')} 🎉');
                           } catch (e) {
                             setStateDialog(() => isRedeeming = false);
                             _showMessage(
