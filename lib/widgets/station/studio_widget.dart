@@ -368,7 +368,9 @@ class _StudioWidgetState extends State<StudioWidget> {
         );
       });
     }
-    unawaited(widget.radioService.releaseStudioNote(playback));
+    // 必須等 fade 完成，否則結束錄音緊接著 stopMusicPlayback() 時，最後
+    // 一個仍在啟動或淡出的鋼琴音會被全域 stop 提前截斷。
+    await widget.radioService.releaseStudioNote(playback);
   }
 
   Future<void> _releaseAllPianoNotes({required int atMs}) async {

@@ -674,16 +674,15 @@ class RadioService {
       await slot.player.play(
         DeviceFileSource(path),
         volume: slot.volume,
+        position: Duration.zero,
         mode: PlayerMode.lowLatency,
       );
       final startedAt = DateTime.now();
       slot.completionTimer = Timer(
-        Duration(milliseconds: maximumDurationMs),
+        Duration(milliseconds: maximumDurationMs + 60),
         () {
           if (slot.generation != generation) return;
-          slot
-            ..active = false
-            ..completionTimer = null;
+          unawaited(_finishStudioVoice(slot, generation));
         },
       );
       return StudioNotePlayback(
@@ -704,6 +703,20 @@ class RadioService {
       print('[RadioService] sample playback failed ($instrumentId/$note): $e');
       return null;
     }
+  }
+
+  Future<void> _finishStudioVoice(_StudioVoiceSlot slot, int generation) async {
+    if (slot.generation != generation) return;
+    try {
+      // Darwin 的 AVPlayerItem 完成通知與 Dart timer 並非同一時刻；明確
+      // stop 可確保同一 slot 下次被重用時已回到音檔開頭。
+      await slot.player.stop();
+    } catch (_) {}
+    if (slot.generation != generation) return;
+    slot
+      ..active = false
+      ..completionTimer = null
+      ..volume = 1.0;
   }
 
   Future<int> releaseStudioNote(
