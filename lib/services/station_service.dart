@@ -12,6 +12,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../classes/station.dart';
 import '../materials/app_data.dart';
+import 'init_content_cache_service.dart';
 
 typedef StationLoadProgress = void Function(double progress, String status);
 
@@ -39,7 +40,9 @@ class StationVisitRecord {
       final decoded = jsonDecode(rawTriggerKeys);
       if (decoded is List) {
         triggerKeys.addAll(
-          decoded.map((value) => value.toString()).where((value) => value.isNotEmpty),
+          decoded
+              .map((value) => value.toString())
+              .where((value) => value.isNotEmpty),
         );
       }
     } catch (_) {
@@ -51,13 +54,15 @@ class StationVisitRecord {
       id: (row['id'] as num?)?.toInt(),
       userId: row['user_id']?.toString() ?? '',
       stationId: row['station_id']?.toString() ?? '',
-      visitedAtUtc: DateTime.fromMillisecondsSinceEpoch(visitedAtMs, isUtc: true),
+      visitedAtUtc: DateTime.fromMillisecondsSinceEpoch(
+        visitedAtMs,
+        isUtc: true,
+      ),
       taipeiDateKey: row['taipei_date_key']?.toString() ?? '',
       triggerKeys: Set<String>.unmodifiable(triggerKeys),
     );
   }
 }
-
 
 class StationFacilityUsageRecord {
   final int? id;
@@ -139,6 +144,8 @@ class StationService {
     StationLoadProgress? onProgress,
     bool forceReload = false,
     FirebaseRemoteConfig? activatedRemoteConfig,
+    String? contentVersion,
+    bool remoteDataAvailable = true,
   }) {
     if (_initialized && !forceReload) {
       onProgress?.call(1.0, '站點資料已就緒');
@@ -152,6 +159,8 @@ class StationService {
     final future = _loadStations(
       onProgress: onProgress,
       activatedRemoteConfig: activatedRemoteConfig,
+      contentVersion: contentVersion,
+      remoteDataAvailable: remoteDataAvailable,
     );
     _loadFuture = future;
 
@@ -165,10 +174,25 @@ class StationService {
   static Future<void> _loadStations({
     StationLoadProgress? onProgress,
     FirebaseRemoteConfig? activatedRemoteConfig,
+    String? contentVersion,
+    required bool remoteDataAvailable,
   }) async {
     onProgress?.call(0.04, '正在連接站點索引');
 
     try {
+      if (remoteDataAvailable && contentVersion != null) {
+        final loadedFromMatchingCache = await _loadCachedStations(
+          version: contentVersion,
+          onProgress: onProgress,
+        );
+        if (loadedFromMatchingCache) return;
+      } else if (!remoteDataAvailable) {
+        final loadedFromLastSuccess = await _loadCachedStations(
+          onProgress: onProgress,
+        );
+        if (loadedFromLastSuccess) return;
+      }
+
       final remoteConfig =
           activatedRemoteConfig ?? FirebaseRemoteConfig.instance;
 
@@ -230,11 +254,27 @@ class StationService {
         ..addAll(loadedStations);
 
       _initialized = true;
+      try {
+        await InitContentCacheService.write(
+          dataset: InitContentCacheService.stationsDataset,
+          version: contentVersion,
+          payload: _encodeStations(loadedStations),
+        );
+      } catch (error, stackTrace) {
+        debugPrint('Station cache write skipped: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
       onProgress?.call(1.0, '站點資料載入完成');
     } catch (error, stackTrace) {
-      _initialized = false;
       debugPrint('StationService initialization failed: $error');
       debugPrintStack(stackTrace: stackTrace);
+
+      final loadedFromLastSuccess = await _loadCachedStations(
+        onProgress: onProgress,
+      );
+      if (loadedFromLastSuccess) return;
+
+      _initialized = false;
 
       if (error is StationInitializationException) {
         rethrow;
@@ -364,6 +404,57 @@ class StationService {
     }
   }
 
+  static Future<bool> _loadCachedStations({
+    String? version,
+    StationLoadProgress? onProgress,
+  }) async {
+    try {
+      final raw = version == null
+          ? await InitContentCacheService.readLatest(
+              InitContentCacheService.stationsDataset,
+            )
+          : await InitContentCacheService.readExact(
+              dataset: InitContentCacheService.stationsDataset,
+              version: version,
+            );
+      if (raw == null) return false;
+
+      onProgress?.call(0.20, '正在讀取本機站點資料');
+      final stations = _decodeStations(
+        Uint8List.fromList(utf8.encode(raw)),
+        sourceName: '本機快取',
+      );
+      if (stations.isEmpty) return false;
+
+      _allStations
+        ..clear()
+        ..addAll(stations);
+      _initialized = true;
+      onProgress?.call(1.0, '已載入本機站點資料');
+      return true;
+    } catch (error, stackTrace) {
+      debugPrint('Station cache read skipped: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return false;
+    }
+  }
+
+  static String _encodeStations(List<Station> stations) {
+    return jsonEncode(<Map<String, dynamic>>[
+      for (final station in stations)
+        <String, dynamic>{
+          'parentId': station.parentId,
+          'id': station.id,
+          'nameZh': station.nameZh,
+          'nameEn': station.nameEn,
+          'lat': station.lat,
+          'lon': station.lon,
+          'radius': station.radius,
+          'tags': station.tags,
+        },
+    ]);
+  }
+
   /// Returns the cached list of all stations.
   static List<Station> getAllStations() {
     if (!_initialized) {
@@ -461,9 +552,7 @@ class StationService {
       orderBy: 'visited_at_utc_ms ASC',
     );
 
-    return rows
-        .map(StationVisitRecord.fromSqlite)
-        .toList(growable: false);
+    return rows.map(StationVisitRecord.fromSqlite).toList(growable: false);
   }
 
   /// 紀錄一次實際進站。
@@ -483,12 +572,13 @@ class StationService {
 
     final visitedAtUtc = (visitedAt ?? DateTime.now()).toUtc();
     final database = await _stationVisitDatabase();
-    final normalizedTriggerKeys = triggerKeys
-        .map((value) => value.trim())
-        .where((value) => value.isNotEmpty)
-        .toSet()
-        .toList(growable: false)
-      ..sort();
+    final normalizedTriggerKeys =
+        triggerKeys
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)
+            .toSet()
+            .toList(growable: false)
+          ..sort();
 
     await database.insert(_visitTable, <String, Object?>{
       'user_id': normalizedUserId,
@@ -499,13 +589,12 @@ class StationService {
     });
   }
 
-
   /// 讀取某玩家在「台北時間同一天」的所有站點設施使用紀錄。
   ///
   /// 這是 Limited Time Event 每日上限判斷的本地資料來源，
   /// 只讀 SQLite，不會產生 Firebase usage。
   static Future<List<StationFacilityUsageRecord>>
-      getLocalStationFacilityUsesForTaipeiDay({
+  getLocalStationFacilityUsesForTaipeiDay({
     required String userId,
     DateTime? dayContaining,
   }) async {

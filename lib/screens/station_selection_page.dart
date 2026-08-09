@@ -20,7 +20,8 @@ class StationSelectionPage extends StatefulWidget {
   State<StationSelectionPage> createState() => _StationSelectionPageState();
 }
 
-class _StationSelectionPageState extends State<StationSelectionPage> {
+class _StationSelectionPageState extends State<StationSelectionPage>
+    with WidgetsBindingObserver {
   List<Station> _nearbyStations = [];
   bool _isLoading = true;
   bool _hasPermission = true;
@@ -28,12 +29,16 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
   Timer? _refreshTimer;
   bool _isUpdatingLocation = false;
   bool _isEnteringStation = false;
+  bool _isAppActive = true;
+  bool _isStationRouteOpen = false;
+  bool _refreshAfterCurrentLocation = false;
   final ValueNotifier<List<Station>> _nearbyStationsListenable =
       ValueNotifier<List<Station>>(const []);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initializePage();
   }
 
@@ -48,11 +53,40 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
     if (!mounted) return;
 
     // 3. Set up a periodic timer to update every 10 seconds
+    _startRefreshTimer();
+  }
+
+  void _startRefreshTimer() {
+    if (!_isAppActive || _isStationRouteOpen) return;
+    if (_refreshTimer?.isActive ?? false) return;
+
     _refreshTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
       if (!_isLoading) {
-        _updateNearbyStations();
+        unawaited(_updateNearbyStations());
       }
     });
+  }
+
+  void _stopRefreshTimer() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppActive = state == AppLifecycleState.resumed;
+
+    if (_isAppActive && !_isStationRouteOpen) {
+      if (_isUpdatingLocation) {
+        _refreshAfterCurrentLocation = true;
+      } else {
+        unawaited(_updateNearbyStations());
+      }
+      _startRefreshTimer();
+    } else {
+      _refreshAfterCurrentLocation = false;
+      _stopRefreshTimer();
+    }
   }
 
   /// Fetches current location and calculates which stations are in range
@@ -92,6 +126,8 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
 
       // 3. 權限與精確度都完美通過，開始真實定位
       Position? currentPos = await LocationService.getCurrentPosition();
+
+      if (!mounted || !_isAppActive || _isStationRouteOpen) return;
 
       if (currentPos == null) {
         if (mounted) {
@@ -133,6 +169,13 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
       }
     } finally {
       _isUpdatingLocation = false;
+      if (_refreshAfterCurrentLocation &&
+          mounted &&
+          _isAppActive &&
+          !_isStationRouteOpen) {
+        _refreshAfterCurrentLocation = false;
+        unawaited(_updateNearbyStations());
+      }
     }
   }
 
@@ -229,7 +272,8 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
   @override
   void dispose() {
     // Prevent memory leaks by canceling the timer when leaving the page
-    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _stopRefreshTimer();
     _nearbyStationsListenable.dispose();
     super.dispose();
   }
@@ -256,13 +300,30 @@ class _StationSelectionPageState extends State<StationSelectionPage> {
 
   Future<void> _enterStation(Station station) async {
     if (_isEnteringStation) return;
-    setState(() => _isEnteringStation = true);
-    unawaited(StationService.trackStationVisit(station.id));
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => ChatRoomPage(station: station)),
-    );
-    if (mounted) setState(() => _isEnteringStation = false);
+    setState(() {
+      _isEnteringStation = true;
+      _isStationRouteOpen = true;
+    });
+    _stopRefreshTimer();
+
+    try {
+      unawaited(StationService.trackStationVisit(station.id));
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => ChatRoomPage(station: station)),
+      );
+    } finally {
+      if (mounted) {
+        _isStationRouteOpen = false;
+        if (_isAppActive) {
+          await _updateNearbyStations();
+        }
+        if (mounted) {
+          _startRefreshTimer();
+          setState(() => _isEnteringStation = false);
+        }
+      }
+    }
   }
 
   void _showStationList() {

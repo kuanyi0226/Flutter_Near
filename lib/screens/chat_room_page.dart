@@ -65,7 +65,8 @@ class ChatRoomPage extends StatefulWidget {
   State<ChatRoomPage> createState() => _ChatRoomPageState();
 }
 
-class _ChatRoomPageState extends State<ChatRoomPage> {
+class _ChatRoomPageState extends State<ChatRoomPage>
+    with WidgetsBindingObserver {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _plusButtonKey = GlobalKey();
@@ -93,6 +94,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   Timer? _outOfRangeTimer;
   bool _isOutOfRange = false;
   int _outOfRangeCountdown = 10;
+  bool _isConfirmingOutOfRange = false;
+  bool _isLocationCheckInProgress = false;
+  bool _revalidateAfterCurrentLocation = false;
+  bool _isAppActive = true;
 
   // Mascot tracking variables
   late MascotService _mascotService;
@@ -112,6 +117,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _chatroomService = ChatroomService(stationId: widget.station.id);
     _loadStream();
 
@@ -155,6 +161,25 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     super.didChangeDependencies();
     // 捕捉當前頁面路由
     _currentRoute = ModalRoute.of(context)!;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppActive = state == AppLifecycleState.resumed;
+
+    if (_isAppActive) {
+      if (!widget.isDimensionalConnection) {
+        if (_isLocationCheckInProgress) {
+          _revalidateAfterCurrentLocation = true;
+        }
+        _startLocationCheckTimer();
+      }
+    } else {
+      _revalidateAfterCurrentLocation = false;
+      _locationCheckTimer?.cancel();
+      _locationCheckTimer = null;
+      _clearOutOfRangeState();
+    }
   }
 
   // 安全退出方法
@@ -255,64 +280,116 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _startLocationCheckTimer() {
+    if (!_isAppActive || widget.isDimensionalConnection) return;
+    if (_locationCheckTimer?.isActive ?? false) return;
+
+    unawaited(_checkUserLocation());
     _locationCheckTimer = Timer.periodic(const Duration(seconds: 30), (timer) {
-      _checkUserLocation();
+      unawaited(_checkUserLocation());
     });
   }
 
-  Future<void> _checkUserLocation() async {
-    if (widget.isDimensionalConnection || _isRegionalEventFlowActive) return;
+  Future<void> _checkUserLocation({bool confirmOutOfRange = false}) async {
+    if (_isLocationCheckInProgress ||
+        !_isAppActive ||
+        widget.isDimensionalConnection ||
+        _isRegionalEventFlowActive) {
+      return;
+    }
 
-    Position? pos = await LocationService.getCurrentPosition();
-    if (pos == null || _isRegionalEventFlowActive) return;
-
-    double distance = Geolocator.distanceBetween(
-      pos.latitude,
-      pos.longitude,
-      widget.station.lat,
-      widget.station.lon,
-    );
-
-    if (distance > widget.station.radius) {
-      if (!_isOutOfRange) {
-        setState(() {
-          _isOutOfRange = true;
-          _outOfRangeCountdown = 10;
-        });
-
-        _outOfRangeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-          if (!mounted) {
-            timer.cancel();
-            return;
-          }
-          setState(() {
-            _outOfRangeCountdown--;
-          });
-
-          if (_outOfRangeCountdown <= 0) {
-            timer.cancel();
-            if (_isRegionalEventFlowActive) {
-              if (mounted) {
-                setState(() {
-                  _isOutOfRange = false;
-                  _outOfRangeCountdown = 0;
-                });
-              }
-              return;
-            }
-            _exitSafely();
-          }
-        });
+    _isLocationCheckInProgress = true;
+    try {
+      final pos = await LocationService.getCurrentPosition();
+      if (!mounted ||
+          !_isAppActive ||
+          widget.isDimensionalConnection ||
+          _isRegionalEventFlowActive) {
+        return;
       }
-    } else {
-      if (_isOutOfRange) {
-        _outOfRangeTimer?.cancel();
-        if (mounted) {
-          setState(() {
-            _isOutOfRange = false;
-          });
+
+      if (pos == null) {
+        // 無法取得第二筆定位時不把「未知」誤判成離站，稍後再次確認。
+        if (confirmOutOfRange && _isOutOfRange) {
+          _startOutOfRangeConfirmation();
         }
+        return;
       }
+
+      final distance = Geolocator.distanceBetween(
+        pos.latitude,
+        pos.longitude,
+        widget.station.lat,
+        widget.station.lon,
+      );
+      final isOutside = distance > widget.station.radius;
+
+      if (!isOutside) {
+        _clearOutOfRangeState();
+        return;
+      }
+
+      if (confirmOutOfRange && _isOutOfRange) {
+        _exitSafely();
+        return;
+      }
+
+      if (!_isOutOfRange) {
+        _startOutOfRangeConfirmation();
+      }
+    } finally {
+      _isLocationCheckInProgress = false;
+      if (_revalidateAfterCurrentLocation &&
+          mounted &&
+          _isAppActive &&
+          !widget.isDimensionalConnection &&
+          !_isRegionalEventFlowActive) {
+        _revalidateAfterCurrentLocation = false;
+        unawaited(_checkUserLocation());
+      }
+    }
+  }
+
+  void _startOutOfRangeConfirmation() {
+    if (!mounted || !_isAppActive || _isRegionalEventFlowActive) return;
+
+    _outOfRangeTimer?.cancel();
+    setState(() {
+      _isOutOfRange = true;
+      _isConfirmingOutOfRange = false;
+      _outOfRangeCountdown = 10;
+    });
+
+    _outOfRangeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || !_isAppActive || _isRegionalEventFlowActive) {
+        timer.cancel();
+        return;
+      }
+
+      if (_outOfRangeCountdown > 1) {
+        setState(() => _outOfRangeCountdown--);
+        return;
+      }
+
+      timer.cancel();
+      setState(() {
+        _outOfRangeCountdown = 0;
+        _isConfirmingOutOfRange = true;
+      });
+      unawaited(_checkUserLocation(confirmOutOfRange: true));
+    });
+  }
+
+  void _clearOutOfRangeState() {
+    _outOfRangeTimer?.cancel();
+    _outOfRangeTimer = null;
+
+    final hadVisibleState = _isOutOfRange || _isConfirmingOutOfRange;
+    _isOutOfRange = false;
+    _isConfirmingOutOfRange = false;
+    _outOfRangeCountdown = 10;
+
+    if (hadVisibleState && mounted) {
+      setState(() {});
     }
   }
 
@@ -864,11 +941,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       onTap: () async {
                         if (widget.isDimensionalConnection || _isOutOfRange) {
                           Navigator.pop(context);
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            const SnackBar(
-                              content: Text('區域事件需要實際抵達目前站點才能回應。'),
-                            ),
-                          );
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _showChatMessage('需要實際位於站點範圍內，才能進入區域事件。');
+                          });
                           return;
                         }
                         Navigator.pop(context);
@@ -877,6 +952,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           setState(() {
                             _isRegionalEventFlowActive = true;
                             _isOutOfRange = false;
+                            _isConfirmingOutOfRange = false;
                             _outOfRangeCountdown = 0;
                           });
                         }
@@ -1128,6 +1204,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scrollController.dispose();
     _textController.dispose();
     countdownTimer?.cancel();
@@ -1261,7 +1338,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                         horizontal: 16,
                       ),
                       child: Text(
-                        '已離開站點範圍，將於 $_outOfRangeCountdown 秒後退出聊天室',
+                        _isConfirmingOutOfRange
+                            ? '正在重新確認是否仍在站點範圍內'
+                            : '偵測到可能已離開站點，將於 $_outOfRangeCountdown 秒後再次確認',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: AppColors.titleText, // 💡 高對比反白
