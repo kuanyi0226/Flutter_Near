@@ -3,6 +3,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:near/screens/drawer/terms_privacy_page.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
@@ -164,6 +165,8 @@ class InformationPage extends StatefulWidget {
 }
 
 class _InformationPageState extends State<InformationPage> {
+  static final Uri _feedbackUri = Uri.https('near-6dcb3.web.app', '/feedback');
+
   void _showMessage(String msg, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -184,6 +187,21 @@ class _InformationPageState extends State<InformationPage> {
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       ),
     );
+  }
+
+  Future<void> _openFeedback() async {
+    try {
+      final launched = await launchUrl(
+        _feedbackUri,
+        mode: LaunchMode.inAppBrowserView,
+      );
+      if (!launched && mounted) {
+        _showMessage('無法開啟意見回饋頁面，請稍後再試。', isError: true);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('無法開啟意見回饋頁面，請稍後再試。', isError: true);
+    }
   }
 
   // 顯示兌換碼輸入 Dialog
@@ -400,6 +418,13 @@ class _InformationPageState extends State<InformationPage> {
                   title: '兌換碼',
                   iconColor: Colors.amber.shade600,
                   onTap: _showRedeemDialog,
+                ),
+                const Divider(height: 1, indent: 56, color: Colors.white10),
+                _buildListTile(
+                  icon: Icons.feedback_outlined,
+                  title: '意見回饋',
+                  iconColor: AppColors.primaryBlue,
+                  onTap: _openFeedback,
                 ),
                 const Divider(
                   height: 1,
