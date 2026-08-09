@@ -1,7 +1,6 @@
 // lib/screens/init_page.dart
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' show FontFeature;
@@ -15,6 +14,7 @@ import '../../home_page.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/init_lines.dart';
 import '../../limited_time_events/core/limited_time_event_manager.dart';
+import '../../services/init_content_cache_service.dart';
 import '../../services/station_service.dart';
 import 'tutorial_page.dart';
 
@@ -23,10 +23,7 @@ class InitPage extends StatefulWidget {
 
   final bool showTutorial;
 
-  const InitPage({
-    super.key,
-    this.showTutorial = false,
-  });
+  const InitPage({super.key, this.showTutorial = false});
 
   @override
   State<InitPage> createState() => _InitPageState();
@@ -89,18 +86,6 @@ class _InitPageState extends State<InitPage> {
     });
 
     try {
-      final online = await _hasInternetConnection();
-
-      if (!online) {
-        throw const _InitFailure(
-          '目前無法連接網路，請確認 Wi-Fi 或行動網路後重試。',
-        );
-      }
-
-      if (!_isCurrent(token)) return;
-
-      _setProgress(0.05, '網路連線正常');
-
       // Remote Config 只在 Init 流程 fetch 一次。StationService 與
       // LimitedTimeEventManager 共用同一份已 activate 的記憶體設定。
       final remoteConfig = FirebaseRemoteConfig.instance;
@@ -108,15 +93,33 @@ class _InitPageState extends State<InitPage> {
         'all_stations': '[]',
         LimitedTimeEventManager.remoteConfigKey:
             '{"schemaVersion":1,"events":[]}',
+        InitContentVersions.remoteConfigKey:
+            InitContentVersions.defaultRemoteConfigJson,
       });
 
-      _setProgress(0.08, '正在同步限時活動與站點設定');
-      await remoteConfig.fetchAndActivate();
+      _setProgress(0.05, '正在同步資料版本');
+      var remoteDataAvailable = false;
+      try {
+        await remoteConfig.fetchAndActivate();
+        remoteDataAvailable = true;
+        _setProgress(0.08, '資料版本同步完成');
+      } catch (error, stackTrace) {
+        debugPrint('Init Remote Config fetch failed: $error');
+        debugPrintStack(stackTrace: stackTrace);
+        _setProgress(0.08, '網路暫時不可用，改用本機資料');
+      }
 
       if (!_isCurrent(token)) return;
 
-      LimitedTimeEventManager.instance.initializeFromRemoteConfigJson(
-        remoteConfig.getString(LimitedTimeEventManager.remoteConfigKey),
+      final versions = _readContentVersions(
+        remoteConfig,
+        remoteDataAvailable: remoteDataAvailable,
+      );
+
+      await _initializeLimitedTimeEvents(
+        remoteConfig: remoteConfig,
+        contentVersion: versions.limitedTimeEvents,
+        remoteDataAvailable: remoteDataAvailable,
       );
 
       _setProgress(0.10, '限時活動設定已就緒');
@@ -124,12 +127,13 @@ class _InitPageState extends State<InitPage> {
       await StationService.ensureLoaded(
         forceReload: true,
         activatedRemoteConfig: remoteConfig,
+        contentVersion: versions.stations,
+        remoteDataAvailable: remoteDataAvailable,
         onProgress: (stationProgress, status) {
           if (!_isCurrent(token)) return;
 
           final end = widget.showTutorial ? 0.76 : 0.86;
-          final mapped =
-              0.10 + stationProgress.clamp(0.0, 1.0) * (end - 0.10);
+          final mapped = 0.10 + stationProgress.clamp(0.0, 1.0) * (end - 0.10);
 
           _setProgress(mapped, status);
         },
@@ -144,10 +148,7 @@ class _InitPageState extends State<InitPage> {
           token: token,
           onFileLoaded: (loadedCount) {
             final mapped = 0.77 + (loadedCount / 3.0) * 0.13;
-            _setProgress(
-              mapped,
-              '正在讀取新手指引 $loadedCount / 3',
-            );
+            _setProgress(mapped, '正在讀取新手指引 $loadedCount / 3');
           },
         );
 
@@ -274,6 +275,84 @@ class _InitPageState extends State<InitPage> {
     return mounted && token == _runToken;
   }
 
+  InitContentVersions _readContentVersions(
+    FirebaseRemoteConfig remoteConfig, {
+    required bool remoteDataAvailable,
+  }) {
+    if (!remoteDataAvailable) return const InitContentVersions();
+
+    try {
+      return InitContentVersions.fromRemoteConfig(
+        remoteConfig.getString(InitContentVersions.remoteConfigKey),
+      );
+    } catch (error, stackTrace) {
+      // 版本清單錯誤時退回舊行為：重新解析／下載遠端內容，不使用版本命中快取。
+      debugPrint('Invalid init content versions: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return const InitContentVersions();
+    }
+  }
+
+  Future<void> _initializeLimitedTimeEvents({
+    required FirebaseRemoteConfig remoteConfig,
+    required String? contentVersion,
+    required bool remoteDataAvailable,
+  }) async {
+    if (remoteDataAvailable && contentVersion != null) {
+      final matchingCache = await InitContentCacheService.readExact(
+        dataset: InitContentCacheService.limitedTimeEventsDataset,
+        version: contentVersion,
+      );
+      if (_tryInitializeLimitedTimeEvents(matchingCache)) return;
+    } else if (!remoteDataAvailable) {
+      final lastSuccess = await InitContentCacheService.readLatest(
+        InitContentCacheService.limitedTimeEventsDataset,
+      );
+      if (_tryInitializeLimitedTimeEvents(lastSuccess)) return;
+    }
+
+    final remoteJson = remoteConfig
+        .getString(LimitedTimeEventManager.remoteConfigKey)
+        .trim();
+    try {
+      LimitedTimeEventManager.instance.initializeFromRemoteConfigJson(
+        remoteJson,
+      );
+      try {
+        await InitContentCacheService.write(
+          dataset: InitContentCacheService.limitedTimeEventsDataset,
+          version: contentVersion,
+          payload: remoteJson,
+        );
+      } catch (error, stackTrace) {
+        debugPrint('Limited Time Event cache write skipped: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+    } catch (remoteError, remoteStackTrace) {
+      debugPrint('Limited Time Event remote config invalid: $remoteError');
+      debugPrintStack(stackTrace: remoteStackTrace);
+
+      final lastSuccess = await InitContentCacheService.readLatest(
+        InitContentCacheService.limitedTimeEventsDataset,
+      );
+      if (_tryInitializeLimitedTimeEvents(lastSuccess)) return;
+      rethrow;
+    }
+  }
+
+  bool _tryInitializeLimitedTimeEvents(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+
+    try {
+      LimitedTimeEventManager.instance.initializeFromRemoteConfigJson(raw);
+      return true;
+    } catch (error, stackTrace) {
+      debugPrint('Limited Time Event cache invalid: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return false;
+    }
+  }
+
   void _setProgress(double value, String status) {
     if (!mounted) return;
 
@@ -283,36 +362,27 @@ class _InitPageState extends State<InitPage> {
     });
   }
 
-  Future<bool> _hasInternetConnection() async {
-    try {
-      final result = await InternetAddress.lookup(
-        'firebase.google.com',
-      ).timeout(const Duration(seconds: 6));
-
-      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
-    } on Object {
-      return false;
-    }
-  }
-
   Future<void> _precachePromoAssets() async {
     try {
       final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
 
-      final assetPaths = manifest.listAssets().where((path) {
-        final lower = path.toLowerCase();
+      final assetPaths = manifest
+          .listAssets()
+          .where((path) {
+            final lower = path.toLowerCase();
 
-        final isImage =
-            lower.endsWith('.png') ||
-            lower.endsWith('.jpg') ||
-            lower.endsWith('.jpeg') ||
-            lower.endsWith('.webp');
+            final isImage =
+                lower.endsWith('.png') ||
+                lower.endsWith('.jpg') ||
+                lower.endsWith('.jpeg') ||
+                lower.endsWith('.webp');
 
-        return isImage &&
-            (lower.contains('/promo') ||
-                lower.contains('/carousel') ||
-                lower.contains('/banner'));
-      }).toList(growable: false);
+            return isImage &&
+                (lower.contains('/promo') ||
+                    lower.contains('/carousel') ||
+                    lower.contains('/banner'));
+          })
+          .toList(growable: false);
 
       for (final path in assetPaths) {
         if (!mounted) return;
@@ -445,9 +515,7 @@ class _InitOverlay extends StatelessWidget {
                           message: errorMessage,
                           onRetry: onRetry,
                         )
-                      : const SizedBox.shrink(
-                          key: ValueKey<String>('normal'),
-                        ),
+                      : const SizedBox.shrink(key: ValueKey<String>('normal')),
                 ),
                 if (hasError) const SizedBox(height: 26),
                 if (!hasError)
@@ -644,11 +712,7 @@ class _ErrorPanel extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;
 
-  const _ErrorPanel({
-    super.key,
-    required this.message,
-    required this.onRetry,
-  });
+  const _ErrorPanel({super.key, required this.message, required this.onRetry});
 
   @override
   Widget build(BuildContext context) {
