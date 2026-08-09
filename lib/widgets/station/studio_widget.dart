@@ -54,7 +54,6 @@ class StudioWidget extends StatefulWidget {
 
 class _StudioWidgetState extends State<StudioWidget> {
   static const int _maxDurationMs = RadioService.vinylMaxDurationMs;
-  static const int _minimumGlideNoteDurationMs = 30;
   static const String _xylophoneInventoryKey =
       RadioService.xylophoneInventoryKey;
   static const String _grandPianoInventoryKey =
@@ -340,11 +339,11 @@ class _StudioWidgetState extends State<StudioWidget> {
     if (playback == null) return;
     final endMs = forcedEndMs ?? _currentTransportMs();
     final measuredDurationMs = endMs - press.atMs;
+    final minimumTriggerDurationMs = widget.radioService
+        .getStudioInstrument(playback.instrumentId)
+        .minimumTriggerDurationMs;
     final durationMs =
-        max(
-              measuredDurationMs,
-              press.recording ? _minimumGlideNoteDurationMs : 0,
-            )
+        max(measuredDurationMs, press.recording ? minimumTriggerDurationMs : 0)
             .clamp(
               0,
               min(playback.maximumDurationMs, _maxDurationMs - press.atMs),

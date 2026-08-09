@@ -40,6 +40,7 @@ class StudioInstrumentDefinition {
   final int voicesPerNote;
   final int maxPolyphony;
   final bool supportsHold;
+  final int minimumTriggerDurationMs;
   final int releaseFadeDurationMs;
   final List<InstrumentFileSpec> files;
   final List<StudioNoteDefinition> notes;
@@ -52,6 +53,7 @@ class StudioInstrumentDefinition {
     this.voicesPerNote = 4,
     this.maxPolyphony = 16,
     this.supportsHold = false,
+    this.minimumTriggerDurationMs = 0,
     this.releaseFadeDurationMs = 90,
   });
 
@@ -287,6 +289,7 @@ class RadioService {
         voicesPerNote: 1,
         maxPolyphony: 24,
         supportsHold: true,
+        minimumTriggerDurationMs: 180,
         releaseFadeDurationMs: 90,
         files: _buildGrandPianoFiles(),
         notes: _buildGrandPianoNotes(),
@@ -723,7 +726,7 @@ class RadioService {
     StudioNotePlayback playback, {
     Duration? fadeDuration,
   }) async {
-    final heldMs = DateTime.now()
+    var heldMs = DateTime.now()
         .difference(playback.startedAt)
         .inMilliseconds
         .clamp(0, playback.maximumDurationMs)
@@ -743,6 +746,20 @@ class RadioService {
     slot.completionTimer?.cancel();
     slot.completionTimer = null;
     final definition = getStudioInstrument(playback.instrumentId);
+    final minimumTriggerMs = min(
+      definition.minimumTriggerDurationMs,
+      playback.maximumDurationMs,
+    );
+    final remainingTriggerMs = minimumTriggerMs - heldMs;
+    if (remainingTriggerMs > 0) {
+      await Future<void>.delayed(Duration(milliseconds: remainingTriggerMs));
+      if (slot.generation != generation || !slot.active) return heldMs;
+      heldMs = DateTime.now()
+          .difference(playback.startedAt)
+          .inMilliseconds
+          .clamp(0, playback.maximumDurationMs)
+          .toInt();
+    }
     final fade =
         fadeDuration ??
         Duration(milliseconds: definition.releaseFadeDurationMs);
