@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:intl/intl.dart';
@@ -155,7 +155,7 @@ class StudioTrack {
   };
 }
 
-/// 一次可被放開的樂器發聲；UI 只持有 token，不直接操作 AudioPlayer。
+/// 一次可被放開的樂器發聲；UI 只持有 token，不直接操作底層音訊 handle。
 class StudioNotePlayback {
   final int voiceId;
   final String instrumentId;
@@ -172,16 +172,45 @@ class StudioNotePlayback {
   });
 }
 
-class _StudioVoiceSlot {
-  final AudioPlayer player;
-  int voiceId = 0;
-  int generation = 0;
-  int allocationOrder = 0;
-  bool active = false;
-  double volume = 1.0;
-  Timer? completionTimer;
+class _LoadedStudioSample {
+  final AudioSource source;
+  final int durationMs;
 
-  _StudioVoiceSlot(this.player);
+  const _LoadedStudioSample({
+    required this.source,
+    required this.durationMs,
+  });
+}
+
+class _StudioVoiceState {
+  final int voiceId;
+  final String instrumentId;
+  final String note;
+  final SoundHandle handle;
+  final DateTime startedAt;
+  final int maximumDurationMs;
+  final double volume;
+  Timer? cleanupTimer;
+
+  _StudioVoiceState({
+    required this.voiceId,
+    required this.instrumentId,
+    required this.note,
+    required this.handle,
+    required this.startedAt,
+    required this.maximumDurationMs,
+    required this.volume,
+  });
+}
+
+class _ScheduledStudioVoice {
+  final String instrumentId;
+  final SoundHandle handle;
+
+  const _ScheduledStudioVoice({
+    required this.instrumentId,
+    required this.handle,
+  });
 }
 
 class StudioInstrumentPrepareResult {
@@ -301,32 +330,94 @@ class RadioService {
   final LocalDatabaseService _localDb = LocalDatabaseService.instance;
   final Random _random = Random();
 
-  /// Studio audio runtime cache. 只活在目前這個 RadioWidget lifecycle。
-  final Map<String, Map<String, String>> _samplePathsByInstrument =
-      <String, Map<String, String>>{};
+  /// flutter_soloud 是整個 App 共用的 native 音訊引擎。
+  ///
+  /// 不能讓不同 RadioService instance 各自呼叫 init()，因為 flutter_soloud
+  /// 在已初始化時再次 init 會先 deinit，會把其他頁面正在使用的音源一起卸載。
+  static final SoLoud _studioEngine = SoLoud.instance;
+  static Future<void>? _studioEngineInitFuture;
+
+  /// 樂器音檔只需要解碼一次。Storage 仍然只負責第一次下載，本地檔案完成後
+  /// 會以 LoadMode.memory 載入 SoLoud；後續錄音室、唱片機、交易所試聽可直接
+  /// 共用已解碼音源，不在演奏途中碰磁碟、Storage 或重新建立 player。
+  static final Map<String, _LoadedStudioSample> _sharedSamplesByPath =
+      <String, _LoadedStudioSample>{};
+  static final Map<String, Future<_LoadedStudioSample>>
+  _sharedSampleLoadsByPath = <String, Future<_LoadedStudioSample>>{};
+
+  /// 每個 RadioService 只保存「這個樂器的 note -> 共用 AudioSource」映射。
+  final Map<String, Map<String, AudioSource>> _sampleSourcesByInstrument =
+      <String, Map<String, AudioSource>>{};
   final Map<String, Map<String, int>> _sampleDurationMsByInstrument =
       <String, Map<String, int>>{};
-  final Map<String, List<_StudioVoiceSlot>> _voicePoolsByInstrument =
-      <String, List<_StudioVoiceSlot>>{};
+
   final Set<String> _readyInstrumentIds = <String>{};
   final Set<String> _preparingInstrumentIds = <String>{};
-  int _nextVoiceId = 1;
-  int _voiceAllocationOrder = 0;
 
-  /// 共用音樂播放器排程。唱片機、聊天室與錄音室都使用同一份 music data。
-  final List<Timer> _musicPlaybackTimers = <Timer>[];
+  /// 即時演奏 voice。真正的混音由單一 SoLoud engine 完成，不再建立多個
+  /// AudioPlayer / MediaPlayer / ExoPlayer。
+  final Map<int, _StudioVoiceState> _liveStudioVoices =
+      <int, _StudioVoiceState>{};
+  int _nextVoiceId = 1;
+
+  /// playMusicData() 會一次把整份樂譜送進 native scheduler。
+  /// 這裡只保留 handle 以便停止、換曲或 scrub；音符時間不再由 Dart Timer 觸發。
+  final List<_ScheduledStudioVoice> _scheduledMusicVoices =
+      <_ScheduledStudioVoice>[];
   Timer? _musicPlaybackCompletionTimer;
   int _musicPlaybackGeneration = 0;
 
   RadioService({this.stationId = ''});
 
-  /// audioplayers 的 PlayerMode 目前只會影響 Android。
-  ///
-  /// 樂器音檔是下載後的 DeviceFileSource WAV；Android 改用預設的
-  /// mediaPlayer 路徑，避免強制 lowLatency 後端造成裝置相容性問題。
-  /// iOS 的既有播放行為不變。
-  PlayerMode get _studioPlayerMode =>
-      Platform.isAndroid ? PlayerMode.mediaPlayer : PlayerMode.lowLatency;
+  static const int _studioEngineSampleRate = 44100;
+
+  /// 512 frames 在 44.1 kHz 約 11.6 ms。
+  /// 比預設 2048 更適合即時樂器，又比 128/256 留有較多 underrun 餘裕。
+  static const int _studioEngineBufferSize = 512;
+
+  /// UI 同時按鍵數遠低於這個值；提高上限是為了腳本黑膠在快速樂段中
+  /// 產生大量重疊尾音時仍不需要 voice stealing。
+  static const int _studioMaxActiveVoices = 256;
+
+  Future<void> _ensureStudioEngineReady() async {
+    if (_studioEngine.isInitialized) {
+      _studioEngine.setMaxActiveVoiceCount(_studioMaxActiveVoices);
+      return;
+    }
+
+    final pending = _studioEngineInitFuture;
+    if (pending != null) {
+      await pending;
+      if (_studioEngine.isInitialized) {
+        _studioEngine.setMaxActiveVoiceCount(_studioMaxActiveVoices);
+      }
+      return;
+    }
+
+    final initialization = _initializeStudioEngine();
+    _studioEngineInitFuture = initialization;
+    try {
+      await initialization;
+    } finally {
+      if (identical(_studioEngineInitFuture, initialization)) {
+        _studioEngineInitFuture = null;
+      }
+    }
+  }
+
+  Future<void> _initializeStudioEngine() async {
+    if (_studioEngine.isInitialized) return;
+
+    await _studioEngine.init(
+      sampleRate: _studioEngineSampleRate,
+      bufferSize: _studioEngineBufferSize,
+      channels: Channels.stereo,
+      lowLatency: true,
+      automaticCleanup: false,
+    );
+
+    _studioEngine.setMaxActiveVoiceCount(_studioMaxActiveVoices);
+  }
 
   // ---------------------------------------------------------------------------
   // Radio
@@ -501,8 +592,12 @@ class RadioService {
   bool isStudioInstrumentPreparing(String instrumentId) =>
       _preparingInstrumentIds.contains(instrumentId);
 
-  /// Local-first：已有檔案完全不碰 Firebase Storage；缺少才下載。
-  /// player pool 由 service 持有，因此在收音機/錄音室切換時不會重建。
+  /// Local-first：
+  /// 1. SQLite / Application Support 已有音檔時不碰 Firebase Storage。
+  /// 2. 缺少時才下載。
+  /// 3. 檔案準備完成後，用 flutter_soloud LoadMode.memory 一次解碼進 RAM。
+  ///
+  /// UI、錄音資料與 craftData 格式完全不需要知道底層播放器已改成 SoLoud。
   Future<StudioInstrumentPrepareResult> prepareStudioInstrument(
     String instrumentId, {
     void Function(int completed, int total)? onProgress,
@@ -518,7 +613,7 @@ class RadioService {
       );
     }
 
-    // 避免快速連點造成同一樂器重複下載/重建 pool。
+    // 避免快速連點造成同一個 RadioService 重複準備相同樂器。
     if (_preparingInstrumentIds.contains(instrumentId)) {
       while (_preparingInstrumentIds.contains(instrumentId)) {
         await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -535,40 +630,40 @@ class RadioService {
 
     _preparingInstrumentIds.add(instrumentId);
     try {
+      await _ensureStudioEngineReady();
+
       final filePaths = await _localDb.ensureInstrumentFiles(
         instrumentId: definition.id,
         files: definition.files,
         onProgress: onProgress,
       );
 
+      // 只清除此 RadioService 的 note -> source mapping。
+      // 共用 SoLoud source 仍保留在 RAM，避免換頁後重新解碼 88 鍵鋼琴。
       await disposeStudioInstrument(instrumentId);
 
-      final paths = <String, String>{};
+      final sources = <String, AudioSource>{};
       final durations = <String, int>{};
 
+      /*
+       * 逐音高載入而不是 Future.wait 88 個解碼：
+       * - 真正播放前一定全部載入完成，所以播放期間沒有 I/O / decode。
+       * - 避免第一次載入鋼琴時瞬間產生大量 native decoder / RAM 峰值。
+       * - 同一路徑若另一個 RadioService 正在載入，_loadStudioSample() 會共用 Future。
+       */
       for (final note in definition.notes) {
         final path = filePaths[note.note];
         if (path == null) {
           throw StateError('缺少 ${note.note} 音檔');
         }
-        paths[note.note] = path;
-        durations[note.note] = await _readWavDurationMs(path);
+
+        final sample = await _loadStudioSample(path);
+        sources[note.note] = sample.source;
+        durations[note.note] = sample.durationMs;
       }
 
-      final pool = await Future.wait(
-        List<Future<_StudioVoiceSlot>>.generate(definition.maxPolyphony, (
-          _,
-        ) async {
-          final player = AudioPlayer();
-          await player.setPlayerMode(_studioPlayerMode);
-          await player.setReleaseMode(ReleaseMode.stop);
-          return _StudioVoiceSlot(player);
-        }, growable: false),
-      );
-
-      _samplePathsByInstrument[instrumentId] = paths;
+      _sampleSourcesByInstrument[instrumentId] = sources;
       _sampleDurationMsByInstrument[instrumentId] = durations;
-      _voicePoolsByInstrument[instrumentId] = pool;
       _readyInstrumentIds.add(instrumentId);
 
       return StudioInstrumentPrepareResult(
@@ -579,6 +674,45 @@ class RadioService {
     } finally {
       _preparingInstrumentIds.remove(instrumentId);
     }
+  }
+
+  Future<_LoadedStudioSample> _loadStudioSample(String path) async {
+    final cached = _sharedSamplesByPath[path];
+    if (cached != null) return cached;
+
+    final pending = _sharedSampleLoadsByPath[path];
+    if (pending != null) return pending;
+
+    final loading = _loadStudioSampleInternal(path);
+    _sharedSampleLoadsByPath[path] = loading;
+
+    try {
+      final loaded = await loading;
+      _sharedSamplesByPath[path] = loaded;
+      return loaded;
+    } finally {
+      if (identical(_sharedSampleLoadsByPath[path], loading)) {
+        _sharedSampleLoadsByPath.remove(path);
+      }
+    }
+  }
+
+  Future<_LoadedStudioSample> _loadStudioSampleInternal(String path) async {
+    await _ensureStudioEngineReady();
+
+    // 保留原本 WAV parser：錄音 duration clamp 與舊版本完全相同。
+    final durationMs = await _readWavDurationMs(path);
+
+    final source = await _studioEngine.loadFile(
+      path,
+      mode: LoadMode.memory,
+      autoDispose: false,
+    );
+
+    return _LoadedStudioSample(
+      source: source,
+      durationMs: durationMs,
+    );
   }
 
   int getStudioNoteDurationMs(String instrumentId, String note) {
@@ -643,59 +777,49 @@ class RadioService {
     String note, {
     double volume = 1.0,
   }) async {
-    final path = _samplePathsByInstrument[instrumentId]?[note];
+    final source = _sampleSourcesByInstrument[instrumentId]?[note];
     final maximumDurationMs = getStudioNoteDurationMs(instrumentId, note);
-    final pool = _voicePoolsByInstrument[instrumentId];
-    if (path == null ||
-        maximumDurationMs <= 0 ||
-        pool == null ||
-        pool.isEmpty) {
-      return null;
-    }
-
-    var slot = pool.firstWhere(
-      (candidate) => !candidate.active,
-      orElse: () => pool.reduce(
-        (oldest, candidate) =>
-            candidate.allocationOrder < oldest.allocationOrder
-            ? candidate
-            : oldest,
-      ),
-    );
-
-    // 超過 polyphony 時才會回收最舊聲音；一般手機多點觸控不會走到這裡。
-    if (slot.active) {
-      slot.generation += 1;
-      slot.completionTimer?.cancel();
-      try {
-        await slot.player.setVolume(0);
-        await slot.player.stop();
-      } catch (_) {}
-    }
-
-    final voiceId = _nextVoiceId++;
-    final generation = ++slot.generation;
-    slot
-      ..voiceId = voiceId
-      ..allocationOrder = ++_voiceAllocationOrder
-      ..active = true
-      ..volume = volume.clamp(0.0, 1.0).toDouble();
+    if (source == null || maximumDurationMs <= 0) return null;
 
     try {
-      await slot.player.play(
-        DeviceFileSource(path, mimeType: 'audio/wav'),
-        volume: slot.volume,
-        position: Duration.zero,
-        mode: _studioPlayerMode,
+      await _ensureStudioEngineReady();
+
+      final normalizedVolume = volume.clamp(0.0, 1.0).toDouble();
+      final handle = _studioEngine.play(
+        source,
+        volume: normalizedVolume,
       );
+
+      /*
+       * 即時按鍵比背景 score 更重要。
+       * 使用 protect 避免極端複雜的伴奏正在播放時，新按下的琴鍵因 active voice
+       * 上限而被 engine 優先回收。
+       */
+      _studioEngine.setProtectVoice(handle, true);
+
+      final voiceId = _nextVoiceId++;
       final startedAt = DateTime.now();
-      slot.completionTimer = Timer(
-        Duration(milliseconds: maximumDurationMs + 60),
+      final state = _StudioVoiceState(
+        voiceId: voiceId,
+        instrumentId: instrumentId,
+        note: note,
+        handle: handle,
+        startedAt: startedAt,
+        maximumDurationMs: maximumDurationMs,
+        volume: normalizedVolume,
+      );
+
+      state.cleanupTimer = Timer(
+        Duration(milliseconds: maximumDurationMs + 180),
         () {
-          if (slot.generation != generation) return;
-          unawaited(_finishStudioVoice(slot, generation));
+          final current = _liveStudioVoices[voiceId];
+          if (!identical(current, state)) return;
+          _liveStudioVoices.remove(voiceId);
         },
       );
+
+      _liveStudioVoices[voiceId] = state;
+
       return StudioNotePlayback(
         voiceId: voiceId,
         instrumentId: instrumentId,
@@ -704,30 +828,11 @@ class RadioService {
         startedAt: startedAt,
       );
     } catch (e) {
-      if (slot.generation == generation) {
-        slot
-          ..active = false
-          ..completionTimer = null;
-      }
       // 播放單一 sample 失敗不應中斷整個錄音 session。
       // ignore: avoid_print
       print('[RadioService] sample playback failed ($instrumentId/$note): $e');
       return null;
     }
-  }
-
-  Future<void> _finishStudioVoice(_StudioVoiceSlot slot, int generation) async {
-    if (slot.generation != generation) return;
-    try {
-      // Darwin 的 AVPlayerItem 完成通知與 Dart timer 並非同一時刻；明確
-      // stop 可確保同一 slot 下次被重用時已回到音檔開頭。
-      await slot.player.stop();
-    } catch (_) {}
-    if (slot.generation != generation) return;
-    slot
-      ..active = false
-      ..completionTimer = null
-      ..volume = 1.0;
   }
 
   Future<int> releaseStudioNote(
@@ -739,60 +844,72 @@ class RadioService {
         .inMilliseconds
         .clamp(0, playback.maximumDurationMs)
         .toInt();
-    final pool = _voicePoolsByInstrument[playback.instrumentId];
-    if (pool == null) return heldMs;
-    _StudioVoiceSlot? slot;
-    for (final candidate in pool) {
-      if (candidate.voiceId == playback.voiceId) {
-        slot = candidate;
-        break;
-      }
-    }
-    if (slot == null || !slot.active) return heldMs;
 
-    final generation = slot.generation;
-    slot.completionTimer?.cancel();
-    slot.completionTimer = null;
+    final state = _liveStudioVoices[playback.voiceId];
+    if (state == null) return heldMs;
+
     final definition = getStudioInstrument(playback.instrumentId);
     final minimumTriggerMs = min(
       definition.minimumTriggerDurationMs,
       playback.maximumDurationMs,
     );
+
     final remainingTriggerMs = minimumTriggerMs - heldMs;
     if (remainingTriggerMs > 0) {
       await Future<void>.delayed(Duration(milliseconds: remainingTriggerMs));
-      if (slot.generation != generation || !slot.active) return heldMs;
+
+      if (!identical(_liveStudioVoices[playback.voiceId], state)) {
+        return heldMs;
+      }
+
       heldMs = DateTime.now()
           .difference(playback.startedAt)
           .inMilliseconds
           .clamp(0, playback.maximumDurationMs)
           .toInt();
     }
+
+    state.cleanupTimer?.cancel();
+    state.cleanupTimer = null;
+
     final fade =
         fadeDuration ??
         Duration(milliseconds: definition.releaseFadeDurationMs);
-    final steps = fade.inMilliseconds <= 0 ? 0 : 6;
 
     try {
-      for (var step = 1; step <= steps; step++) {
-        await Future<void>.delayed(
-          Duration(milliseconds: max(1, fade.inMilliseconds ~/ steps)),
-        );
-        if (slot.generation != generation || !slot.active) return heldMs;
-        await slot.player.setVolume(slot.volume * (1 - step / steps));
+      if (!_studioEngine.getIsValidVoiceHandle(state.handle)) {
+        return heldMs;
       }
-      if (slot.generation == generation && slot.active) {
-        await slot.player.stop();
+
+      if (fade <= Duration.zero) {
+        await _studioEngine.stop(state.handle);
+      } else {
+        /*
+         * 淡出完全交由 native audio clock 執行。
+         * 不再用 Dart 6 段 Timer 去改音量，因此 key-up 不會出現階梯式音量、
+         * frame jank 也不會影響聲音淡出的時間。
+         */
+        final fadeStart = _studioEngine.getEngineTime() +
+            const Duration(milliseconds: 1);
+        _studioEngine.fadeScheduled(
+          state.handle,
+          fadeStart,
+          0.0,
+          fade,
+          thenStop: true,
+        );
+
+        // 保留既有 API 語意：releaseStudioNote Future 在淡出結束後才完成。
+        await Future<void>.delayed(fade + const Duration(milliseconds: 4));
       }
     } catch (_) {
       // 放開單音失敗不應影響其他聲部或錄音資料。
     } finally {
-      if (slot.generation == generation) {
-        slot
-          ..active = false
-          ..volume = 1.0;
+      if (identical(_liveStudioVoices[playback.voiceId], state)) {
+        _liveStudioVoices.remove(playback.voiceId);
       }
     }
+
     return heldMs;
   }
 
@@ -823,7 +940,7 @@ class RadioService {
 
   /// 共用音樂播放入口。
   ///
-  /// [musicData] 直接接受黑膠 artifact 的 `craftData`：
+  /// [musicData] 格式完全沿用既有黑膠 craftData，不做任何 schema 變更：
   /// {
   ///   schemaVersion,
   ///   maxDurationMs,
@@ -835,15 +952,12 @@ class RadioService {
   ///   }]
   /// }
   ///
-  /// 此 function 會：
-  /// 1. 解析所有 track。
-  /// 2. Local-first 準備需要的樂器 sample；本機已有時不讀 Storage。
-  /// 3. 若缺檔，透過 [confirmInstrumentDownload] 由呼叫畫面取得同意。
-  /// 4. 依 atMs 排程播放，並可從 [startPositionMs] 開始。
+  /// 音訊架構變更：
+  /// - 舊：每個 note 用 Dart Timer 到點後才呼叫 native AudioPlayer。
+  /// - 新：先讀一次 SoLoud engine clock，把整份 score 的 note 全部用
+  ///   playScheduled() 排入 native scheduler。
   ///
-  /// 同一個 RadioService 同時間只保留一個 music-data playback；再次呼叫會先
-  /// 取消上一首的排程。手動敲擊單音仍可透過 [playStudioNote]。
-  /// 回傳 false 代表沒有可播放軌道，或使用者取消下載。
+  /// 所以 UI rebuild、GC、動畫、Firebase callback 都不再影響音符彼此的間距。
   Future<bool> playMusicData(
     Map<String, dynamic> musicData, {
     Duration startDelay = const Duration(milliseconds: 70),
@@ -893,22 +1007,54 @@ class RadioService {
       if (!confirmed) return false;
     }
 
-    // 先準備完整音源，確保真正開始計時後不會因下載造成各軌錯位。
+    // 真正開始 clock 之前，先把所有需要的 WAV 完整下載、解析並解碼進 RAM。
     await Future.wait(
       instrumentIds.map(
         (instrumentId) => prepareStudioInstrument(instrumentId),
       ),
     );
+    await _ensureStudioEngineReady();
 
     final generation = ++_musicPlaybackGeneration;
     final playbackStartMs = startPositionMs
         .clamp(0, vinylMaxDurationMs)
         .toInt();
+
     var lastEventMs = 0;
+    var scheduledCount = 0;
+
+    /*
+     * 先預留 native scheduling lead time，再一次排完整份 score。
+     *
+     * 為什麼不直接用 startDelay 當 lead：
+     * 複雜腳本可能有數百甚至上千個 event；即使 playScheduled 本身很快，
+     * Dart -> FFI 仍需要一點時間。若 anchor 只有 35/70ms，最前面的音符可能
+     * 在「整份 score 還沒排完」時就已經開始。
+     *
+     * 這裡的 lead 只發生在 playMusicData() await 期間；方法會刻意等到
+     * 距離 engineStart 剩下呼叫端指定的 startDelay 才 return。
+     * 因此 StudioWidget 既有的
+     *   _transportStartAt = DateTime.now().add(startDelay)
+     * 完全不用改，UI 與聲音仍維持原本同步語意。
+     */
+    final requestedStartDelay =
+        startDelay < Duration.zero ? Duration.zero : startDelay;
+    final eventCountForScheduling = tracks.fold<int>(
+      0,
+      (total, track) => total + track.events.length,
+    );
+    final schedulingLeadMs = max(
+      requestedStartDelay.inMilliseconds + 120,
+      min(2000, 180 + eventCountForScheduling),
+    );
+    final engineStart =
+        _studioEngine.getEngineTime() +
+        Duration(milliseconds: schedulingLeadMs);
 
     for (final track in tracks) {
       for (final event in track.events) {
         if (event.atMs < 0 || event.atMs > vinylMaxDurationMs) continue;
+
         final eventEndMs = min(
           vinylMaxDurationMs,
           event.atMs + max(0, event.durationMs),
@@ -920,50 +1066,117 @@ class RadioService {
             event.durationMs > 0 && eventEndMs > playbackStartMs;
         if (startsBeforePlayback && !continuesPastPlayback) continue;
 
+        final instrumentId = event.instrumentId.isEmpty
+            ? track.instrumentId
+            : event.instrumentId;
+
+        final source = _sampleSourcesByInstrument[instrumentId]?[event.note];
+        final sampleDurationMs =
+            _sampleDurationMsByInstrument[instrumentId]?[event.note] ?? 0;
+        if (source == null || sampleDurationMs <= 0) continue;
+
         final eventDelayMs = startsBeforePlayback
             ? 0
             : event.atMs - playbackStartMs;
+        final scheduledStart =
+            engineStart + Duration(milliseconds: eventDelayMs);
 
-        final timer = Timer(
-          startDelay + Duration(milliseconds: eventDelayMs),
-          () async {
-            if (generation != _musicPlaybackGeneration) return;
-            final instrumentId = event.instrumentId.isEmpty
-                ? track.instrumentId
-                : event.instrumentId;
-            final playback = await startStudioNote(
-              instrumentId,
-              event.note,
-              volume: event.velocity,
-            );
-            if (playback == null) return;
-            if (generation != _musicPlaybackGeneration) {
-              await releaseStudioNote(playback, fadeDuration: Duration.zero);
-              return;
-            }
-            if (event.durationMs <= 0) return;
+        try {
+          final handle = _studioEngine.playScheduled(
+            source,
+            scheduledStart,
+            volume: event.velocity.clamp(0.0, 1.0).toDouble(),
+          );
 
-            final releaseAfterMs = min(
-              min(
-                startsBeforePlayback
-                    ? eventEndMs - playbackStartMs
-                    : event.durationMs,
-                playback.maximumDurationMs,
-              ),
-              vinylMaxDurationMs - max(event.atMs, playbackStartMs),
-            ).toInt();
-            final releaseTimer = Timer(
-              Duration(milliseconds: releaseAfterMs),
-              () {
-                if (generation != _musicPlaybackGeneration) return;
-                unawaited(releaseStudioNote(playback));
-              },
+          _scheduledMusicVoices.add(
+            _ScheduledStudioVoice(
+              instrumentId: instrumentId,
+              handle: handle,
+            ),
+          );
+          scheduledCount += 1;
+
+          if (event.durationMs <= 0) {
+            // 木琴等 one-shot 樂器保留完整自然尾音，不做硬切。
+            continue;
+          }
+
+          /*
+           * 舊版邏輯是在 duration 到點後呼叫 releaseStudioNote()，
+           * 再做 releaseFadeDurationMs 淡出。
+           *
+           * 新版保持相同聲音語意，只是把這兩個時間點一次排進 native clock：
+           *   recorded duration 結束 -> 開始 release fade -> fade 完成後 stop
+           *
+           * craftData 的 durationMs 定義完全不變。
+           */
+          final remainingDurationMs = min(
+            min(
+              startsBeforePlayback
+                  ? eventEndMs - playbackStartMs
+                  : event.durationMs,
+              sampleDurationMs,
+            ),
+            vinylMaxDurationMs - max(event.atMs, playbackStartMs),
+          ).toInt();
+
+          if (remainingDurationMs <= 0) continue;
+
+          final definition = getStudioInstrument(instrumentId);
+          final releaseFade = Duration(
+            milliseconds: definition.releaseFadeDurationMs,
+          );
+          final releaseAt =
+              scheduledStart + Duration(milliseconds: remainingDurationMs);
+
+          if (releaseFade <= Duration.zero) {
+            _studioEngine.stopScheduled(handle, releaseAt);
+          } else {
+            _studioEngine.fadeScheduled(
+              handle,
+              releaseAt,
+              0.0,
+              releaseFade,
+              thenStop: true,
             );
-            _musicPlaybackTimers.add(releaseTimer);
-          },
-        );
-        _musicPlaybackTimers.add(timer);
+          }
+        } catch (error) {
+          // 單一腳本 event 錯誤不應讓整張黑膠剩下的音符全部停止排程。
+          // ignore: avoid_print
+          print(
+            '[RadioService] scheduled sample failed '
+            '($instrumentId/${event.note} @ ${event.atMs}ms): $error',
+          );
+        }
       }
+    }
+
+    if (generation != _musicPlaybackGeneration) {
+      await stopMusicPlayback(stopVoices: true);
+      return false;
+    }
+
+    if (scheduledCount == 0) {
+      onCompleted?.call();
+      return false;
+    }
+
+    /*
+     * 保持既有 public API 的 startDelay 語意：
+     * playMusicData() 回傳後，再過 startDelay 才真正開始出聲。
+     *
+     * schedulingLead 比 startDelay 多出的時間只用來提前把複雜樂譜送入
+     * native scheduler，不會讓 StudioWidget 的 transport 與聲音錯位。
+     */
+    final returnAt = engineStart - requestedStartDelay;
+    final waitUntilReturn = returnAt - _studioEngine.getEngineTime();
+    if (waitUntilReturn > Duration.zero) {
+      await Future<void>.delayed(waitUntilReturn);
+    }
+
+    if (generation != _musicPlaybackGeneration) {
+      await stopMusicPlayback(stopVoices: true);
+      return false;
     }
 
     final declaredLength =
@@ -973,33 +1186,47 @@ class RadioService {
       declaredLength,
     ).clamp(playbackStartMs, vinylMaxDurationMs).toInt();
 
+    /*
+     * 唯一留下的 Dart Timer 只更新 UI completion callback。
+     * 它不控制任何 note 的開始、結束或 fade，因此就算 Timer 晚幾十 ms，
+     * 聲音本身仍完全照 native scheduler 播放。
+     */
     _musicPlaybackCompletionTimer = Timer(
-      startDelay +
+      requestedStartDelay +
           Duration(milliseconds: completionAtMs - playbackStartMs + 350),
       () {
         if (generation != _musicPlaybackGeneration) return;
-        _musicPlaybackTimers.clear();
         _musicPlaybackCompletionTimer = null;
         onCompleted?.call();
       },
     );
+
     return true;
   }
 
-  /// 只停止由 [playMusicData] 建立的排程。
-  ///
-  /// [stopVoices] 為 true 時會一併停止目前 sample 尾音，適合按下停止鍵；
-  /// 為 false 時只取消尚未觸發的事件。
+  /// 停止目前這個 RadioService 排入 SoLoud 的 score。
   Future<void> stopMusicPlayback({bool stopVoices = true}) async {
     _musicPlaybackGeneration += 1;
 
-    for (final timer in _musicPlaybackTimers) {
-      timer.cancel();
-    }
-    _musicPlaybackTimers.clear();
-
     _musicPlaybackCompletionTimer?.cancel();
     _musicPlaybackCompletionTimer = null;
+
+    final scheduled = List<_ScheduledStudioVoice>.from(_scheduledMusicVoices);
+    _scheduledMusicVoices.clear();
+
+    if (scheduled.isNotEmpty && _studioEngine.isInitialized) {
+      await Future.wait(
+        scheduled.map((voice) async {
+          try {
+            if (_studioEngine.getIsValidVoiceHandle(voice.handle)) {
+              await _studioEngine.stop(voice.handle);
+            }
+          } catch (_) {
+            // 已自然結束 / 已失效的 handle 不需要再處理。
+          }
+        }),
+      );
+    }
 
     if (stopVoices) {
       await stopStudioAudio();
@@ -1007,43 +1234,72 @@ class RadioService {
   }
 
   Future<void> stopStudioAudio() async {
-    for (final pool in _voicePoolsByInstrument.values) {
-      for (final slot in pool) {
-        slot.generation += 1;
-        slot.completionTimer?.cancel();
-        slot
-          ..completionTimer = null
-          ..active = false;
-        try {
-          await slot.player.stop();
-        } catch (_) {}
-      }
+    final voices = List<_StudioVoiceState>.from(_liveStudioVoices.values);
+    _liveStudioVoices.clear();
+
+    for (final voice in voices) {
+      voice.cleanupTimer?.cancel();
+      voice.cleanupTimer = null;
     }
+
+    if (voices.isEmpty || !_studioEngine.isInitialized) return;
+
+    await Future.wait(
+      voices.map((voice) async {
+        try {
+          if (_studioEngine.getIsValidVoiceHandle(voice.handle)) {
+            await _studioEngine.stop(voice.handle);
+          }
+        } catch (_) {}
+      }),
+    );
   }
 
   Future<void> disposeStudioInstrument(String instrumentId) async {
-    final pool = _voicePoolsByInstrument.remove(instrumentId);
-    _samplePathsByInstrument.remove(instrumentId);
+    /*
+     * 不 dispose _sharedSamplesByPath 裡的 AudioSource。
+     * SoLoud 是 App 級 singleton，錄音室 / 唱片機 / 交易所可能分別持有
+     * RadioService。卸載其中一頁不應把另一頁正要使用的同一支 piano_C4.wav
+     * 從 native engine 中移除。
+     *
+     * 音檔總量有限，保留解碼後 sample 也能讓跨頁試聽立即開始。
+     */
+    _sampleSourcesByInstrument.remove(instrumentId);
     _sampleDurationMsByInstrument.remove(instrumentId);
     _readyInstrumentIds.remove(instrumentId);
 
-    if (pool == null) return;
-    for (final slot in pool) {
-      slot.generation += 1;
-      slot.completionTimer?.cancel();
+    final liveVoiceIds = _liveStudioVoices.entries
+        .where((entry) => entry.value.instrumentId == instrumentId)
+        .map((entry) => entry.key)
+        .toList(growable: false);
+
+    for (final voiceId in liveVoiceIds) {
+      final state = _liveStudioVoices.remove(voiceId);
+      if (state == null) continue;
+      state.cleanupTimer?.cancel();
       try {
-        await slot.player.dispose();
+        if (_studioEngine.isInitialized &&
+            _studioEngine.getIsValidVoiceHandle(state.handle)) {
+          await _studioEngine.stop(state.handle);
+        }
       } catch (_) {}
     }
   }
 
   Future<void> disposeStudioAudio() async {
     await stopMusicPlayback(stopVoices: true);
-    final ids = _voicePoolsByInstrument.keys.toList(growable: false);
-    for (final id in ids) {
-      await disposeStudioInstrument(id);
-    }
+
+    _sampleSourcesByInstrument.clear();
+    _sampleDurationMsByInstrument.clear();
+    _readyInstrumentIds.clear();
     _preparingInstrumentIds.clear();
+
+    /*
+     * 刻意不呼叫 SoLoud.deinit()/disposeAllSources()。
+     * Engine 與已解碼樂器 sample 是 App 級快取；這可避免從錄音室切到唱片機
+     * 或交易所時反覆重啟 audio device / 重新 decode，降低卡頓與 Android
+     * Audio HAL 啟停問題。
+     */
   }
 
   Map<String, dynamic> buildVinylCraftData(List<StudioTrack> tracks) {

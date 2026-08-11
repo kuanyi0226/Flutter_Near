@@ -1,8 +1,8 @@
 import '../classes/station_user.dart';
 
 class AppData {
-  static String app_version = "Alpha V0.0.1";
-  static String email = 'near.taiwan@gmail.com';
+  static const String app_version = "Alpha V0.0.2";
+  static const String email = 'near.taiwan@gmail.com';
 
   static StationUser? stationUser;
   static String? checkinDate; // for daliy check in

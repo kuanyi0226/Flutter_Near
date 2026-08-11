@@ -16,10 +16,11 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.0.1+2
+version: 0.0.2+5
 
 environment:
-  sdk: ^3.10.1
+  sdk: ^3.11.0
+  flutter: ">=3.41.0"
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -46,7 +47,13 @@ dependencies:
   flutter_cache_manager: ^3.4.1
 
   record: ^7.0.0 # For low-quality audio recording
-  audioplayers: ^6.0.0 # For audio playback
+  audioplayers: ^6.8.1
+  audioplayers_android_exo: ^0.1.4
+
+  # 樂器演奏、黑膠/樂譜播放專用低延遲引擎。
+  # 其餘既有 AudioPlayer 功能仍維持 audioplayers，不改其他音訊邏輯。
+  flutter_soloud: ^4.1.7
+
   path_provider: ^2.1.1 # To get temporary directory for recording
   url_launcher: ^6.3.2
   vector_math: ^2.1.4
