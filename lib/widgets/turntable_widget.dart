@@ -646,7 +646,6 @@ class _GramophoneView extends StatelessWidget {
                     child: _VinylAsset(
                       imagePath: vinylImagePath,
                       size: recordSize,
-                      showRotationMark: true,
                     ),
                   ),
                 ),
@@ -934,13 +933,8 @@ class _ToneArmPainter extends CustomPainter {
 class _VinylAsset extends StatelessWidget {
   final String imagePath;
   final double size;
-  final bool showRotationMark;
 
-  const _VinylAsset({
-    required this.imagePath,
-    required this.size,
-    this.showRotationMark = false,
-  });
+  const _VinylAsset({required this.imagePath, required this.size});
 
   @override
   Widget build(BuildContext context) {
@@ -959,18 +953,6 @@ class _VinylAsset extends StatelessWidget {
                     errorBuilder: (_, __, ___) => const _FallbackVinyl(),
                   ),
           ),
-          if (showRotationMark)
-            Align(
-              alignment: const Alignment(0.0, -0.55),
-              child: Container(
-                width: math.max(3.0, size * 0.035).toDouble(),
-                height: math.max(3.0, size * 0.035).toDouble(),
-                decoration: const BoxDecoration(
-                  color: Colors.white54,
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ),
         ],
       ),
     );
