@@ -63,18 +63,55 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
   }
 
   Future<void> _prepareInitPage() async {
-    /*
-     * 先確保使用者資料已載入。
-     */
-    if (FirebaseAuth.instance.currentUser != null &&
-        AppData.stationUser == null) {
-      await AuthService.loadCurrentUserInfo();
+    final firebaseUser = FirebaseAuth.instance.currentUser;
+
+    if (firebaseUser != null) {
+      /*
+       * AuthPage 是登入後唯一決定是否播放新手教學的入口。
+       *
+       * Google / Email 第一次登入時，Firebase Auth 的狀態變化可能早於
+       * users/{uid} 建立完成。若此刻 users 還不存在，
+       * AuthService.loadCurrentUserInfo() 會回傳 null；這本身就代表
+       * 玩家仍在第一次建立 users 資料的流程，因此必須顯示 tutorial。
+       */
+      if (AppData.stationUser == null) {
+        final loadedUser = await AuthService.loadCurrentUserInfo();
+
+        if (loadedUser == null) {
+          _showTutorial = true;
+
+          /*
+           * 互動式 Google / Email 註冊的 AuthService Future 仍會繼續完成
+           * users/{uid} 建立並寫入 AppData。這裡只等待本地 AppData，
+           * 不重複輪詢 Firestore，避免增加 reads。
+           */
+          final deadline = DateTime.now().add(const Duration(seconds: 6));
+          while (AppData.stationUser == null &&
+              DateTime.now().isBefore(deadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 80));
+          }
+
+          if (AppData.stationUser == null) {
+            // 最後只補一次讀取，處理剛好在等待期間完成的 Firestore 寫入。
+            await AuthService.loadCurrentUserInfo();
+          }
+
+          if (AppData.stationUser == null) {
+            throw StateError('使用者資料尚未建立完成');
+          }
+
+          // 清除 AuthService 內同一輪註冊可能留下的新手 flag，避免重複播放。
+          AuthService.consumeNewUserTutorialFlag();
+        } else {
+          _showTutorial = AuthService.consumeNewUserTutorialFlag();
+        }
+      } else {
+        // signIn / signUp 已先完成 user 建立時，直接使用 AuthService 的一次性 flag。
+        _showTutorial = AuthService.consumeNewUserTutorialFlag();
+      }
     }
 
     if (!mounted) return;
-
-    // 冷啟動的既有登入者會是 false；剛完成註冊或首次 Google 登入則為 true。
-    _showTutorial = AuthService.consumeNewUserTutorialFlag();
 
     /*
      * 在 AuthLoadingPage 仍顯示時，先把初始化背景完整解碼並放進快取。

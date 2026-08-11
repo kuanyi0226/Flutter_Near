@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../../materials/app_colors.dart';
 import '../../widgets/my_text.dart';
 import '../../services/auth_service.dart';
-import 'init_page.dart';
 import '../drawer/terms_privacy_page.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -63,22 +62,11 @@ class _RegisterPageState extends State<RegisterPage> {
         userName: name,
       );
 
-      if (!mounted) return;
-      final showTutorial = AuthService.consumeNewUserTutorialFlag();
-
-      await precacheImage(
-        const AssetImage(InitPage.backgroundAsset),
-        context,
-      );
-
-      if (!mounted) return;
-
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(
-          builder: (_) => InitPage(showTutorial: showTutorial),
-        ),
-        (route) => false,
-      );
+      /*
+       * 註冊成功後由 AuthPage 的 authStateChanges() 統一進入 InitPage，
+       * 並由 AuthPage 判斷 users/{uid} 是否為第一次建立。
+       * RegisterPage 不再自行 consume tutorial flag，避免兩邊競爭同一個 flag。
+       */
     } catch (e) {
       _showError('註冊失敗：$e');
     } finally {

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../../materials/app_colors.dart';
 import '../../widgets/my_text.dart';
 import '../../services/auth_service.dart';
-import 'init_page.dart';
 import 'forgot_password_page.dart';
 import '../drawer/terms_privacy_page.dart';
 
@@ -151,20 +150,12 @@ class _LoginPageState extends State<LoginPage> {
     try {
       await AuthService.signInWithEmail(email: email, password: password);
 
-      if (!mounted) return;
-
-      final showTutorial = AuthService.consumeNewUserTutorialFlag();
-
-      await precacheImage(const AssetImage(InitPage.backgroundAsset), context);
-
-      if (!mounted) return;
-
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(
-          builder: (_) => InitPage(showTutorial: showTutorial),
-        ),
-        (route) => false,
-      );
+      /*
+       * 成功後不在這裡自行導向 InitPage。
+       * FirebaseAuth.authStateChanges() 會交給 AuthPage 統一判斷
+       * 是否為第一次建立 users/{uid}，避免 LoginPage 與 AuthPage
+       * 同時 consume tutorial flag 造成競態。
+       */
     } catch (error, stackTrace) {
       debugPrint('Email login failed: $error');
       debugPrintStack(stackTrace: stackTrace);
@@ -189,20 +180,10 @@ class _LoginPageState extends State<LoginPage> {
     try {
       await AuthService.signInWithGoogle();
 
-      if (!mounted) return;
-
-      final showTutorial = AuthService.consumeNewUserTutorialFlag();
-
-      await precacheImage(const AssetImage(InitPage.backgroundAsset), context);
-
-      if (!mounted) return;
-
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(
-          builder: (_) => InitPage(showTutorial: showTutorial),
-        ),
-        (route) => false,
-      );
+      /*
+       * Google 同樣交由 AuthPage 統一判斷是否為第一次建立 users/{uid}。
+       * 這樣 Google 新註冊與既有帳號登入都只有一個 tutorial 判斷入口。
+       */
     } catch (error, stackTrace) {
       debugPrint('Google login failed: $error');
       debugPrintStack(stackTrace: stackTrace);

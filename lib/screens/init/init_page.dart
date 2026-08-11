@@ -30,12 +30,7 @@ class InitPage extends StatefulWidget {
 }
 
 class _InitPageState extends State<InitPage> {
-  static const List<String> _tutorialStoragePaths = <String>[
-    'resources/tutorial/page_1.webp',
-    'resources/tutorial/page_2.webp',
-    'resources/tutorial/page_3.webp',
-  ];
-
+  static const String _beginnerTutorialRemoteConfigKey = 'beginner_tutorial';
   static const int _maxTutorialImageBytes = 20 * 1024 * 1024;
 
   final Random _random = Random();
@@ -52,7 +47,9 @@ class _InitPageState extends State<InitPage> {
   bool _tutorialVisible = false;
 
   String _errorMessage = '';
-  List<Uint8List> _tutorialImages = const <Uint8List>[];
+  BeginnerTutorialData? _tutorialData;
+  Map<String, Uint8List> _tutorialImagesByPageId =
+      const <String, Uint8List>{};
 
   int _runToken = 0;
 
@@ -77,7 +74,8 @@ class _InitPageState extends State<InitPage> {
       _showOverlay = true;
       _hasError = false;
       _errorMessage = '';
-      _tutorialImages = const <Uint8List>[];
+      _tutorialData = null;
+      _tutorialImagesByPageId = const <String, Uint8List>{};
       _showTutorialLayer = false;
       _tutorialVisible = false;
       _targetProgress = 0.0;
@@ -95,6 +93,8 @@ class _InitPageState extends State<InitPage> {
             '{"schemaVersion":1,"events":[]}',
         InitContentVersions.remoteConfigKey:
             InitContentVersions.defaultRemoteConfigJson,
+        _beginnerTutorialRemoteConfigKey:
+            '{"schemaVersion":1,"worldview":[],"features":[]}',
       });
 
       _setProgress(0.05, '正在同步資料版本');
@@ -144,22 +144,38 @@ class _InitPageState extends State<InitPage> {
       if (widget.showTutorial) {
         _setProgress(0.77, '正在接收倖存者引導資料');
 
+        final tutorial = _readBeginnerTutorial(remoteConfig);
+        final pages = tutorial.pages;
+        final totalImages = pages.length;
+
+        if (totalImages == 0) {
+          throw const _InitFailure('新手引導沒有可顯示的頁面。');
+        }
+
         final images = await _loadTutorialImages(
+          tutorial: tutorial,
           token: token,
           onFileLoaded: (loadedCount) {
-            final mapped = 0.77 + (loadedCount / 3.0) * 0.13;
-            _setProgress(mapped, '正在讀取新手指引 $loadedCount / 3');
+            final mapped =
+                0.77 + (loadedCount / totalImages.toDouble()) * 0.13;
+            _setProgress(
+              mapped,
+              '正在讀取新手指引 $loadedCount / $totalImages',
+            );
           },
         );
 
         if (!_isCurrent(token)) return;
 
-        _tutorialImages = images;
+        _tutorialData = tutorial;
+        _tutorialImagesByPageId = images;
 
-        for (final bytes in images) {
-          if (!_isCurrent(token)) return;
-          await precacheImage(MemoryImage(bytes), context);
-        }
+        // 圖片已並行下載；解碼預熱也一起並行，避免逐張等待。
+        await Future.wait(
+          images.values.map(
+            (bytes) => precacheImage(MemoryImage(bytes), context),
+          ),
+        );
 
         if (!_isCurrent(token)) return;
 
@@ -216,42 +232,71 @@ class _InitPageState extends State<InitPage> {
     }
   }
 
-  Future<List<Uint8List>> _loadTutorialImages({
+  BeginnerTutorialData _readBeginnerTutorial(
+    FirebaseRemoteConfig remoteConfig,
+  ) {
+    final raw = remoteConfig
+        .getString(_beginnerTutorialRemoteConfigKey)
+        .trim();
+
+    try {
+      return BeginnerTutorialData.fromRemoteConfigJson(raw);
+    } catch (error, stackTrace) {
+      debugPrint('Invalid beginner_tutorial Remote Config: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      throw const _InitFailure('新手引導設定格式錯誤，請稍後重試。');
+    }
+  }
+
+  Future<Map<String, Uint8List>> _loadTutorialImages({
+    required BeginnerTutorialData tutorial,
     required int token,
     required ValueChanged<int> onFileLoaded,
   }) async {
-    final result = <Uint8List>[];
+    final pages = tutorial.pages;
+    var loadedCount = 0;
 
-    for (var index = 0; index < _tutorialStoragePaths.length; index++) {
-      if (!_isCurrent(token)) {
-        throw const _InitFailure('初始化流程已取消。');
-      }
-
-      final path = _tutorialStoragePaths[index];
-
-      try {
-        final bytes = await FirebaseStorage.instance
-            .ref(path)
-            .getData(_maxTutorialImageBytes)
-            .timeout(const Duration(seconds: 20));
-
-        if (bytes == null || bytes.isEmpty) {
-          throw _InitFailure('新手指引圖片為空：$path');
+    // Firebase Storage 沒有這批圖片的單一 bundle 檔，因此這裡用 Future.wait
+    // 同時發出所有圖片下載，不再逐張 await。
+    final entries = await Future.wait(
+      pages.map((page) async {
+        if (!_isCurrent(token)) {
+          throw const _InitFailure('初始化流程已取消。');
         }
 
-        result.add(bytes);
-        onFileLoaded(index + 1);
-      } on TimeoutException {
-        throw _InitFailure('讀取新手指引逾時，請重新連線後再試。');
-      } on FirebaseException catch (error) {
-        debugPrint(
-          'Tutorial image download failed: path=$path, code=${error.code}',
-        );
-        throw const _InitFailure('無法讀取新手指引資源，請稍後重試。');
-      }
+        try {
+          final bytes = await FirebaseStorage.instance
+              .ref(page.imagePath)
+              .getData(_maxTutorialImageBytes)
+              .timeout(const Duration(seconds: 20));
+
+          if (bytes == null || bytes.isEmpty) {
+            throw _InitFailure('新手指引圖片為空：${page.imagePath}');
+          }
+
+          loadedCount += 1;
+          onFileLoaded(loadedCount);
+
+          return MapEntry<String, Uint8List>(page.id, bytes);
+        } on TimeoutException {
+          throw const _InitFailure('讀取新手指引逾時，請重新連線後再試。');
+        } on FirebaseException catch (error) {
+          debugPrint(
+            'Tutorial image download failed: '
+            'path=${page.imagePath}, code=${error.code}',
+          );
+          throw const _InitFailure('無法讀取新手指引資源，請稍後重試。');
+        }
+      }),
+    );
+
+    if (!_isCurrent(token)) {
+      throw const _InitFailure('初始化流程已取消。');
     }
 
-    return List<Uint8List>.unmodifiable(result);
+    return Map<String, Uint8List>.unmodifiable(
+      Map<String, Uint8List>.fromEntries(entries),
+    );
   }
 
   Future<void> _finishTutorial() async {
@@ -267,7 +312,8 @@ class _InitPageState extends State<InitPage> {
 
     setState(() {
       _showTutorialLayer = false;
-      _tutorialImages = const <Uint8List>[];
+      _tutorialData = null;
+      _tutorialImagesByPageId = const <String, Uint8List>{};
     });
   }
 
@@ -414,7 +460,9 @@ class _InitPageState extends State<InitPage> {
               child: const HomePage(),
             ),
 
-            if (_showTutorialLayer && _tutorialImages.length == 3)
+            if (_showTutorialLayer &&
+                _tutorialData != null &&
+                _tutorialImagesByPageId.isNotEmpty)
               IgnorePointer(
                 ignoring: !_tutorialVisible || _showOverlay,
                 child: AnimatedOpacity(
@@ -422,7 +470,8 @@ class _InitPageState extends State<InitPage> {
                   duration: const Duration(milliseconds: 620),
                   curve: Curves.easeInOutCubic,
                   child: TutorialPage(
-                    imageBytes: _tutorialImages,
+                    tutorial: _tutorialData!,
+                    imageBytesByPageId: _tutorialImagesByPageId,
                     onFinished: _finishTutorial,
                   ),
                 ),

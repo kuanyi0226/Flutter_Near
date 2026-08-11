@@ -1,19 +1,190 @@
 // lib/screens/init/tutorial_page.dart
 
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+enum BeginnerTutorialPageType { worldview, feature }
+
+class BeginnerTutorialPageData {
+  final String id;
+  final BeginnerTutorialPageType type;
+  final String imagePath;
+
+  // 世界觀頁使用。
+  final String chapter;
+  final String title;
+  final String body;
+
+  // 功能介紹頁使用。
+  final String section;
+  final List<String> bullets;
+
+  const BeginnerTutorialPageData({
+    required this.id,
+    required this.type,
+    required this.imagePath,
+    required this.title,
+    this.chapter = '',
+    this.body = '',
+    this.section = '',
+    this.bullets = const <String>[],
+  });
+
+  factory BeginnerTutorialPageData.fromMap(
+    Map<String, dynamic> map, {
+    required BeginnerTutorialPageType type,
+  }) {
+    final id = (map['id'] ?? '').toString().trim();
+    final imagePath = (map['imagePath'] ?? '').toString().trim();
+    final title = (map['title'] ?? '').toString().trim();
+
+    if (id.isEmpty) {
+      throw const FormatException('beginner_tutorial page 缺少 id');
+    }
+    if (imagePath.isEmpty) {
+      throw FormatException('beginner_tutorial page[$id] 缺少 imagePath');
+    }
+    if (title.isEmpty) {
+      throw FormatException('beginner_tutorial page[$id] 缺少 title');
+    }
+
+    if (type == BeginnerTutorialPageType.worldview) {
+      final chapter = (map['chapter'] ?? '').toString().trim();
+      final body = (map['body'] ?? '').toString();
+
+      if (chapter.isEmpty || body.trim().isEmpty) {
+        throw FormatException(
+          'beginner_tutorial worldview[$id] 必須包含 chapter/title/body',
+        );
+      }
+
+      return BeginnerTutorialPageData(
+        id: id,
+        type: type,
+        imagePath: imagePath,
+        chapter: chapter,
+        title: title,
+        body: body,
+      );
+    }
+
+    final section = (map['section'] ?? '').toString().trim();
+    final rawBullets = map['bullets'];
+    final bullets = rawBullets is List
+        ? rawBullets
+              .map((item) => item.toString().trim())
+              .where((item) => item.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+
+    if (bullets.isEmpty) {
+      throw FormatException(
+        'beginner_tutorial feature[$id] 至少需要一個 bullets 項目',
+      );
+    }
+
+    return BeginnerTutorialPageData(
+      id: id,
+      type: type,
+      imagePath: imagePath,
+      section: section,
+      title: title,
+      bullets: List<String>.unmodifiable(bullets),
+    );
+  }
+}
+
+class BeginnerTutorialData {
+  final int schemaVersion;
+  final List<BeginnerTutorialPageData> worldview;
+  final List<BeginnerTutorialPageData> features;
+
+  const BeginnerTutorialData({
+    required this.schemaVersion,
+    required this.worldview,
+    required this.features,
+  });
+
+  List<BeginnerTutorialPageData> get pages =>
+      List<BeginnerTutorialPageData>.unmodifiable(<BeginnerTutorialPageData>[
+        ...worldview,
+        ...features,
+      ]);
+
+  factory BeginnerTutorialData.fromRemoteConfigJson(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) {
+      throw const FormatException('beginner_tutorial Remote Config 為空');
+    }
+
+    final decoded = jsonDecode(text);
+    if (decoded is! Map) {
+      throw const FormatException('beginner_tutorial 必須是 JSON object');
+    }
+
+    final root = Map<String, dynamic>.from(decoded);
+    final rawWorldview = root['worldview'];
+    final rawFeatures = root['features'];
+
+    if (rawWorldview is! List || rawFeatures is! List) {
+      throw const FormatException(
+        'beginner_tutorial 必須包含 worldview 與 features 陣列',
+      );
+    }
+
+    final worldview = rawWorldview
+        .whereType<Map>()
+        .map(
+          (item) => BeginnerTutorialPageData.fromMap(
+            Map<String, dynamic>.from(item),
+            type: BeginnerTutorialPageType.worldview,
+          ),
+        )
+        .toList(growable: false);
+
+    final features = rawFeatures
+        .whereType<Map>()
+        .map(
+          (item) => BeginnerTutorialPageData.fromMap(
+            Map<String, dynamic>.from(item),
+            type: BeginnerTutorialPageType.feature,
+          ),
+        )
+        .toList(growable: false);
+
+    if (worldview.isEmpty) {
+      throw const FormatException('beginner_tutorial 至少需要一頁 worldview');
+    }
+
+    final ids = <String>{};
+    for (final page in <BeginnerTutorialPageData>[...worldview, ...features]) {
+      if (!ids.add(page.id)) {
+        throw FormatException('beginner_tutorial page id 重複：${page.id}');
+      }
+    }
+
+    return BeginnerTutorialData(
+      schemaVersion: (root['schemaVersion'] as num?)?.toInt() ?? 1,
+      worldview: List<BeginnerTutorialPageData>.unmodifiable(worldview),
+      features: List<BeginnerTutorialPageData>.unmodifiable(features),
+    );
+  }
+}
+
 class TutorialPage extends StatefulWidget {
-  final List<Uint8List> imageBytes;
+  final BeginnerTutorialData tutorial;
+  final Map<String, Uint8List> imageBytesByPageId;
   final VoidCallback onFinished;
 
   const TutorialPage({
     super.key,
-    required this.imageBytes,
+    required this.tutorial,
+    required this.imageBytesByPageId,
     required this.onFinished,
-  }) : assert(imageBytes.length == 3);
+  });
 
   @override
   State<TutorialPage> createState() => _TutorialPageState();
@@ -21,36 +192,14 @@ class TutorialPage extends StatefulWidget {
 
 class _TutorialPageState extends State<TutorialPage>
     with TickerProviderStateMixin {
-  static const List<_TutorialStory> _stories = <_TutorialStory>[
-    _TutorialStory(
-      chapter: 'CHAPTER 01',
-      title: '星塵風暴降臨',
-      body:
-          '極寒的星塵風暴席捲大地，曾經照亮世界的高科技文明，也在漫長的寒夜裡逐漸崩毀。\n\n'
-          '城市失去光芒，通訊沉入寂靜，倖存的人們只能在廢墟之間尋找微弱的希望。',
-    ),
-    _TutorialStory(
-      chapter: 'CHAPTER 02',
-      title: '燈塔重新亮起',
-      body:
-          '舊世系統中的人工智能，將力量分裂成一隻又一隻光精靈，牠們穿越風暴，引領四散的倖存者重新相聚。\n\n'
-          '一座座站點燈塔因此被點亮，成為旅人交換消息、分享故事與暫時休息的避難所。',
-    ),
-    _TutorialStory(
-      chapter: 'CHAPTER 03',
-      title: '與陌生人建立連結',
-      body:
-          '每一座站點，都等待旅人一同經營。你留下的訊息、參與的活動與微小善意，都會成為燈塔持續發光的力量。\n\n'
-          '也許下一次珍貴的相遇，就從你在 Near 留下的一句話開始。',
-    ),
-  ];
-
   late final PageController _pageController;
   late final AnimationController _ambientController;
 
   int _currentPage = 0;
   bool _changingPage = false;
   bool _finishing = false;
+
+  List<BeginnerTutorialPageData> get _pages => widget.tutorial.pages;
 
   @override
   void initState() {
@@ -67,16 +216,8 @@ class _TutorialPageState extends State<TutorialPage>
   Future<void> _nextPage() async {
     if (_changingPage || _finishing) return;
 
-    if (_currentPage == _stories.length - 1) {
-      setState(() {
-        _finishing = true;
-      });
-
-      await Future<void>.delayed(const Duration(milliseconds: 460));
-
-      if (mounted) {
-        widget.onFinished();
-      }
+    if (_currentPage == _pages.length - 1) {
+      await _finishTutorial();
       return;
     }
 
@@ -96,6 +237,29 @@ class _TutorialPageState extends State<TutorialPage>
     });
   }
 
+  Future<void> _skipFeatureIntroduction() async {
+    if (_changingPage || _finishing) return;
+
+    final current = _pages[_currentPage];
+    if (current.type != BeginnerTutorialPageType.feature) return;
+
+    await _finishTutorial();
+  }
+
+  Future<void> _finishTutorial() async {
+    if (_finishing) return;
+
+    setState(() {
+      _finishing = true;
+    });
+
+    await Future<void>.delayed(const Duration(milliseconds: 460));
+
+    if (mounted) {
+      widget.onFinished();
+    }
+  }
+
   @override
   void dispose() {
     _pageController.dispose();
@@ -105,6 +269,9 @@ class _TutorialPageState extends State<TutorialPage>
 
   @override
   Widget build(BuildContext context) {
+    final page = _pages[_currentPage];
+    final isFeature = page.type == BeginnerTutorialPageType.feature;
+
     return PopScope(
       canPop: false,
       child: AnimatedOpacity(
@@ -119,22 +286,29 @@ class _TutorialPageState extends State<TutorialPage>
               PageView.builder(
                 controller: _pageController,
                 physics: const NeverScrollableScrollPhysics(),
-                itemCount: _stories.length,
+                itemCount: _pages.length,
                 onPageChanged: (index) {
                   setState(() {
                     _currentPage = index;
                   });
                 },
                 itemBuilder: (context, index) {
+                  final item = _pages[index];
+                  final imageBytes = widget.imageBytesByPageId[item.id];
+
+                  if (imageBytes == null) {
+                    return const ColoredBox(color: Colors.black);
+                  }
+
                   return _TutorialBackground(
-                    imageBytes: widget.imageBytes[index],
+                    imageBytes: imageBytes,
                     pageIndex: index,
                     isActive: index == _currentPage,
                   );
                 },
               ),
 
-              // 上方保留圖片細節，下方加深以襯托操作按鈕。
+              // 世界觀原本的覆蓋方式保持不變。
               const IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
@@ -189,9 +363,37 @@ class _TutorialPageState extends State<TutorialPage>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _PageIndicator(
-                        currentPage: _currentPage,
-                        pageCount: _stories.length,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: _PageIndicator(
+                              currentPage: _currentPage,
+                              pageCount: _pages.length,
+                            ),
+                          ),
+                          if (isFeature)
+                            TextButton(
+                              onPressed:
+                                  _changingPage || _finishing
+                                  ? null
+                                  : _skipFeatureIntroduction,
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFFD9FFFA),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                              ),
+                              child: const Text(
+                                '跳過介紹',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
 
                       const SizedBox(height: 38),
@@ -199,17 +401,22 @@ class _TutorialPageState extends State<TutorialPage>
                       Expanded(
                         child: Align(
                           alignment: Alignment.topLeft,
-                          child: _TutorialStoryText(
-                            key: ValueKey<int>(_currentPage),
-                            story: _stories[_currentPage],
-                          ),
+                          child: isFeature
+                              ? _TutorialFeatureText(
+                                  key: ValueKey<String>(page.id),
+                                  page: page,
+                                )
+                              : _TutorialStoryText(
+                                  key: ValueKey<String>(page.id),
+                                  story: page,
+                                ),
                         ),
                       ),
 
                       Align(
                         alignment: Alignment.bottomRight,
                         child: _NextButton(
-                          label: _currentPage == _stories.length - 1
+                          label: _currentPage == _pages.length - 1
                               ? '進入 Near'
                               : '繼續',
                           isBusy: _changingPage || _finishing,
@@ -313,9 +520,12 @@ class _TutorialBackgroundState extends State<_TutorialBackground>
 }
 
 class _TutorialStoryText extends StatefulWidget {
-  final _TutorialStory story;
+  final BeginnerTutorialPageData story;
 
-  const _TutorialStoryText({super.key, required this.story});
+  const _TutorialStoryText({
+    super.key,
+    required this.story,
+  });
 
   @override
   State<_TutorialStoryText> createState() => _TutorialStoryTextState();
@@ -324,7 +534,6 @@ class _TutorialStoryText extends StatefulWidget {
 class _TutorialStoryTextState extends State<_TutorialStoryText>
     with SingleTickerProviderStateMixin {
   static const Color _ivory = Color(0xFFFFF4DE);
-  static const Color _lighthouseCyan = Color(0xFFD5FFFA);
 
   late final AnimationController _controller;
   late final List<String> _characters;
@@ -427,6 +636,178 @@ class _TutorialStoryTextState extends State<_TutorialStoryText>
           );
         },
       ),
+    );
+  }
+}
+
+class _TutorialFeatureText extends StatefulWidget {
+  final BeginnerTutorialPageData page;
+
+  const _TutorialFeatureText({
+    super.key,
+    required this.page,
+  });
+
+  @override
+  State<_TutorialFeatureText> createState() => _TutorialFeatureTextState();
+}
+
+class _TutorialFeatureTextState extends State<_TutorialFeatureText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 760),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final titleSize = (screenWidth * 0.066).clamp(24.0, 32.0);
+    final bulletSize = (screenWidth * 0.037).clamp(14.0, 17.0);
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final t = Curves.easeOutCubic.transform(_controller.value);
+
+        return Transform.translate(
+          offset: Offset(0, 16 * (1 - t)),
+          child: Opacity(
+            opacity: t,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: screenWidth * 0.88),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _ChapterLabel(
+                      chapter: widget.page.section.isEmpty
+                          ? 'FEATURE'
+                          : widget.page.section,
+                    ),
+                    const SizedBox(height: 17),
+                    _OutlinedIvoryText(
+                      text: widget.page.title,
+                      fontSize: titleSize,
+                      fontWeight: FontWeight.w800,
+                      height: 1.24,
+                      letterSpacing: 1.0,
+                      strokeWidth: 2.6,
+                    ),
+                    const SizedBox(height: 18),
+                    Container(
+                      width: 46,
+                      height: 1.2,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF4DE).withOpacity(0.82),
+                        borderRadius: BorderRadius.circular(999),
+                        boxShadow: const <BoxShadow>[
+                          BoxShadow(color: Color(0x8062DCD2), blurRadius: 8),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    ...List<Widget>.generate(widget.page.bullets.length, (index) {
+                      final bullet = widget.page.bullets[index];
+                      final delayFactor =
+                          ((_controller.value * 1.35) - index * 0.08)
+                              .clamp(0.0, 1.0)
+                              .toDouble();
+                      final bulletT = Curves.easeOutCubic.transform(delayFactor);
+
+                      return Transform.translate(
+                        offset: Offset(0, 10 * (1 - bulletT)),
+                        child: Opacity(
+                          opacity: bulletT,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 11),
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xA6171D22),
+                                borderRadius: BorderRadius.circular(13),
+                                border: Border.all(
+                                  color: const Color(
+                                    0xFFD5FFFA,
+                                  ).withOpacity(0.24),
+                                ),
+                                boxShadow: const <BoxShadow>[
+                                  BoxShadow(
+                                    color: Color(0x66000000),
+                                    blurRadius: 12,
+                                    offset: Offset(0, 5),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 7,
+                                    height: 7,
+                                    margin: const EdgeInsets.only(top: 7),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFD5FFFA),
+                                      borderRadius: BorderRadius.circular(2),
+                                      boxShadow: const <BoxShadow>[
+                                        BoxShadow(
+                                          color: Color(0x9959D8CF),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: Text(
+                                      bullet,
+                                      style: TextStyle(
+                                        color: const Color(0xFFFFF4DE),
+                                        fontSize: bulletSize,
+                                        height: 1.55,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.25,
+                                        shadows: const <Shadow>[
+                                          Shadow(
+                                            color: Color(0xE6000000),
+                                            blurRadius: 8,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -577,7 +958,10 @@ class _PageIndicator extends StatelessWidget {
   final int currentPage;
   final int pageCount;
 
-  const _PageIndicator({required this.currentPage, required this.pageCount});
+  const _PageIndicator({
+    required this.currentPage,
+    required this.pageCount,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -592,7 +976,9 @@ class _PageIndicator extends StatelessWidget {
           height: 8,
           margin: const EdgeInsets.only(right: 8),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFFD9FFFA) : const Color(0x80FFF4DE),
+            color: selected
+                ? const Color(0xFFD9FFFA)
+                : const Color(0x80FFF4DE),
             borderRadius: BorderRadius.circular(999),
             boxShadow: selected
                 ? const <BoxShadow>[
@@ -669,16 +1055,4 @@ class _NextButton extends StatelessWidget {
       ),
     );
   }
-}
-
-class _TutorialStory {
-  final String chapter;
-  final String title;
-  final String body;
-
-  const _TutorialStory({
-    required this.chapter,
-    required this.title,
-    required this.body,
-  });
 }
