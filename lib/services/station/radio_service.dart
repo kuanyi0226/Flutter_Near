@@ -320,6 +320,14 @@ class RadioService {
 
   RadioService({this.stationId = ''});
 
+  /// audioplayers 的 PlayerMode 目前只會影響 Android。
+  ///
+  /// 樂器音檔是下載後的 DeviceFileSource WAV；Android 改用預設的
+  /// mediaPlayer 路徑，避免強制 lowLatency 後端造成裝置相容性問題。
+  /// iOS 的既有播放行為不變。
+  PlayerMode get _studioPlayerMode =>
+      Platform.isAndroid ? PlayerMode.mediaPlayer : PlayerMode.lowLatency;
+
   // ---------------------------------------------------------------------------
   // Radio
   // ---------------------------------------------------------------------------
@@ -552,7 +560,7 @@ class RadioService {
           _,
         ) async {
           final player = AudioPlayer();
-          await player.setPlayerMode(PlayerMode.lowLatency);
+          await player.setPlayerMode(_studioPlayerMode);
           await player.setReleaseMode(ReleaseMode.stop);
           return _StudioVoiceSlot(player);
         }, growable: false),
@@ -675,10 +683,10 @@ class RadioService {
 
     try {
       await slot.player.play(
-        DeviceFileSource(path),
+        DeviceFileSource(path, mimeType: 'audio/wav'),
         volume: slot.volume,
         position: Duration.zero,
-        mode: PlayerMode.lowLatency,
+        mode: _studioPlayerMode,
       );
       final startedAt = DateTime.now();
       slot.completionTimer = Timer(
