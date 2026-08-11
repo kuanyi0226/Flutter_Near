@@ -155,10 +155,7 @@ class _LoginPageState extends State<LoginPage> {
 
       final showTutorial = AuthService.consumeNewUserTutorialFlag();
 
-      await precacheImage(
-        const AssetImage(InitPage.backgroundAsset),
-        context,
-      );
+      await precacheImage(const AssetImage(InitPage.backgroundAsset), context);
 
       if (!mounted) return;
 
@@ -196,10 +193,7 @@ class _LoginPageState extends State<LoginPage> {
 
       final showTutorial = AuthService.consumeNewUserTutorialFlag();
 
-      await precacheImage(
-        const AssetImage(InitPage.backgroundAsset),
-        context,
-      );
+      await precacheImage(const AssetImage(InitPage.backgroundAsset), context);
 
       if (!mounted) return;
 

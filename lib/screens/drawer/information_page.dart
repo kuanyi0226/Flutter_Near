@@ -3,6 +3,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:near/screens/drawer/terms_privacy_page.dart';
+import 'package:near/screens/drawer/update_history_page.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../materials/app_colors.dart';
@@ -166,6 +167,10 @@ class InformationPage extends StatefulWidget {
 
 class _InformationPageState extends State<InformationPage> {
   static final Uri _feedbackUri = Uri.https('near-6dcb3.web.app', '/feedback');
+  static final Uri _instructionUri = Uri.https(
+    'near-6dcb3.web.app',
+    '/instruction',
+  );
 
   void _showMessage(String msg, {bool isError = false}) {
     if (!mounted) return;
@@ -201,6 +206,21 @@ class _InformationPageState extends State<InformationPage> {
     } catch (_) {
       if (!mounted) return;
       _showMessage('無法開啟意見回饋頁面，請稍後再試。', isError: true);
+    }
+  }
+
+  Future<void> _openInstruction() async {
+    try {
+      final launched = await launchUrl(
+        _instructionUri,
+        mode: LaunchMode.inAppBrowserView,
+      );
+      if (!launched && mounted) {
+        _showMessage('無法開啟使用教學頁面，請稍後再試。', isError: true);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('無法開啟使用教學頁面，請稍後再試。', isError: true);
     }
   }
 
@@ -421,6 +441,13 @@ class _InformationPageState extends State<InformationPage> {
                 ),
                 const Divider(height: 1, indent: 56, color: Colors.white10),
                 _buildListTile(
+                  icon: Icons.book,
+                  title: 'Near使用教學',
+                  iconColor: AppColors.primaryBlue,
+                  onTap: _openInstruction,
+                ),
+                const Divider(height: 1, indent: 56, color: Colors.white10),
+                _buildListTile(
                   icon: Icons.feedback_outlined,
                   title: '意見回饋',
                   iconColor: AppColors.primaryBlue,
@@ -449,6 +476,17 @@ class _InformationPageState extends State<InformationPage> {
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const TermsPrivacyPage(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1, indent: 56, color: Colors.white10),
+                _buildListTile(
+                  icon: Icons.system_update_alt_rounded,
+                  title: 'App更新日記',
+                  iconColor: AppColors.bodyText, // 💡 採用內文灰[cite: 33]
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const UpdateHistoryPage(),
                     ),
                   ),
                 ),
