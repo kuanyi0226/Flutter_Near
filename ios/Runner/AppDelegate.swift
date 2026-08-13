@@ -1,15 +1,15 @@
+import AVFoundation
+import FirebaseMessaging
 import Flutter
 import UIKit
-import FirebaseMessaging
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var audioSessionChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [
-      UIApplication.LaunchOptionsKey: Any
-    ]?
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     // 明確向 APNs 註冊遠端通知。
     application.registerForRemoteNotifications()
@@ -26,6 +26,54 @@ import FirebaseMessaging
     GeneratedPluginRegistrant.register(
       with: engineBridge.pluginRegistry
     )
+
+    guard
+      let registrar = engineBridge.pluginRegistry.registrar(
+        forPlugin: "NearAudioSession"
+      )
+    else { return }
+
+    let channel = FlutterMethodChannel(
+      name: "tw.near.social/audio_session",
+      binaryMessenger: registrar.messenger()
+    )
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "prepareMusicPlayback" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+
+      let arguments = call.arguments as? [String: Any]
+      let requestedRate =
+        (arguments?["sampleRate"] as? NSNumber)?.doubleValue
+        ?? 44_100
+      let requestedBufferFrames =
+        (arguments?["bufferSize"] as? NSNumber)?.doubleValue ?? 1_024
+      let session = AVAudioSession.sharedInstance()
+
+      do {
+        try session.setCategory(
+          .playback,
+          mode: .default,
+          options: [.allowBluetoothA2DP, .allowAirPlay]
+        )
+        try session.setPreferredSampleRate(requestedRate)
+        try session.setPreferredIOBufferDuration(
+          requestedBufferFrames / requestedRate
+        )
+        try session.setActive(true)
+        result(nil)
+      } catch {
+        result(
+          FlutterError(
+            code: "audio_session_setup_failed",
+            message: error.localizedDescription,
+            details: nil
+          )
+        )
+      }
+    }
+    audioSessionChannel = channel
   }
 
   /// Apple 成功回傳 APNs Device Token。

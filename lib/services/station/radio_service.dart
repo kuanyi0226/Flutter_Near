@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:near/classes/artifact.dart';
 import 'package:near/materials/app_data.dart';
@@ -176,10 +177,7 @@ class _LoadedStudioSample {
   final AudioSource source;
   final int durationMs;
 
-  const _LoadedStudioSample({
-    required this.source,
-    required this.durationMs,
-  });
+  const _LoadedStudioSample({required this.source, required this.durationMs});
 }
 
 class _StudioVoiceState {
@@ -210,6 +208,37 @@ class _ScheduledStudioVoice {
   const _ScheduledStudioVoice({
     required this.instrumentId,
     required this.handle,
+  });
+}
+
+class _MusicScheduleEntry {
+  final String instrumentId;
+  final StudioNoteEvent event;
+  final int scheduledAtMs;
+  final int eventEndMs;
+  final bool startsBeforePlayback;
+
+  const _MusicScheduleEntry({
+    required this.instrumentId,
+    required this.event,
+    required this.scheduledAtMs,
+    required this.eventEndMs,
+    required this.startsBeforePlayback,
+  });
+}
+
+class _MusicPlaybackPlan {
+  final int generation;
+  final int playbackStartMs;
+  final Duration engineStart;
+  final List<_MusicScheduleEntry> entries;
+  int nextEntryIndex = 0;
+
+  _MusicPlaybackPlan({
+    required this.generation,
+    required this.playbackStartMs,
+    required this.engineStart,
+    required this.entries,
   });
 }
 
@@ -279,7 +308,7 @@ class RadioService {
   static List<InstrumentFileSpec> _buildGrandPianoFiles() {
     return List<InstrumentFileSpec>.generate(88, (index) {
       final note = noteNameForMidi(index + 21);
-      return InstrumentFileSpec(key: note, fileName: 'piano_$note.wav');
+      return InstrumentFileSpec(key: note, fileName: 'piano_${note}_hq.wav');
     }, growable: false);
   }
 
@@ -336,6 +365,9 @@ class RadioService {
   /// 在已初始化時再次 init 會先 deinit，會把其他頁面正在使用的音源一起卸載。
   static final SoLoud _studioEngine = SoLoud.instance;
   static Future<void>? _studioEngineInitFuture;
+  static const MethodChannel _audioSessionChannel = MethodChannel(
+    'tw.near.social/audio_session',
+  );
 
   /// 樂器音檔只需要解碼一次。Storage 仍然只負責第一次下載，本地檔案完成後
   /// 會以 LoadMode.memory 載入 SoLoud；後續錄音室、唱片機、交易所試聽可直接
@@ -360,10 +392,12 @@ class RadioService {
       <int, _StudioVoiceState>{};
   int _nextVoiceId = 1;
 
-  /// playMusicData() 會一次把整份樂譜送進 native scheduler。
-  /// 這裡只保留 handle 以便停止、換曲或 scrub；音符時間不再由 Dart Timer 觸發。
+  /// playMusicData() 以滑動視窗把近期樂譜送進 native scheduler。
+  /// 音符仍由 native audio clock 觸發；Dart Timer 只負責提前補入下一批事件。
   final List<_ScheduledStudioVoice> _scheduledMusicVoices =
       <_ScheduledStudioVoice>[];
+  _MusicPlaybackPlan? _musicPlaybackPlan;
+  Timer? _musicSchedulingTimer;
   Timer? _musicPlaybackCompletionTimer;
   int _musicPlaybackGeneration = 0;
 
@@ -371,13 +405,24 @@ class RadioService {
 
   static const int _studioEngineSampleRate = 44100;
 
-  /// 512 frames 在 44.1 kHz 約 11.6 ms。
-  /// 比預設 2048 更適合即時樂器，又比 128/256 留有較多 underrun 餘裕。
-  static const int _studioEngineBufferSize = 512;
+  /// 1024 frames 在 44.1 kHz 約 23 ms。
+  /// 仍保有可演奏延遲，同時避免 iOS 模擬器與較忙碌裝置在 512 frames 下
+  /// 發生 underrun；underrun 會聽起來像連續細碎的電流聲。
+  static const int _studioEngineBufferSize = 1024;
+
+  /// 只預排近期事件，避免數百個尚未開始的 voice 一次塞滿 SoLoud，導致
+  /// 開頭排程逾時、voice stealing 或 UI 已顯示播放但前幾個音尚未排入。
+  static const int _musicScheduleHorizonMs = 1800;
+  static const Duration _musicScheduleRefillInterval = Duration(
+    milliseconds: 400,
+  );
 
   /// UI 同時按鍵數遠低於這個值；提高上限是為了腳本黑膠在快速樂段中
   /// 產生大量重疊尾音時仍不需要 voice stealing。
-  static const int _studioMaxActiveVoices = 256;
+  /// 保留給既有測試與呼叫端的公開容量契約。滑動排程不會一次建立整首曲目的
+  /// voice，但快速琶音、延音與複音仍可在同一個近期視窗內大量重疊。
+  static const int scheduledScoreVoiceCapacity = 512;
+  static const int _studioMaxActiveVoices = scheduledScoreVoiceCapacity;
 
   Future<void> _ensureStudioEngineReady() async {
     if (_studioEngine.isInitialized) {
@@ -408,6 +453,8 @@ class RadioService {
   Future<void> _initializeStudioEngine() async {
     if (_studioEngine.isInitialized) return;
 
+    await prepareStudioAudioOutput();
+
     await _studioEngine.init(
       sampleRate: _studioEngineSampleRate,
       bufferSize: _studioEngineBufferSize,
@@ -417,6 +464,25 @@ class RadioService {
     );
 
     _studioEngine.setMaxActiveVoiceCount(_studioMaxActiveVoices);
+  }
+
+  /// iOS 的錄音套件會把共用 AVAudioSession 切到 playAndRecord；若沒有切回
+  /// playback，藍牙與部分輸出路由可能降到通話品質。SoLoud 刻意不管理
+  /// AVAudioSession，因此由 App 在樂器播放前明確恢復音樂輸出設定。
+  Future<void> prepareStudioAudioOutput() async {
+    if (!Platform.isIOS) return;
+    try {
+      await _audioSessionChannel.invokeMethod<void>('prepareMusicPlayback', {
+        'sampleRate': _studioEngineSampleRate,
+        'bufferSize': _studioEngineBufferSize,
+      });
+    } on MissingPluginException {
+      // 非 iOS 測試環境不會註冊 native channel。
+    } on PlatformException catch (error) {
+      // 音訊 session 設定失敗時保留 SoLoud 原本行為，但留下可追查訊息。
+      // ignore: avoid_print
+      print('[RadioService] audio session setup failed: $error');
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -602,6 +668,7 @@ class RadioService {
     String instrumentId, {
     void Function(int completed, int total)? onProgress,
   }) async {
+    await prepareStudioAudioOutput();
     final definition = getStudioInstrument(instrumentId);
 
     if (_readyInstrumentIds.contains(instrumentId)) {
@@ -709,10 +776,7 @@ class RadioService {
       autoDispose: false,
     );
 
-    return _LoadedStudioSample(
-      source: source,
-      durationMs: durationMs,
-    );
+    return _LoadedStudioSample(source: source, durationMs: durationMs);
   }
 
   int getStudioNoteDurationMs(String instrumentId, String note) {
@@ -785,10 +849,7 @@ class RadioService {
       await _ensureStudioEngineReady();
 
       final normalizedVolume = volume.clamp(0.0, 1.0).toDouble();
-      final handle = _studioEngine.play(
-        source,
-        volume: normalizedVolume,
-      );
+      final handle = _studioEngine.play(source, volume: normalizedVolume);
 
       /*
        * 即時按鍵比背景 score 更重要。
@@ -889,8 +950,8 @@ class RadioService {
          * 不再用 Dart 6 段 Timer 去改音量，因此 key-up 不會出現階梯式音量、
          * frame jank 也不會影響聲音淡出的時間。
          */
-        final fadeStart = _studioEngine.getEngineTime() +
-            const Duration(milliseconds: 1);
+        final fadeStart =
+            _studioEngine.getEngineTime() + const Duration(milliseconds: 1);
         _studioEngine.fadeScheduled(
           state.handle,
           fadeStart,
@@ -954,10 +1015,10 @@ class RadioService {
   ///
   /// 音訊架構變更：
   /// - 舊：每個 note 用 Dart Timer 到點後才呼叫 native AudioPlayer。
-  /// - 新：先讀一次 SoLoud engine clock，把整份 score 的 note 全部用
-  ///   playScheduled() 排入 native scheduler。
+  /// - 新：以滑動視窗提前把近期 note 用 playScheduled() 排入 native scheduler。
   ///
-  /// 所以 UI rebuild、GC、動畫、Firebase callback 都不再影響音符彼此的間距。
+  /// 每個視窗有 1.8 秒提前量，所以 UI rebuild、短暫 GC、動畫或 Firebase
+  /// callback 不會影響音符間距，也不會把整曲待播 voice 一次塞進引擎。
   Future<bool> playMusicData(
     Map<String, dynamic> musicData, {
     Duration startDelay = const Duration(milliseconds: 70),
@@ -968,6 +1029,7 @@ class RadioService {
     void Function()? onCompleted,
   }) async {
     await stopMusicPlayback(stopVoices: true);
+    await prepareStudioAudioOutput();
 
     final hasSoloTracks = soloTrackIds.isNotEmpty;
     final tracks = parseMusicData(musicData)
@@ -1020,37 +1082,8 @@ class RadioService {
         .clamp(0, vinylMaxDurationMs)
         .toInt();
 
-    var lastEventMs = 0;
-    var scheduledCount = 0;
-
-    /*
-     * 先預留 native scheduling lead time，再一次排完整份 score。
-     *
-     * 為什麼不直接用 startDelay 當 lead：
-     * 複雜腳本可能有數百甚至上千個 event；即使 playScheduled 本身很快，
-     * Dart -> FFI 仍需要一點時間。若 anchor 只有 35/70ms，最前面的音符可能
-     * 在「整份 score 還沒排完」時就已經開始。
-     *
-     * 這裡的 lead 只發生在 playMusicData() await 期間；方法會刻意等到
-     * 距離 engineStart 剩下呼叫端指定的 startDelay 才 return。
-     * 因此 StudioWidget 既有的
-     *   _transportStartAt = DateTime.now().add(startDelay)
-     * 完全不用改，UI 與聲音仍維持原本同步語意。
-     */
-    final requestedStartDelay =
-        startDelay < Duration.zero ? Duration.zero : startDelay;
-    final eventCountForScheduling = tracks.fold<int>(
-      0,
-      (total, track) => total + track.events.length,
-    );
-    final schedulingLeadMs = max(
-      requestedStartDelay.inMilliseconds + 120,
-      min(2000, 180 + eventCountForScheduling),
-    );
-    final engineStart =
-        _studioEngine.getEngineTime() +
-        Duration(milliseconds: schedulingLeadMs);
-
+    var lastEventMs = playbackStartMs;
+    final entries = <_MusicScheduleEntry>[];
     for (final track in tracks) {
       for (final event in track.events) {
         if (event.atMs < 0 || event.atMs > vinylMaxDurationMs) continue;
@@ -1069,97 +1102,80 @@ class RadioService {
         final instrumentId = event.instrumentId.isEmpty
             ? track.instrumentId
             : event.instrumentId;
-
         final source = _sampleSourcesByInstrument[instrumentId]?[event.note];
         final sampleDurationMs =
             _sampleDurationMsByInstrument[instrumentId]?[event.note] ?? 0;
         if (source == null || sampleDurationMs <= 0) continue;
-
-        final eventDelayMs = startsBeforePlayback
-            ? 0
-            : event.atMs - playbackStartMs;
-        final scheduledStart =
-            engineStart + Duration(milliseconds: eventDelayMs);
-
-        try {
-          final handle = _studioEngine.playScheduled(
-            source,
-            scheduledStart,
-            volume: event.velocity.clamp(0.0, 1.0).toDouble(),
-          );
-
-          _scheduledMusicVoices.add(
-            _ScheduledStudioVoice(
-              instrumentId: instrumentId,
-              handle: handle,
-            ),
-          );
-          scheduledCount += 1;
-
-          if (event.durationMs <= 0) {
-            // 木琴等 one-shot 樂器保留完整自然尾音，不做硬切。
-            continue;
-          }
-
-          /*
-           * 舊版邏輯是在 duration 到點後呼叫 releaseStudioNote()，
-           * 再做 releaseFadeDurationMs 淡出。
-           *
-           * 新版保持相同聲音語意，只是把這兩個時間點一次排進 native clock：
-           *   recorded duration 結束 -> 開始 release fade -> fade 完成後 stop
-           *
-           * craftData 的 durationMs 定義完全不變。
-           */
-          final remainingDurationMs = min(
-            min(
-              startsBeforePlayback
-                  ? eventEndMs - playbackStartMs
-                  : event.durationMs,
-              sampleDurationMs,
-            ),
-            vinylMaxDurationMs - max(event.atMs, playbackStartMs),
-          ).toInt();
-
-          if (remainingDurationMs <= 0) continue;
-
-          final definition = getStudioInstrument(instrumentId);
-          final releaseFade = Duration(
-            milliseconds: definition.releaseFadeDurationMs,
-          );
-          final releaseAt =
-              scheduledStart + Duration(milliseconds: remainingDurationMs);
-
-          if (releaseFade <= Duration.zero) {
-            _studioEngine.stopScheduled(handle, releaseAt);
-          } else {
-            _studioEngine.fadeScheduled(
-              handle,
-              releaseAt,
-              0.0,
-              releaseFade,
-              thenStop: true,
-            );
-          }
-        } catch (error) {
-          // 單一腳本 event 錯誤不應讓整張黑膠剩下的音符全部停止排程。
-          // ignore: avoid_print
-          print(
-            '[RadioService] scheduled sample failed '
-            '($instrumentId/${event.note} @ ${event.atMs}ms): $error',
-          );
-        }
+        entries.add(
+          _MusicScheduleEntry(
+            instrumentId: instrumentId,
+            event: event,
+            scheduledAtMs: startsBeforePlayback ? playbackStartMs : event.atMs,
+            eventEndMs: eventEndMs,
+            startsBeforePlayback: startsBeforePlayback,
+          ),
+        );
       }
     }
+
+    entries.sort((a, b) => a.scheduledAtMs.compareTo(b.scheduledAtMs));
 
     if (generation != _musicPlaybackGeneration) {
       await stopMusicPlayback(stopVoices: true);
       return false;
     }
 
-    if (scheduledCount == 0) {
+    if (entries.isEmpty) {
       onCompleted?.call();
       return false;
     }
+
+    final requestedStartDelay = startDelay < Duration.zero
+        ? Duration.zero
+        : startDelay;
+
+    /*
+     * 啟播只需要排入第一個滑動視窗，不再讓整首數百個 FFI 呼叫阻塞啟播。
+     * 額外 260 ms 用於穩定喚醒 audio device 與完成第一批 native 排程；方法
+     * 仍會等到距離 engineStart 剩 startDelay 才回傳，因此既有 UI clock 不變。
+     */
+    final schedulingLead = Duration(
+      milliseconds: max(requestedStartDelay.inMilliseconds + 260, 360),
+    );
+    final engineStart = _studioEngine.getEngineTime() + schedulingLead;
+    final plan = _MusicPlaybackPlan(
+      generation: generation,
+      playbackStartMs: playbackStartMs,
+      engineStart: engineStart,
+      entries: entries,
+    );
+    _musicPlaybackPlan = plan;
+
+    _scheduleMusicThrough(plan, playbackStartMs + _musicScheduleHorizonMs);
+
+    _musicSchedulingTimer = Timer.periodic(_musicScheduleRefillInterval, (
+      timer,
+    ) {
+      if (generation != _musicPlaybackGeneration ||
+          !identical(_musicPlaybackPlan, plan)) {
+        timer.cancel();
+        return;
+      }
+
+      final elapsed = _studioEngine.getEngineTime() - engineStart;
+      final elapsedMs = max(0, elapsed.inMilliseconds);
+      _scheduleMusicThrough(
+        plan,
+        playbackStartMs + elapsedMs + _musicScheduleHorizonMs,
+      );
+
+      if (plan.nextEntryIndex >= plan.entries.length) {
+        timer.cancel();
+        if (identical(_musicSchedulingTimer, timer)) {
+          _musicSchedulingTimer = null;
+        }
+      }
+    });
 
     /*
      * 保持既有 public API 的 startDelay 語意：
@@ -1196,6 +1212,11 @@ class RadioService {
           Duration(milliseconds: completionAtMs - playbackStartMs + 350),
       () {
         if (generation != _musicPlaybackGeneration) return;
+        _musicSchedulingTimer?.cancel();
+        _musicSchedulingTimer = null;
+        if (identical(_musicPlaybackPlan, plan)) {
+          _musicPlaybackPlan = null;
+        }
         _musicPlaybackCompletionTimer = null;
         onCompleted?.call();
       },
@@ -1204,9 +1225,88 @@ class RadioService {
     return true;
   }
 
+  void _scheduleMusicThrough(_MusicPlaybackPlan plan, int throughScoreMs) {
+    if (plan.generation != _musicPlaybackGeneration ||
+        !identical(_musicPlaybackPlan, plan)) {
+      return;
+    }
+    while (plan.nextEntryIndex < plan.entries.length) {
+      final entry = plan.entries[plan.nextEntryIndex];
+      if (entry.scheduledAtMs > throughScoreMs) break;
+      plan.nextEntryIndex += 1;
+      _scheduleMusicEntry(plan, entry);
+    }
+  }
+
+  void _scheduleMusicEntry(_MusicPlaybackPlan plan, _MusicScheduleEntry entry) {
+    final event = entry.event;
+    final source = _sampleSourcesByInstrument[entry.instrumentId]?[event.note];
+    final sampleDurationMs =
+        _sampleDurationMsByInstrument[entry.instrumentId]?[event.note] ?? 0;
+    if (source == null || sampleDurationMs <= 0) return;
+
+    final eventDelayMs = entry.scheduledAtMs - plan.playbackStartMs;
+    final scheduledStart =
+        plan.engineStart + Duration(milliseconds: eventDelayMs);
+
+    try {
+      final handle = _studioEngine.playScheduled(
+        source,
+        scheduledStart,
+        volume: event.velocity.clamp(0.0, 1.0).toDouble(),
+      );
+      _scheduledMusicVoices.add(
+        _ScheduledStudioVoice(instrumentId: entry.instrumentId, handle: handle),
+      );
+
+      if (event.durationMs <= 0) return;
+
+      final remainingDurationMs = min(
+        min(
+          entry.startsBeforePlayback
+              ? entry.eventEndMs - plan.playbackStartMs
+              : event.durationMs,
+          sampleDurationMs,
+        ),
+        vinylMaxDurationMs - max(event.atMs, plan.playbackStartMs),
+      ).toInt();
+      if (remainingDurationMs <= 0) return;
+
+      final definition = getStudioInstrument(entry.instrumentId);
+      final releaseFade = Duration(
+        milliseconds: definition.releaseFadeDurationMs,
+      );
+      final releaseAt =
+          scheduledStart + Duration(milliseconds: remainingDurationMs);
+
+      if (releaseFade <= Duration.zero) {
+        _studioEngine.stopScheduled(handle, releaseAt);
+      } else {
+        _studioEngine.fadeScheduled(
+          handle,
+          releaseAt,
+          0.0,
+          releaseFade,
+          thenStop: true,
+        );
+      }
+    } catch (error) {
+      // 單一 event 錯誤不應讓剩下的黑膠播放排程中斷。
+      // ignore: avoid_print
+      print(
+        '[RadioService] scheduled sample failed '
+        '(${entry.instrumentId}/${event.note} @ ${event.atMs}ms): $error',
+      );
+    }
+  }
+
   /// 停止目前這個 RadioService 排入 SoLoud 的 score。
   Future<void> stopMusicPlayback({bool stopVoices = true}) async {
     _musicPlaybackGeneration += 1;
+
+    _musicSchedulingTimer?.cancel();
+    _musicSchedulingTimer = null;
+    _musicPlaybackPlan = null;
 
     _musicPlaybackCompletionTimer?.cancel();
     _musicPlaybackCompletionTimer = null;

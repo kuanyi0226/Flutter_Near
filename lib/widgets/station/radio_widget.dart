@@ -529,7 +529,10 @@ class _OriginalRadioWidgetState extends State<_OriginalRadioWidget>
 
     _recordTimer?.cancel();
     final path = await _audioRecorder.stop();
-    setState(() => _isRecording = false);
+    await _radioService.prepareStudioAudioOutput();
+    if (mounted) {
+      setState(() => _isRecording = false);
+    }
 
     if (path != null && AppData.stationUser != null) {
       try {
