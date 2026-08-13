@@ -1642,6 +1642,143 @@ export const deleteOfficialMail = onCall(async (request) => {
 // ============================================================================
 // 功能五：萬國交易所
 // ============================================================================
+type MarketSettlement = {
+  unsoldItems: Record<string, number>;
+  totalSoldAmount: number;
+  rawCoins: number;
+  finalCoins: number;
+};
+
+function nonNegativeMarketCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : 0;
+}
+
+function calculateMarketSettlement(
+  stall: Record<string, unknown>,
+): MarketSettlement {
+  const unsoldItems: Record<string, number> = {};
+  let totalSoldAmount = 0;
+
+  for (const [itemId, rawItemData] of Object.entries(
+    objectValue(stall.items),
+  )) {
+    const itemData = objectValue(rawItemData);
+    const stock = nonNegativeMarketCount(itemData.stock);
+    const soldAmount = nonNegativeMarketCount(itemData.soldAmount);
+
+    totalSoldAmount += soldAmount;
+    if (stock > 0) unsoldItems[itemId] = stock;
+  }
+
+  const rawCoins = nonNegativeMarketCount(stall.earnedCoins);
+  return {
+    unsoldItems,
+    totalSoldAmount,
+    rawCoins,
+    finalCoins: Math.floor(rawCoins * 0.9),
+  };
+}
+
+function marketSettlementMailData(
+  stallId: string,
+  settlement: MarketSettlement,
+  cancelled: boolean,
+): Record<string, unknown> {
+  const opening = cancelled
+    ? "您的攤位已提前取消擺攤。"
+    : "您的攤位營業時間已結束。";
+
+  return {
+    type: "marketReward",
+    senderId: "system_market",
+    senderName: "萬國交易所管理處",
+    title: `攤位 #${stallId} 結算通知`,
+    content:
+      `${opening}\n` +
+      `本次共售出 ${settlement.totalSoldAmount} 件商品。\n` +
+      `總銷售額：${settlement.rawCoins} 站緣幣\n` +
+      `扣除 10% 手續費後，實際獲得：${settlement.finalCoins} 站緣幣。`,
+    attachedCoin: settlement.finalCoins,
+    unsoldItems: settlement.unsoldItems,
+    isRead: false,
+    isClaimed: false,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    envelopeType: "basic",
+    sourceStallId: stallId,
+  };
+}
+
+function marketSettlementMailId(
+  stallId: string,
+  stall: Record<string, unknown>,
+): string {
+  const rawSettlementId = stall.settlementId;
+  const settlementId =
+    typeof rawSettlementId === "string" &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(rawSettlementId)
+      ? rawSettlementId
+      : `legacy_${stallId}`;
+  return `market_settlement_${stallId}_${settlementId}`;
+}
+
+export const cancelMarketStall = onCall(async (request) => {
+  const uid = requireCafeAuthUid(request.auth);
+  const stallId = requireShortId(request.data?.stallId, "stallId");
+  const stallRef = db.collection("marketplace").doc(stallId);
+
+  const result = await db.runTransaction(async (transaction) => {
+    const stallSnapshot = await transaction.get(stallRef);
+    if (!stallSnapshot.exists || stallSnapshot.data() == null) {
+      throw new HttpsError("not-found", "找不到此攤位。");
+    }
+
+    const stall = stallSnapshot.data()!;
+    if (stall.sellerId !== uid) {
+      throw new HttpsError("permission-denied", "只有攤主可以取消擺攤。");
+    }
+    if (stall.status !== "selling") {
+      throw new HttpsError("failed-precondition", "此攤位目前不是營業中。");
+    }
+
+    const settlement = calculateMarketSettlement(stall);
+    const mailboxRef = db
+      .collection("users")
+      .doc(uid)
+      .collection("mailbox")
+      .doc(marketSettlementMailId(stallId, stall));
+    transaction.set(
+      mailboxRef,
+      marketSettlementMailData(stallId, settlement, true),
+    );
+    transaction.update(stallRef, {
+      status: "empty",
+      sellerId: null,
+      sellerName: null,
+      items: admin.firestore.FieldValue.delete(),
+      earnedCoins: 0,
+      settlementId: admin.firestore.FieldValue.delete(),
+      expiresAt: null,
+      prepLockedUntil: null,
+    });
+
+    return {
+      attachedCoin: settlement.finalCoins,
+      returnedItemCount: Object.values(settlement.unsoldItems)
+        .reduce((sum, amount) => sum + amount, 0),
+    };
+  });
+
+  console.log("[Marketplace] 手動取消結算完成", {
+    stallId,
+    sellerId: uid,
+    returnedItemCount: result.returnedItemCount,
+    attachedCoin: result.attachedCoin,
+  });
+  return result;
+});
+
 export const processExpiredMarketStalls = onSchedule(
   "every 5 minutes",
   async () => {
@@ -1736,70 +1873,19 @@ export const processExpiredMarketStalls = onSchedule(
           earnedCoins: stall.earnedCoins ?? 0,
         });
 
-        const items = stall.items ?? {};
-        const unsoldItems: Record<string, number> = {};
-        let totalSoldAmount = 0;
-
-        for (const [itemId, rawItemData] of Object.entries(items)) {
-          const itemData = rawItemData as {
-            stock?: number;
-            soldAmount?: number;
-          };
-
-          const stock =
-            typeof itemData.stock === "number"
-              ? itemData.stock
-              : 0;
-
-          const soldAmount =
-            typeof itemData.soldAmount === "number"
-              ? itemData.soldAmount
-              : 0;
-
-          totalSoldAmount += soldAmount;
-
-          if (stock > 0) {
-            unsoldItems[itemId] = stock;
-          }
-        }
+        const settlement = calculateMarketSettlement(stall);
 
         if (stall.sellerId) {
-          // 使用固定信件 ID，避免重複排程造成重複結算信
+          // 使用本次上架的結算批次 ID，避免重用攤位時覆蓋舊結算信
           const mailboxRef = db
             .collection("users")
             .doc(stall.sellerId)
             .collection("mailbox")
-            .doc(`market_settlement_${doc.id}`);
-
-          const rawCoins =
-            typeof stall.earnedCoins === "number"
-              ? stall.earnedCoins
-              : 0;
-
-          const finalCoins = Math.floor(rawCoins * 0.9);
+            .doc(marketSettlementMailId(doc.id, stall));
 
           batch.set(
             mailboxRef,
-            {
-              type: "marketReward",
-              senderId: "system_market",
-              senderName: "萬國交易所管理處",
-              title: `攤位 #${doc.id} 結算通知`,
-              content:
-                `您的攤位營業時間已結束。\n` +
-                `本次共售出 ${totalSoldAmount} 件商品。\n` +
-                `總銷售額：${rawCoins} 站緣幣\n` +
-                `扣除 10% 手續費後，實際獲得：${finalCoins} 站緣幣。`,
-              attachedCoin: finalCoins,
-              unsoldItems,
-              isRead: false,
-              isClaimed: false,
-              createdAt:
-                admin.firestore.FieldValue.serverTimestamp(),
-              envelopeType: "basic",
-              sourceStallId: doc.id,
-            },
-            { merge: true },
+            marketSettlementMailData(doc.id, settlement, false),
           );
         } else {
           console.warn(
@@ -1813,6 +1899,7 @@ export const processExpiredMarketStalls = onSchedule(
           sellerName: null,
           items: admin.firestore.FieldValue.delete(),
           earnedCoins: 0,
+          settlementId: admin.firestore.FieldValue.delete(),
           expiresAt: null,
           prepLockedUntil: null,
         });

@@ -917,10 +917,27 @@ class _MarketplacePageState extends State<MarketplacePage> {
     }
 
     if (status == 'selling') {
-      showDialog<void>(
+      final settled = await showDialog<bool>(
         context: context,
         builder: (_) => _PurchaseStallDialog(stallId: stallId),
       );
+      if (settled == true && mounted) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                '已結算，請到信箱查收',
+                style: TextStyle(
+                  color: AppColors.titleText,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              backgroundColor: AppColors.cardBackground,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      }
       return;
     }
 
@@ -1388,6 +1405,7 @@ class _DialogHeader extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback? onClose;
+  final Widget? trailingAction;
   final bool isBusy;
 
   const _DialogHeader({
@@ -1395,6 +1413,7 @@ class _DialogHeader extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onClose,
+    this.trailingAction,
     this.isBusy = false,
   });
 
@@ -1451,6 +1470,10 @@ class _DialogHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
+          if (trailingAction != null) ...[
+            trailingAction!,
+            const SizedBox(width: 2),
+          ],
           SizedBox(
             width: 38,
             height: 38,
@@ -1845,6 +1868,13 @@ class _SetupStallDialog extends StatefulWidget {
 }
 
 class _SetupStallDialogState extends State<_SetupStallDialog> {
+  static const List<String> _inventoryCategoryLabels = [
+    '全部物資',
+    '素材',
+    '道具',
+    '收藏品',
+  ];
+
   final ScrollController _inventoryScrollController = ScrollController();
   final RadioService _radioService = RadioService();
 
@@ -1855,6 +1885,7 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
   final Map<String, int> _selectedPrices = {};
 
   String? _focusedItem;
+  int _inventoryCategory = 0;
 
   bool _isLoadingInventory = true;
   bool _isSubmitting = false;
@@ -2341,7 +2372,12 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SectionHeader(icon: Icons.inventory_2_rounded, title: '背包物資'),
+          _SectionHeader(
+            icon: Icons.inventory_2_rounded,
+            title: '背包物資 (可選多項物品)',
+          ),
+          const SizedBox(height: 10),
+          _buildInventoryCategoryTabs(),
           const SizedBox(height: 10),
           _buildInventoryGrid(),
           const SizedBox(height: 16),
@@ -2379,9 +2415,26 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
   }
 
   Widget _buildInventoryGrid() {
-    final entries = _inventory.entries.toList();
+    final entries = _inventory.entries
+        .where((entry) => _matchesInventoryCategory(entry.key))
+        .toList();
     final double viewportHeight = (MediaQuery.sizeOf(context).height * 0.34)
         .clamp(220.0, 320.0);
+
+    if (entries.isEmpty) {
+      return SizedBox(
+        height: viewportHeight,
+        child: Center(
+          child: Text(
+            '此分類沒有可出售物資',
+            style: TextStyle(
+              color: AppColors.bodyText.withOpacity(0.64),
+              fontSize: 12,
+            ),
+          ),
+        ),
+      );
+    }
 
     return SizedBox(
       height: viewportHeight,
@@ -2522,6 +2575,78 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
             );
           },
         ),
+      ),
+    );
+  }
+
+  bool _matchesInventoryCategory(String itemId) {
+    switch (_inventoryCategory) {
+      case 1:
+        return itemId.startsWith('[material]');
+      case 2:
+        return itemId.startsWith('[item]');
+      case 3:
+        return itemId.startsWith('[collectable]');
+      default:
+        return true;
+    }
+  }
+
+  Widget _buildInventoryCategoryTabs() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        children: [
+          for (var index = 0; index < _inventoryCategoryLabels.length; index++)
+            Padding(
+              padding: EdgeInsets.only(
+                right: index == _inventoryCategoryLabels.length - 1 ? 0 : 6,
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: _isSubmitting || _isReleasing
+                    ? null
+                    : () {
+                        if (_inventoryCategory == index) return;
+                        setState(() {
+                          _inventoryCategory = index;
+                          if (_focusedItem != null &&
+                              !_matchesInventoryCategory(_focusedItem!)) {
+                            _focusedItem = null;
+                          }
+                        });
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _inventoryCategory == index
+                        ? AppColors.primaryBlue.withOpacity(0.18)
+                        : AppColors.cardBackground.withOpacity(0.55),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _inventoryCategory == index
+                          ? AppColors.primaryBlue
+                          : AppColors.primaryBlue.withOpacity(0.22),
+                    ),
+                  ),
+                  child: Text(
+                    _inventoryCategoryLabels[index],
+                    style: TextStyle(
+                      color: _inventoryCategory == index
+                          ? AppColors.primaryBlue
+                          : AppColors.bodyText.withOpacity(0.78),
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -2803,6 +2928,7 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
   String? _selectedItemId;
   int _purchaseQuantity = 1;
   bool _isSubmitting = false;
+  bool _isCancelling = false;
 
   final Map<String, CraftedArtifact> _artifactByInventoryKey = {};
   final Set<String> _artifactLookupAttempted = <String>{};
@@ -3070,6 +3196,38 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     }
   }
 
+  Future<void> _cancelOwnStall() async {
+    if (_isSubmitting || _isCancelling) return;
+
+    setState(() => _isCancelling = true);
+
+    try {
+      await MarketService.cancelSelling(widget.stallId);
+
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() => _isCancelling = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              '取消擺攤失敗：${_purchaseErrorMessage(e)}',
+              style: const TextStyle(
+                color: AppColors.titleText,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            backgroundColor: AppColors.cardBackground,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
@@ -3143,6 +3301,33 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                     title: '第 ${widget.stallId} 號攤位',
                     subtitle: '賣家：$sellerName',
                     onClose: () => Navigator.pop(context),
+                    isBusy: _isSubmitting || _isCancelling,
+                    trailingAction: isMyStall
+                        ? TextButton.icon(
+                            onPressed: _isSubmitting || _isCancelling
+                                ? null
+                                : _cancelOwnStall,
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.accentPink,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              minimumSize: const Size(0, 38),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: const Icon(
+                              Icons.stop_circle_outlined,
+                              size: 16,
+                            ),
+                            label: const Text(
+                              '取消擺攤',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          )
+                        : null,
                   ),
                   Expanded(
                     child: LayoutBuilder(

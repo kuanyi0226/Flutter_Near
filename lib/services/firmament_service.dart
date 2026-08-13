@@ -1,5 +1,6 @@
 // lib/services/firmament_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import '../materials/app_data.dart';
 import '../classes/station.dart';
@@ -319,6 +320,15 @@ class MarketListingItem {
 class MarketService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
+  /// 取消自己的營業攤位，交由後端以同一筆結算交易建立交易所信件。
+  static Future<void> cancelSelling(String stallId) async {
+    if (AppData.stationUser?.uid == null) throw Exception('未登入');
+
+    await FirebaseFunctions.instance.httpsCallable('cancelMarketStall').call({
+      'stallId': stallId,
+    });
+  }
+
   /// 分頁讀取攤位 (1~50號，每頁10個，減少讀取成本)
   static Stream<QuerySnapshot> streamStalls(int page) {
     // 假設攤位 ID 為 1 到 50 補零，例如 '01', '02' ... '50'
@@ -460,6 +470,8 @@ class MarketService {
 
     final userRef = _db.collection('users').doc(uid);
     final stallRef = _db.collection('marketplace').doc(stallId);
+    // 每次上架建立獨立結算批次，避免重用攤位時沿用舊結算信件。
+    final settlementId = _db.collection('marketplace').doc().id;
 
     await _db.runTransaction((transaction) async {
       final userSnap = await transaction.get(userRef);
@@ -503,7 +515,12 @@ class MarketService {
           throw Exception("${listing.itemId} 數量不足，目前只有 $currentAmount 個");
         }
 
-        updatedInventory[listing.itemId] = currentAmount - listing.amount;
+        final remainingAmount = currentAmount - listing.amount;
+        if (remainingAmount == 0) {
+          updatedInventory.remove(listing.itemId);
+        } else {
+          updatedInventory[listing.itemId] = remainingAmount;
+        }
 
         stallItems[listing.itemId] = {
           'stock': listing.amount,
@@ -513,14 +530,13 @@ class MarketService {
       }
 
       // 一次寫入完整背包，transaction 會處理同時寫入的衝突。
-      transaction.set(userRef, {
-        'inventory': updatedInventory,
-      }, SetOptions(merge: true));
+      transaction.update(userRef, {'inventory': updatedInventory});
 
       transaction.set(stallRef, {
         'status': 'selling',
         'items': stallItems,
         'earnedCoins': 0,
+        'settlementId': settlementId,
         'sellerName': AppData.stationUser?.userName,
         'prepLockedUntil': null,
         'expiresAt': Timestamp.fromDate(
