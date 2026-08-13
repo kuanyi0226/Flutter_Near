@@ -383,9 +383,9 @@ class _InventoryPageState extends State<InventoryPage> {
 
         guardianIds.add(normalizedGuardianId);
 
-        transaction.set(userRef, {
-          'inventory': inventory,
-        }, SetOptions(merge: true));
+        // inventory 是巢狀 map；使用 merge 會保留被 remove 的舊 key。
+        // 這裡已確認 userRef 存在，使用 update 才能確實移除最後一個迎神契。
+        transaction.update(userRef, {'inventory': inventory});
 
         transaction.set(guardianListRef, {
           'guardian_ids': guardianIds,
