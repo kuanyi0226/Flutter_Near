@@ -9,8 +9,10 @@ import 'package:intl/intl.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
+import '../../classes/artifact.dart';
 import '../../services/mail_service.dart';
 import '../../services/mail_notification_service.dart';
+import '../../services/local_database_service.dart';
 
 /// 統合私人信件與全服信件的顯示模型。
 class MailItem {
@@ -711,6 +713,10 @@ class _MailDetailPageState extends State<MailDetailPage> {
   late bool _isClaimed;
   bool _isClaiming = false;
   bool _isDeleting = false;
+  final LocalDatabaseService _localDatabase = LocalDatabaseService.instance;
+  final Map<String, CraftedArtifact> _artifactByInventoryKey =
+      <String, CraftedArtifact>{};
+  final Set<String> _artifactLoadRequestedKeys = <String>{};
 
   MailItem get mail => widget.mail;
 
@@ -718,6 +724,45 @@ class _MailDetailPageState extends State<MailDetailPage> {
   void initState() {
     super.initState();
     _isClaimed = mail.isClaimed;
+  }
+
+  void _queueCollectableArtifactLoad(Iterable<String> inventoryKeys) {
+    final refs = inventoryKeys
+        .map(CollectableRef.parse)
+        .where((ref) => ref.isArtifactBacked && ref.artifactId != null)
+        .toList(growable: false);
+    final pendingRefs = refs
+        .where((ref) => !_artifactLoadRequestedKeys.contains(ref.inventoryKey))
+        .toList(growable: false);
+
+    if (pendingRefs.isEmpty) return;
+
+    _artifactLoadRequestedKeys.addAll(
+      pendingRefs.map((ref) => ref.inventoryKey),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadCollectableArtifacts(pendingRefs));
+    });
+  }
+
+  Future<void> _loadCollectableArtifacts(List<CollectableRef> refs) async {
+    try {
+      final artifactsById = await _localDatabase.getArtifacts(
+        refs.map((ref) => ref.artifactId!),
+      );
+      if (!mounted || artifactsById.isEmpty) return;
+
+      final loaded = <String, CraftedArtifact>{};
+      for (final ref in refs) {
+        final artifact = artifactsById[ref.artifactId];
+        if (artifact != null) loaded[ref.inventoryKey] = artifact;
+      }
+      if (loaded.isEmpty) return;
+
+      setState(() => _artifactByInventoryKey.addAll(loaded));
+    } catch (error) {
+      debugPrint('載入信箱收藏品資料失敗: $error');
+    }
   }
 
   Future<void> _claimMarketReward() async {
@@ -1015,6 +1060,8 @@ class _MailDetailPageState extends State<MailDetailPage> {
   }
 
   Widget _buildMarketAttachmentPanel() {
+    _queueCollectableArtifactLoad(mail.unsoldItems.keys);
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1076,6 +1123,8 @@ class _MailDetailPageState extends State<MailDetailPage> {
   }
 
   Widget _buildOfficialAttachmentPanel() {
+    _queueCollectableArtifactLoad(mail.rewardItems.keys);
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1229,6 +1278,15 @@ class _MailDetailPageState extends State<MailDetailPage> {
 
   Widget _buildReturnedItemRow(MapEntry<String, int> entry) {
     final itemDef = InventoryDictionary.get(entry.key);
+    final ref = CollectableRef.parse(entry.key);
+    final artifact = _artifactByInventoryKey[entry.key];
+    final isCollectable = entry.key.startsWith(CollectableRef.inventoryPrefix);
+    final imagePath = isCollectable
+        ? _collectableImagePath(ref, artifact)
+        : itemDef.imagePath;
+    final itemName = isCollectable
+        ? (artifact?.name ?? (ref.isArtifactBacked ? '製品資料載入中' : '收藏品'))
+        : itemDef.nameZh;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -1248,9 +1306,9 @@ class _MailDetailPageState extends State<MailDetailPage> {
               color: AppColors.backgroundDark,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: itemDef.imagePath.isNotEmpty
+            child: imagePath.isNotEmpty
                 ? Image.asset(
-                    itemDef.imagePath,
+                    imagePath,
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => const Icon(
                       Icons.category_rounded,
@@ -1265,7 +1323,7 @@ class _MailDetailPageState extends State<MailDetailPage> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              itemDef.nameZh,
+              itemName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -1286,6 +1344,17 @@ class _MailDetailPageState extends State<MailDetailPage> {
         ],
       ),
     );
+  }
+
+  String _collectableImagePath(CollectableRef ref, CraftedArtifact? artifact) {
+    switch (artifact?.craftType ?? ref.craftType) {
+      case 'vinyl':
+        return InventoryDictionary.get('[item]mini_vinyl').imagePath;
+      case 'brew':
+        return 'assets/img/collections/collectable/wine_bottle.png';
+      default:
+        return '';
+    }
   }
 
   Widget _buildClaimButton({
