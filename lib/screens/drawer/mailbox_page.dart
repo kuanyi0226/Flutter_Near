@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
+import '../../materials/collectable_catalog.dart';
 import '../../classes/artifact.dart';
 import '../../services/mail_service.dart';
 import '../../services/mail_notification_service.dart';
@@ -1282,7 +1283,7 @@ class _MailDetailPageState extends State<MailDetailPage> {
     final artifact = _artifactByInventoryKey[entry.key];
     final isCollectable = entry.key.startsWith(CollectableRef.inventoryPrefix);
     final imagePath = isCollectable
-        ? _collectableImagePath(ref, artifact)
+        ? _collectableImagePath(ref)
         : itemDef.imagePath;
     final itemName = isCollectable
         ? (artifact?.name ?? (ref.isArtifactBacked ? '製品資料載入中' : '收藏品'))
@@ -1346,15 +1347,8 @@ class _MailDetailPageState extends State<MailDetailPage> {
     );
   }
 
-  String _collectableImagePath(CollectableRef ref, CraftedArtifact? artifact) {
-    switch (artifact?.craftType ?? ref.craftType) {
-      case 'vinyl':
-        return InventoryDictionary.get('[item]mini_vinyl').imagePath;
-      case 'brew':
-        return 'assets/img/collections/collectable/wine_bottle.png';
-      default:
-        return '';
-    }
+  String _collectableImagePath(CollectableRef ref) {
+    return CollectableCatalog.imagePathForKey(ref.inventoryKey);
   }
 
   Widget _buildClaimButton({

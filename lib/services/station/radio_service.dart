@@ -604,6 +604,11 @@ class RadioService {
     return _localDb.getArtifact(artifactId);
   }
 
+  /// Firestore artifact 已由交易／宴會 transaction 處理後，清除本地副本。
+  Future<void> removeArtifactCache(String artifactId) {
+    return _localDb.removeCachedArtifact(artifactId);
+  }
+
   /// 通用 Artifact 批次查詢：先一次讀 SQLite，只對缺少的 id 回源 Firestore。
   Future<Map<String, CraftedArtifact>> getArtifacts(
     Iterable<String> artifactIds,

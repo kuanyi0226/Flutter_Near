@@ -49,7 +49,9 @@
 			<string>Near需要您的準確位置才能精準計算您與附近站點的距離</string>
 		</dict>
 		<key>NSLocationWhenInUseUsageDescription</key>
-		<string>We need your location to find nearby chat stations.</string>
+		<string>Near 需要使用你的位置，以判斷附近站點並提供站點互動功能。</string>
+		<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+		<string>Near 需要使用你的位置，以判斷附近站點並維持站點互動功能。</string>
 		<key>NSMicrophoneUsageDescription</key>
 		<string>Near需要您的同意才能使用麥克風來錄製聲音給其他旅人</string>
 		<key>NSPhotoLibraryUsageDescription</key>

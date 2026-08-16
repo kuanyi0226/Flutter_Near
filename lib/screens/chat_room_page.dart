@@ -11,9 +11,11 @@ import 'package:near/widgets/station/gathering_field_widget.dart';
 import 'package:near/widgets/station/mail_sender_widget.dart';
 import '../classes/station.dart';
 import '../classes/chat_message.dart';
+import '../classes/artifact.dart';
 import '../services/achievement_service.dart';
 import '../services/avatar_cache_manager.dart';
 import '../services/station/chatroom_service.dart';
+import '../services/station/radio_service.dart';
 import '../services/location_service.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
@@ -33,6 +35,10 @@ import '../widgets/station/info_center_widget.dart';
 import '../regional_events/regional_event_page.dart';
 import '../limited_time_events/core/limited_time_event_manager.dart';
 import '../limited_time_events/core/limited_time_event_module.dart';
+import '../widgets/collectable/collectable_info_widget.dart';
+import '../widgets/collectable/collectable_picker_widget.dart';
+import '../widgets/collectable/feast_bubble_effect.dart';
+import '../materials/collectable_catalog.dart';
 
 enum StationViewMode {
   chat,
@@ -73,9 +79,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   final GlobalKey<ScaffoldMessengerState> _chatMessengerKey =
       GlobalKey<ScaffoldMessengerState>();
   final Set<String> _claimingBlessingIds = <String>{};
+  final Set<String> _cheeringFeastIds = <String>{};
 
   late ChatroomService _chatroomService;
   late Stream<List<ChatMessage>> _firebaseStream;
+  late Stream<ChatRoomFeastStatus?> _feastStatusStream;
+  late final RadioService _radioService;
+  Future<Map<String, dynamic>>? _chatInventoryFuture;
+  Map<String, dynamic> _chatInventory = <String, dynamic>{};
+  Map<String, dynamic> _chatUserData = <String, dynamic>{};
+  Timer? _feastTicker;
 
   // UI State Control
   StationViewMode _currentView = StationViewMode.chat;
@@ -119,7 +132,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _chatroomService = ChatroomService(stationId: widget.station.id);
+    _radioService = RadioService();
+    _chatInventoryFuture = _loadChatInventory();
     _loadStream();
+    _feastStatusStream = _chatroomService.streamChatRoomFeast();
+    _feastTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _currentView == StationViewMode.chat) setState(() {});
+    });
 
     // 等聊天室自己的 ScaffoldMessenger 掛載後再處理進站活動獎勵，
     // 避免 SnackBar 被上一頁 StationSelectionPage 的 messenger 接走。
@@ -196,6 +215,37 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   void _loadStream() {
     _firebaseStream = _chatroomService.readMessages(_messageLimit);
+  }
+
+  Future<Map<String, dynamic>> _loadChatInventory() async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || uid.isEmpty) return <String, dynamic>{};
+    final snapshot = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .get();
+    _chatUserData = snapshot.data() ?? <String, dynamic>{};
+    final inventory = Map<String, dynamic>.from(
+      _chatUserData['inventory'] as Map? ?? const <String, dynamic>{},
+    );
+    _chatInventory = inventory;
+    return inventory;
+  }
+
+  Future<Map<String, dynamic>> _getChatInventoryOnce() {
+    return _chatInventoryFuture ??= _loadChatInventory();
+  }
+
+  void _updateCachedInventory(String key, int nextCount) {
+    if (nextCount <= 0) {
+      _chatInventory.remove(key);
+    } else {
+      _chatInventory[key] = nextCount;
+    }
+  }
+
+  void _invalidateChatInventoryCache() {
+    _chatInventoryFuture = Future<Map<String, dynamic>>.value(_chatInventory);
   }
 
   Future<void> _handleLimitedTimeEventStationVisit() async {
@@ -437,36 +487,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     try {
       final user = AppData.stationUser!;
 
-      String? currentTitle;
-      String? currentAvatar; // 🌟 準備存放英靈 ID
-
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-
-      if (userDoc.exists) {
-        final data = userDoc.data()!;
-        if (data.containsKey('titles')) {
-          List<String> titles = List<String>.from(data['titles']);
-          for (String t in titles) {
-            if (t.startsWith('[selected]')) {
-              currentTitle = t.replaceFirst('[selected]', '');
-              break;
-            }
-          }
-        }
-        // 利用同一次讀取，順便解析是否裝備了英靈
-        if (data.containsKey('avatars')) {
-          List<String> avatars = List<String>.from(data['avatars']);
-          for (String a in avatars) {
-            if (a.startsWith('[selected]')) {
-              currentAvatar = a.replaceFirst('[selected]', '');
-              break;
-            }
-          }
-        }
-      }
+      // 聊天室進入時已啟動一次 inventory/user data 讀取；等待同一個
+      // Future，避免每次發送一般訊息時再次讀取 users/{uid}。
+      await _getChatInventoryOnce();
+      final currentTitle = _selectedTitle(_chatUserData);
+      final currentAvatar = _selectedAvatar(_chatUserData);
 
       await _chatroomService.createMessage(
         senderId: user.uid,
@@ -537,10 +562,25 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             ],
           ),
         ),
+        PopupMenuItem<String>(
+          value: 'collectable',
+          child: Row(
+            children: [
+              Icon(
+                Icons.collections_bookmark_rounded,
+                color: Color(0xFF79D4CF),
+              ),
+              SizedBox(width: 10),
+              Text('收藏品', style: TextStyle(color: AppColors.titleText)),
+            ],
+          ),
+        ),
       ],
     );
     if (action == 'guardian_blessing' && mounted) {
       await _openGuardianBlessingComposer();
+    } else if (action == 'collectable' && mounted) {
+      await _openCollectableComposer();
     }
   }
 
@@ -549,13 +589,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (user == null) return;
 
     try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-      final inventory = Map<String, dynamic>.from(
-        snapshot.data()?['inventory'] as Map? ?? const <String, dynamic>{},
-      );
+      final inventory = await _getChatInventoryOnce();
       final options = <_BlessingGiftOption>[];
       for (final guardian in GuardianDictionary.all) {
         final itemId = '[item]guardian_token_${guardian.id}';
@@ -588,6 +622,141 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
+  Future<void> _openCollectableComposer() async {
+    final user = AppData.stationUser;
+    if (user == null || _isSending) return;
+    try {
+      final inventory = await _getChatInventoryOnce();
+      final collectables = inventory.entries
+          .where(
+            (entry) =>
+                entry.key.startsWith(CollectableRef.inventoryPrefix) &&
+                entry.value is num &&
+                (entry.value as num).toInt() > 0,
+          )
+          .map((entry) => MapEntry(entry.key, (entry.value as num).toInt()))
+          .toList(growable: false);
+      if (!mounted) return;
+      if (collectables.isEmpty) {
+        _showChatMessage('目前沒有可展示的收藏品。');
+        return;
+      }
+
+      final refs = collectables
+          .map((entry) => CollectableRef.parse(entry.key))
+          .where((ref) => ref.isArtifactBacked)
+          .map((ref) => ref.artifactId!)
+          .toSet();
+      final byId = await _radioService.getArtifacts(refs);
+      final artifacts = <String, CraftedArtifact>{};
+      for (final entry in collectables) {
+        final ref = CollectableRef.parse(entry.key);
+        final artifact = ref.artifactId == null ? null : byId[ref.artifactId];
+        if (artifact != null) artifacts[entry.key] = artifact;
+      }
+      if (!mounted) return;
+      final result = await showDialog<CollectablePickerResult>(
+        context: context,
+        builder: (_) => CollectablePickerDialog(
+          collectables: collectables,
+          artifacts: artifacts,
+        ),
+      );
+      if (result == null || !mounted) return;
+      if (result.action == CollectablePickerAction.share) {
+        await _sendCollectable(result.inventoryKey, result.artifact);
+      } else {
+        await _startFeast(result.inventoryKey);
+      }
+    } catch (error) {
+      if (mounted) _showChatMessage('載入收藏品失敗：$error');
+    }
+  }
+
+  Future<void> _sendCollectable(
+    String inventoryKey,
+    CraftedArtifact? selectedArtifact,
+  ) async {
+    final user = AppData.stationUser;
+    if (user == null || _isSending) return;
+    final artifact = selectedArtifact;
+    if (artifact == null) {
+      _showChatMessage('這件收藏品的資訊尚未載入完成。');
+      return;
+    }
+    setState(() => _isSending = true);
+    try {
+      await _chatroomService.createCollectableMessage(
+        senderId: user.uid,
+        senderName: user.userName,
+        senderImgUrl: user.imgUrl,
+        senderTitle: _selectedTitle(_chatUserData),
+        senderAvatar: _selectedAvatar(_chatUserData),
+        collectableKey: inventoryKey,
+        artifact: artifact,
+      );
+    } catch (error) {
+      if (mounted)
+        _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _startFeast(String inventoryKey) async {
+    final user = AppData.stationUser;
+    if (user == null || _isSending) return;
+    final ref = CollectableRef.parse(inventoryKey);
+    if (ref.craftType != 'brew') return;
+    setState(() => _isSending = true);
+    try {
+      final artifact = await _chatroomService.createFeast(
+        senderId: user.uid,
+        senderName: user.userName,
+        senderImgUrl: user.imgUrl,
+        senderTitle: _selectedTitle(_chatUserData),
+        senderAvatar: _selectedAvatar(_chatUserData),
+        collectableKey: inventoryKey,
+      );
+      final current = (_chatInventory[inventoryKey] as num?)?.toInt() ?? 0;
+      _updateCachedInventory(inventoryKey, current - 1);
+      _invalidateChatInventoryCache();
+      try {
+        await _radioService.removeArtifactCache(artifact.id);
+      } catch (cacheError) {
+        // Firestore transaction 已成功；本地 cache 清理失敗不回滾記憶體 inventory。
+        debugPrint(
+          '[ChatRoom] remove local artifact cache failed: $cacheError',
+        );
+      }
+    } catch (error) {
+      if (mounted)
+        _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  String? _selectedTitle(Map<String, dynamic>? data) {
+    final titles = data?['titles'] as List? ?? const <dynamic>[];
+    for (final value in titles) {
+      final text = value.toString();
+      if (text.startsWith('[selected]'))
+        return text.replaceFirst('[selected]', '');
+    }
+    return null;
+  }
+
+  String? _selectedAvatar(Map<String, dynamic>? data) {
+    final avatars = data?['avatars'] as List? ?? const <dynamic>[];
+    for (final value in avatars) {
+      final text = value.toString();
+      if (text.startsWith('[selected]'))
+        return text.replaceFirst('[selected]', '');
+    }
+    return null;
+  }
+
   Future<void> _sendGuardianBlessing(_BlessingSelection selection) async {
     if (_isSending) return;
     final user = AppData.stationUser;
@@ -596,49 +765,22 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     setState(() => _isSending = true);
 
     try {
-      String? currentTitle;
-      String? currentAvatar;
-
       // 守護神祝福也是聊天室訊息，因此一併保存發送當下裝備的稱號與英靈。
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-
-      if (userDoc.exists) {
-        final data = userDoc.data()!;
-
-        final titles = List<String>.from(
-          data['titles'] as List? ?? const <String>[],
-        );
-        for (final title in titles) {
-          if (title.startsWith('[selected]')) {
-            currentTitle = title.replaceFirst('[selected]', '');
-            break;
-          }
-        }
-
-        final avatars = List<String>.from(
-          data['avatars'] as List? ?? const <String>[],
-        );
-        for (final avatar in avatars) {
-          if (avatar.startsWith('[selected]')) {
-            currentAvatar = avatar.replaceFirst('[selected]', '');
-            break;
-          }
-        }
-      }
-
       await _chatroomService.createGuardianBlessing(
         senderId: user.uid,
         senderName: user.userName,
         senderImgUrl: user.imgUrl,
-        senderTitle: currentTitle,
-        senderAvatar: currentAvatar,
+        senderTitle: _selectedTitle(_chatUserData),
+        senderAvatar: _selectedAvatar(_chatUserData),
         guardianId: selection.guardian.id,
         tokenItemId: selection.token.id,
         blessingText: selection.blessingText,
       );
+
+      final current =
+          (_chatInventory[selection.token.id] as num?)?.toInt() ?? 0;
+      _updateCachedInventory(selection.token.id, current - 1);
+      _invalidateChatInventoryCache();
 
       if (!mounted) return;
       if (_scrollController.hasClients) {
@@ -1213,6 +1355,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _dimensionalTimer?.cancel();
     _summonTimer?.cancel();
     _mascotSubscription?.cancel();
+    _feastTicker?.cancel();
+    unawaited(_radioService.disposeStudioAudio());
     super.dispose();
   }
 
@@ -1462,69 +1606,194 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         return InfoCenterWidget(stationId: widget.station.id);
       case StationViewMode.chat:
       default:
-        return StreamBuilder<List<ChatMessage>>(
-          stream: _firebaseStream,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return const Center(
-                child: Text(
-                  'Something went wrong!',
-                  style: TextStyle(color: AppColors.bodyText),
-                ),
-              );
-            } else if (snapshot.hasData) {
-              final messages = snapshot.data!;
+        return StreamBuilder<ChatRoomFeastStatus?>(
+          stream: _feastStatusStream,
+          builder: (context, feastSnapshot) {
+            final feast = feastSnapshot.data?.isActive == true
+                ? feastSnapshot.data
+                : null;
+            return StreamBuilder<List<ChatMessage>>(
+              stream: _firebaseStream,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text(
+                      'Something went wrong!',
+                      style: TextStyle(color: AppColors.bodyText),
+                    ),
+                  );
+                } else if (snapshot.hasData) {
+                  final messages = snapshot.data!;
+                  return Stack(
+                    children: [
+                      Column(
+                        children: [
+                          if (feast != null) _buildFeastBanner(feast),
+                          Expanded(
+                            child: messages.isEmpty
+                                ? const Center(
+                                    child: Text(
+                                      "打聲招呼吧！",
+                                      style: TextStyle(
+                                        color: AppColors.bodyText,
+                                      ),
+                                    ),
+                                  )
+                                : NotificationListener<ScrollNotification>(
+                                    onNotification:
+                                        (ScrollNotification notification) {
+                                          final metrics = notification.metrics;
+                                          WidgetsBinding.instance
+                                              .addPostFrameCallback((_) {
+                                                if (mounted) {
+                                                  setState(() {
+                                                    _isBottom =
+                                                        metrics.pixels <= 200;
+                                                  });
+                                                }
+                                              });
 
-              if (messages.isEmpty) {
-                return const Center(
-                  child: Text(
-                    "打聲招呼吧！",
-                    style: TextStyle(color: AppColors.bodyText),
-                  ),
-                );
-              }
-
-              return NotificationListener<ScrollNotification>(
-                onNotification: (ScrollNotification notification) {
-                  final metrics = notification.metrics;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) {
-                      setState(() {
-                        _isBottom = metrics.pixels <= 200;
-                      });
-                    }
-                  });
-
-                  if (notification is ScrollEndNotification &&
-                      metrics.pixels >= metrics.maxScrollExtent - 50) {
-                    _loadMoreMessages();
-                  }
-                  return false;
-                },
-                child: ListView.builder(
-                  controller: _scrollController,
-                  reverse: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    return _buildMessageBubble(messages[index]);
-                  },
-                ),
-              );
-            } else {
-              return const Center(
-                child: CircularProgressIndicator(color: AppColors.primaryBlue),
-              );
-            }
+                                          if (notification
+                                                  is ScrollEndNotification &&
+                                              metrics.pixels >=
+                                                  metrics.maxScrollExtent -
+                                                      50) {
+                                            _loadMoreMessages();
+                                          }
+                                          return false;
+                                        },
+                                    child: ListView.builder(
+                                      controller: _scrollController,
+                                      reverse: true,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 10,
+                                      ),
+                                      itemCount: messages.length,
+                                      itemBuilder: (context, index) {
+                                        final message = messages[index];
+                                        return _buildMessageBubble(
+                                          message,
+                                          activeFeast: feast,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                          ),
+                        ],
+                      ),
+                      if (feast != null)
+                        Positioned.fill(
+                          child: TickerMode(
+                            enabled: _isAppActive,
+                            child: FeastBubbleEffect(
+                              cheerCount: feast.cheerCount,
+                              bubbleColor:
+                                  CollectableCatalog.colorFromHex(
+                                    feast.brewColorHex,
+                                  ) ??
+                                  const Color(0xFF8E4A55),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                } else {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.primaryBlue,
+                    ),
+                  );
+                }
+              },
+            );
           },
         );
     }
   }
 
-  Widget _buildMessageBubble(ChatMessage message) {
+  Widget _buildFeastBanner(ChatRoomFeastStatus feast) {
+    final remaining = feast.endTime.difference(DateTime.now());
+    final minutes = remaining.inMinutes;
+    final seconds = remaining.inSeconds % 60;
+    final color =
+        CollectableCatalog.colorFromHex(feast.brewColorHex) ??
+        const Color(0xFF8E4A55);
+    final uid = AppData.stationUser?.uid;
+    final isPending = _cheeringFeastIds.contains(feast.messageId);
+    final hasCheered = feast.isCheeredBy(uid) || isPending;
+    final displayedCheerCount =
+        feast.cheerCount + (isPending && !feast.isCheeredBy(uid) ? 1 : 0);
+    return Semantics(
+      label: hasCheered ? '星釀宴會歡愉度 $displayedCheerCount' : '為星釀宴會乾杯',
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: color.withOpacity(.18),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: color.withOpacity(.65)),
+          boxShadow: [BoxShadow(color: color.withOpacity(.16), blurRadius: 12)],
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.local_bar_rounded, color: color, size: 19),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${feast.senderName}正在舉行星釀宴會',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.titleText,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+            Text(
+              '$minutes:${seconds.toString().padLeft(2, '0')}',
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.w900,
+                fontFamily: 'monospace',
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (hasCheered)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.celebration_rounded, color: color, size: 17),
+                  const SizedBox(width: 3),
+                  Text(
+                    '$displayedCheerCount',
+                    style: TextStyle(color: color, fontWeight: FontWeight.w900),
+                  ),
+                ],
+              )
+            else
+              FilledButton.icon(
+                onPressed: () => _cheerFeastById(feast.messageId),
+                icon: const Icon(Icons.local_bar_rounded, size: 16),
+                label: const Text('乾杯'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: color,
+                  foregroundColor: Colors.white,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMessageBubble(
+    ChatMessage message, {
+    ChatRoomFeastStatus? activeFeast,
+  }) {
     final isMe = message.senderId == AppData.stationUser?.uid;
     final timeString =
         '${message.sentTime.hour.toString().padLeft(2, '0')}:${message.sentTime.minute.toString().padLeft(2, '0')}';
@@ -1534,6 +1803,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (message.isGuardianBlessing) {
       return _buildGuardianBlessingMessage(
         message,
+        isMe: isMe,
+        timeString: timeString,
+      );
+    }
+    if (message.isCollectable) {
+      return _buildCollectableMessage(
+        message,
+        isMe: isMe,
+        timeString: timeString,
+      );
+    }
+    if (message.isFeast) {
+      return _buildFeastMessage(
+        message,
+        activeFeast: activeFeast,
         isMe: isMe,
         timeString: timeString,
       );
@@ -1765,6 +2049,328 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  CraftedArtifact? _artifactFromMessage(ChatMessage message) {
+    final data = message.collectableData;
+    return data == null ? null : CraftedArtifact.fromMap(data);
+  }
+
+  Future<void> _openCollectableInfo(ChatMessage message) async {
+    final key = message.collectableKey;
+    if (key == null || key.isEmpty || !mounted) return;
+    await showCollectableInfoDialog(
+      context: context,
+      collectableId: key,
+      radioService: _radioService,
+      fallbackArtifact: _artifactFromMessage(message),
+    );
+  }
+
+  Widget _buildCollectableMessage(
+    ChatMessage message, {
+    required bool isMe,
+    required String timeString,
+  }) {
+    final key = message.collectableKey ?? '';
+    final artifact = _artifactFromMessage(message);
+    final imagePath = CollectableCatalog.imagePathForKey(key);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: isMe
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
+        children: [
+          if (!isMe) _buildSenderLabel(message),
+          Row(
+            mainAxisAlignment: isMe
+                ? MainAxisAlignment.end
+                : MainAxisAlignment.start,
+            children: [
+              Container(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .78,
+                ),
+                padding: const EdgeInsets.fromLTRB(10, 10, 5, 10),
+                decoration: BoxDecoration(
+                  color: isMe
+                      ? AppColors.primaryBlue
+                      : AppColors.otherChatBubble,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0x665DCBC5)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        color: AppColors.backgroundDark.withOpacity(.55),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: imagePath.isEmpty
+                          ? Icon(
+                              CollectableCatalog.iconForKey(key),
+                              color: AppColors.primaryBlue,
+                            )
+                          : Image.asset(
+                              imagePath,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => Icon(
+                                CollectableCatalog.iconForKey(key),
+                                color: AppColors.primaryBlue,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            message.text,
+                            style: TextStyle(
+                              color: isMe ? Colors.white : AppColors.titleText,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (artifact != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              artifact.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: isMe
+                                    ? Colors.white70
+                                    : AppColors.bodyText,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '收藏品資訊',
+                      onPressed: () => _openCollectableInfo(message),
+                      icon: Icon(
+                        Icons.info_outline_rounded,
+                        color: isMe ? Colors.white : AppColors.primaryBlue,
+                        size: 20,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: EdgeInsets.only(
+              top: 4,
+              right: isMe ? 8 : 0,
+              left: isMe ? 0 : 12,
+            ),
+            child: Text(
+              timeString,
+              style: const TextStyle(fontSize: 10, color: AppColors.bodyText),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFeastMessage(
+    ChatMessage message, {
+    ChatRoomFeastStatus? activeFeast,
+    required bool isMe,
+    required String timeString,
+  }) {
+    final artifact = _artifactFromMessage(message);
+    final color =
+        CollectableCatalog.colorFromArtifact(artifact) ??
+        const Color(0xFF8E4A55);
+    final uid = AppData.stationUser?.uid;
+    final isActive = activeFeast?.messageId == message.messageId;
+    final cheerCount = isActive ? activeFeast!.cheerCount : message.cheerCount;
+    final cheered = isActive
+        ? activeFeast!.isCheeredBy(uid) ||
+              _cheeringFeastIds.contains(message.messageId)
+        : true;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: isMe
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
+        children: [
+          if (!isMe) _buildSenderLabel(message),
+          Container(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * .82,
+            ),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [color.withOpacity(.82), color.withOpacity(.46)],
+              ),
+              borderRadius: BorderRadius.circular(19),
+              border: Border.all(color: color.withOpacity(.9)),
+              boxShadow: [
+                BoxShadow(color: color.withOpacity(.24), blurRadius: 12),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 60,
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.black26,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Image.asset(
+                        CollectableCatalog.brewImagePath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Icon(
+                          Icons.wine_bar_rounded,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            message.text,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          if (artifact != null)
+                            Text(
+                              artifact.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => _openCollectableInfo(message),
+                      tooltip: '佳釀資訊',
+                      icon: const Icon(
+                        Icons.info_outline_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.celebration_rounded,
+                      color: Colors.white.withOpacity(.85),
+                      size: 18,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      '歡愉度 $cheerCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (isActive)
+                      FilledButton.icon(
+                        onPressed: cheered ? null : () => _cheerFeast(message),
+                        icon: Icon(
+                          cheered
+                              ? Icons.check_rounded
+                              : Icons.local_bar_rounded,
+                          size: 17,
+                        ),
+                        label: Text(cheered ? '已乾杯' : '乾杯'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: color,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      )
+                    else
+                      const Text(
+                        '宴會已結束',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.only(
+              top: 4,
+              right: isMe ? 8 : 0,
+              left: isMe ? 0 : 12,
+            ),
+            child: Text(
+              timeString,
+              style: const TextStyle(fontSize: 10, color: AppColors.bodyText),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _cheerFeast(ChatMessage message) =>
+      _cheerFeastById(message.messageId);
+
+  Future<void> _cheerFeastById(String messageId) async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null ||
+        messageId.isEmpty ||
+        _cheeringFeastIds.contains(messageId))
+      return;
+    setState(() => _cheeringFeastIds.add(messageId));
+    try {
+      await _chatroomService.cheerFeast(messageId: messageId, userId: uid);
+    } catch (error) {
+      if (mounted)
+        _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _cheeringFeastIds.remove(messageId));
+    }
+  }
+
+  Widget _buildSenderLabel(ChatMessage message) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, bottom: 4),
+      child: Text(
+        message.senderName,
+        style: const TextStyle(fontSize: 12, color: AppColors.bodyText),
       ),
     );
   }
