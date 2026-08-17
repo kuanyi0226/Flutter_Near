@@ -210,8 +210,8 @@ class CollectableInfoPanel extends StatelessWidget {
 
   String _dateText(DateTime value) {
     final local = value.toLocal();
-    return '${local.year.toString().padLeft(4, '0')}. '
-        '${local.month.toString().padLeft(2, '0')}. '
+    return '${local.year.toString().padLeft(4, '0')}.'
+        '${local.month.toString().padLeft(2, '0')}.'
         '${local.day.toString().padLeft(2, '0')}';
   }
 
