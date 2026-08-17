@@ -365,6 +365,21 @@ class FirstBrewService {
     return state;
   }
 
+  /// Watches one station's cellar document. Expired slots are hidden locally;
+  /// the stream does not write on every clock tick, so opening the cellar adds
+  /// only one document listener and only receives actual station changes.
+  Stream<FirstBrewCellarState> watchBrewingSlots({required String stationId}) {
+    final ref = _stationLimitedTimeEventRef(stationId);
+    return ref.snapshots().map((snapshot) {
+      final now = DateTime.now();
+      final slots = _normalizedSlots(snapshot.data()?['slots']);
+      _removeExpiredSlots(slots, now);
+      final state = _cellarStateFromSlots(slots, now);
+      _cellarCache[stationId] = state;
+      return state;
+    });
+  }
+
   Future<void> cleanExpiredSlots({required String stationId}) async {
     final now = DateTime.now();
     final ref = _stationLimitedTimeEventRef(stationId);
@@ -445,19 +460,6 @@ class FirstBrewService {
       final inventory = Map<String, dynamic>.from(
         userData['inventory'] as Map? ?? const <String, dynamic>{},
       );
-      final brewingLocks = Map<String, dynamic>.from(
-        userData['limitedTimeEventBrewing'] as Map? ??
-            const <String, dynamic>{},
-      );
-      final existingLock = brewingLocks[limitedTimeEventConfig.id];
-      if (existingLock is Map) {
-        final rawDeadline = existingLock['claimDeadlineAt'];
-        final deadline = rawDeadline is Timestamp ? rawDeadline.toDate() : null;
-        if (deadline != null && !DateTime.now().isAfter(deadline)) {
-          throw StateError('你已經在其他站點使用一個釀酒槽。');
-        }
-        brewingLocks.remove(limitedTimeEventConfig.id);
-      }
 
       final barrelCount =
           (inventory[FirstBrewConfig.oakBarrelKey] as num?)?.toInt() ?? 0;
@@ -492,16 +494,9 @@ class FirstBrewService {
         'state': 'brewing',
       };
 
-      brewingLocks[limitedTimeEventConfig.id] = <String, dynamic>{
-        'stationId': stationId,
-        'slotIndex': slotIndex,
-        'claimDeadlineAt': Timestamp.fromDate(claimDeadlineAt.toUtc()),
-      };
-
-      transaction.set(userRef, <String, dynamic>{
-        'inventory': inventory,
-        'limitedTimeEventBrewing': brewingLocks,
-      }, SetOptions(merge: true));
+      // Replace the complete nested inventory generated from the transaction
+      // snapshot so a removed item cannot be resurrected by a merge write.
+      transaction.update(userRef, <String, dynamic>{'inventory': inventory});
       transaction.set(limitedTimeEventRef, <String, dynamic>{
         'schemaVersion': 1,
         'slots': slots,
@@ -642,11 +637,6 @@ class FirstBrewService {
       final inventory = Map<String, dynamic>.from(
         userData['inventory'] as Map? ?? const <String, dynamic>{},
       );
-      final brewingLocks = Map<String, dynamic>.from(
-        userData['limitedTimeEventBrewing'] as Map? ??
-            const <String, dynamic>{},
-      );
-      brewingLocks.remove(limitedTimeEventConfig.id);
 
       inventory[collectableKey] =
           ((inventory[collectableKey] as num?)?.toInt() ?? 0) + 1;
@@ -658,10 +648,7 @@ class FirstBrewService {
         artifactRef,
         artifact.toFirestoreMap(createdAtValue: FieldValue.serverTimestamp()),
       );
-      transaction.set(userRef, <String, dynamic>{
-        'inventory': inventory,
-        'limitedTimeEventBrewing': brewingLocks,
-      }, SetOptions(merge: true));
+      transaction.update(userRef, <String, dynamic>{'inventory': inventory});
       transaction.set(limitedTimeEventRef, <String, dynamic>{
         'schemaVersion': 1,
         'slots': slots,

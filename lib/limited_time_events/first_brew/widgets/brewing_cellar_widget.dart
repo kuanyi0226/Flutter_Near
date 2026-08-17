@@ -27,10 +27,12 @@ class BrewingCellarWidget extends StatefulWidget {
 
 class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
   Timer? _clockTimer;
+  StreamSubscription<FirstBrewCellarState>? _cellarSubscription;
   FirstBrewCellarState? _cellarState;
   Map<String, dynamic> _inventory = <String, dynamic>{};
   bool _loading = true;
-  bool _refreshing = false;
+  bool _inventoryLoaded = false;
+  bool _cellarLoaded = false;
   String? _error;
   final Set<int> _claimingSlots = <int>{};
 
@@ -49,6 +51,7 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
   @override
   void dispose() {
     _clockTimer?.cancel();
+    _cellarSubscription?.cancel();
     super.dispose();
   }
 
@@ -62,16 +65,46 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
       return;
     }
 
+    await _cellarSubscription?.cancel();
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _inventoryLoaded = false;
+        _cellarLoaded = false;
+        _cellarState = null;
+        _error = null;
+      });
+    }
+
+    _cellarSubscription = widget.service
+        .watchBrewingSlots(stationId: widget.stationId)
+        .listen(
+          (state) {
+            if (!mounted) return;
+            setState(() {
+              _cellarState = state;
+              _cellarLoaded = true;
+              _loading = !(_inventoryLoaded && _cellarLoaded);
+              _error = null;
+            });
+          },
+          onError: (Object error) {
+            if (!mounted) return;
+            setState(() {
+              _cellarLoaded = true;
+              _loading = false;
+              _error = _cleanError(error);
+            });
+          },
+        );
+
     try {
-      final results = await Future.wait<dynamic>([
-        widget.service.loadUserInventory(uid),
-        widget.service.getBrewingSlots(stationId: widget.stationId),
-      ]);
+      final inventory = await widget.service.loadUserInventory(uid);
       if (!mounted) return;
       setState(() {
-        _inventory = Map<String, dynamic>.from(results[0] as Map);
-        _cellarState = results[1] as FirstBrewCellarState;
-        _loading = false;
+        _inventory = Map<String, dynamic>.from(inventory);
+        _inventoryLoaded = true;
+        _loading = !(_inventoryLoaded && _cellarLoaded);
         _error = null;
       });
     } catch (error) {
@@ -80,29 +113,6 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
         _loading = false;
         _error = _cleanError(error);
       });
-    }
-  }
-
-  /// Manual refresh only rereads the single station Limited Time Event document. The user
-  /// inventory is kept in this widget and updated from transaction results.
-  Future<void> _refreshSlots() async {
-    if (_refreshing) return;
-    setState(() => _refreshing = true);
-    try {
-      final state = await widget.service.getBrewingSlots(
-        stationId: widget.stationId,
-        forceRefresh: true,
-      );
-      if (!mounted) return;
-      setState(() {
-        _cellarState = state;
-        _error = null;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      _message(_cleanError(error));
-    } finally {
-      if (mounted) setState(() => _refreshing = false);
     }
   }
 
@@ -129,7 +139,6 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
 
     if (result == null || !mounted) return;
     setState(() => _inventory = result.updatedInventory);
-    await _refreshSlots();
   }
 
   Future<void> _claim(FirstBrewSlot slot) async {
@@ -154,12 +163,10 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
         _claimingSlots.remove(slot.index);
       });
       _message('「${result.artifact.name}」已收入收藏。');
-      await _refreshSlots();
     } catch (error) {
       if (!mounted) return;
       setState(() => _claimingSlots.remove(slot.index));
       _message(_cleanError(error));
-      await _refreshSlots();
     }
   }
 
@@ -299,18 +306,6 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    tooltip: '重新整理',
-                    onPressed: _refreshing ? null : _refreshSlots,
-                    icon: _refreshing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh_rounded),
-                    color: AppColors.primaryBlue,
-                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -384,7 +379,7 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
                 ),
               ),
               const Text(
-                '倒數只在本機計算，不會每秒更新 Firestore。完成後請在 24 小時內收取。',
+                '釀酒完成後請在 24 小時內收取，否則會消失',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white30,
