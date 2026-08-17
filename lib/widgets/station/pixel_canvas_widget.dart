@@ -2,7 +2,6 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:near/services/achievement_service.dart';
 import '../../services/station/canvas_service.dart';
 import '../../services/auth_service.dart';
@@ -28,6 +27,7 @@ class PixelCanvasWidget extends StatefulWidget {
 
 class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   late CanvasService _canvasService;
+  late Stream<Map<String, Color>> _canvasStream;
 
   final List<Color> _palette = [
     Colors.black,
@@ -44,6 +44,13 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   bool _isCooldown = false;
   int _cooldownSeconds = 0;
   Timer? _timer;
+  Timer? _canvasFlushTimer;
+  bool _isFlushingCanvas = false;
+  int _pendingPixelAchievementCount = 0;
+  final Map<String, Color> _optimisticPixels = <String, Color>{};
+
+  List<Map<String, Color>>? _historyFrames;
+  bool _isLoadingHistory = false;
 
   int _currentPaintDrops = 0;
   bool _isBuying = false;
@@ -54,6 +61,11 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   void initState() {
     super.initState();
     _canvasService = CanvasService(stationId: widget.stationId);
+    _canvasStream = _canvasService.streamCanvas();
+    _canvasFlushTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => unawaited(_flushCanvasAndAchievements()),
+    );
     _resumeCooldown();
     unawaited(_loadPaintDrops());
   }
@@ -93,15 +105,132 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     });
   }
 
-  /// Show history playback dialog
-  void _showHistoryDialog() {
+  Future<void> _showHistoryDialog() async {
+    if (_historyFrames == null && !_isLoadingHistory) {
+      setState(() => _isLoadingHistory = true);
+      try {
+        final frames = await _fetchHistory();
+        if (!mounted) return;
+        setState(() {
+          _historyFrames = frames;
+          _isLoadingHistory = false;
+        });
+      } catch (e) {
+        debugPrint('Restore history failed: $e');
+        if (!mounted) return;
+        setState(() => _isLoadingHistory = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('讀取圖騰時光縮時失敗')));
+        return;
+      }
+    }
+
+    if (!mounted || _historyFrames == null) return;
     showDialog(
       context: context,
       builder: (context) => _HistoryPlaybackDialog(
-        stationId: widget.stationId,
         gridSize: widget.gridSize,
+        frames: _historyFrames!,
       ),
     );
+  }
+
+  Future<List<Map<String, Color>>> _fetchHistory() async {
+    final snapshot = await _canvasService.fetchHistory();
+    final entries = <Map<String, dynamic>>[];
+
+    for (final doc in snapshot) {
+      final data = doc;
+      final legacyCompressed = data['compressedData'];
+      if (legacyCompressed is String) {
+        entries.add({
+          'snapshotIndex': (data['snapshotIndex'] as num?)?.toInt() ?? 0,
+          'compressedData': legacyCompressed,
+        });
+      }
+
+      final rawSnapshots = data['snapshots'];
+      if (rawSnapshots is List) {
+        for (final rawSnapshot in rawSnapshots) {
+          if (rawSnapshot is! Map) continue;
+          final compressed = rawSnapshot['compressedData'];
+          if (compressed is! String) continue;
+          entries.add({
+            'snapshotIndex':
+                (rawSnapshot['snapshotIndex'] as num?)?.toInt() ?? 0,
+            'compressedData': compressed,
+          });
+        }
+      }
+    }
+
+    entries.sort(
+      (a, b) =>
+          (a['snapshotIndex'] as int).compareTo(b['snapshotIndex'] as int),
+    );
+    return entries
+        .map(
+          (entry) => _decompressRLE(
+            entry['compressedData'] as String,
+            widget.gridSize,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> _flushCanvasAndAchievements() async {
+    if (_isFlushingCanvas) return;
+    _isFlushingCanvas = true;
+    final achievementCount = _pendingPixelAchievementCount;
+    if (achievementCount > 0) {
+      _pendingPixelAchievementCount -= achievementCount;
+    }
+
+    try {
+      final canvasResult = await _canvasService.flush();
+      if (canvasResult == null) {
+        _pendingPixelAchievementCount += achievementCount;
+        return;
+      }
+      if (achievementCount > 0) {
+        await AchievementService.trackProgress(
+          achievementId: 'pixel_count',
+          count: achievementCount,
+        );
+      }
+
+      if (!mounted || canvasResult.isEmpty) return;
+      setState(() {
+        canvasResult.forEach((key, hex) {
+          final color = Color(int.parse(hex, radix: 16));
+          if (_optimisticPixels[key] == color) {
+            _optimisticPixels.remove(key);
+          }
+        });
+      });
+    } finally {
+      _isFlushingCanvas = false;
+    }
+  }
+
+  void _queuePixel({
+    required int x,
+    required int y,
+    bool consumePaintDrop = false,
+  }) {
+    final key = '${x}_$y';
+    _canvasService.setPixel(
+      x: x,
+      y: y,
+      color: _selectedColor,
+      userId: AppData.stationUser?.uid ?? 'unknown',
+      consumePaintDrop: consumePaintDrop,
+    );
+    setState(() {
+      _optimisticPixels[key] = _selectedColor;
+      _pendingPixelAchievementCount++;
+    });
   }
 
   void _onCanvasTap(TapUpDetails details, BoxConstraints constraints) {
@@ -112,17 +241,7 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
     if (x >= 0 && x < widget.gridSize && y >= 0 && y < widget.gridSize) {
       if (_currentPaintDrops > 0) {
         setState(() => _currentPaintDrops--);
-        _canvasService.setPixel(
-          x: x,
-          y: y,
-          color: _selectedColor,
-          userId: AppData.stationUser?.uid ?? 'unknown',
-        );
-        AuthService.consumePaintDrop();
-        AchievementService.trackProgress(
-          achievementId: 'pixel_count',
-          count: 1,
-        );
+        _queuePixel(x: x, y: y, consumePaintDrop: true);
       } else {
         if (_isCooldown) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -145,86 +264,47 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
         }
         CanvasService.recordPlacement(widget.stationId);
         _startTimer(_activeCooldown);
-        _canvasService.setPixel(
-          x: x,
-          y: y,
-          color: _selectedColor,
-          userId: AppData.stationUser?.uid ?? 'unknown',
-        );
-        AchievementService.trackProgress(
-          achievementId: 'pixel_count',
-          count: 1,
-        );
+        _queuePixel(x: x, y: y);
       }
     }
   }
 
   Future<void> _showPurchaseDialog() async {
     final paintBottle = InventoryDictionary.get('[item]paint_bottle');
+    final bottleCount = await AuthService.loadPaintBottleCount();
+    if (!mounted) return;
+    if (bottleCount <= 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${paintBottle.nameZh}不足')));
+      return;
+    }
 
-    final bool? confirm = await showDialog<bool>(
+    final quantity = await showDialog<int>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.cardBackground,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20.0),
-        ),
-        title: const Text(
-          '顏料兌換',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: AppColors.titleText,
-          ),
-        ),
-        content: Text(
-          '消耗 1 個${paintBottle.nameZh}，兌換 10 滴無冷卻顏料？',
-          style: const TextStyle(color: AppColors.bodyText),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text(
-              '取消',
-              style: TextStyle(
-                color: AppColors.bodyText,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primaryBlue,
-              foregroundColor: AppColors.backgroundDark,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16.0),
-              ),
-            ),
-            child: const Text(
-              '確認',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
+      builder: (context) => _PaintBottleExchangeDialog(
+        bottleName: paintBottle.nameZh,
+        maxQuantity: bottleCount,
       ),
     );
 
-    if (confirm == true) _handleBuyDrops();
+    if (quantity != null) await _handleBuyDrops(quantity);
   }
 
-  Future<void> _handleBuyDrops() async {
+  Future<void> _handleBuyDrops(int quantity) async {
     setState(() => _isBuying = true);
     try {
       final paintBottle = InventoryDictionary.get('[item]paint_bottle');
-      final result = await AuthService.exchangePaintBottleForDrops();
+      final result = await AuthService.exchangePaintBottleForDrops(
+        quantity: quantity,
+      );
 
       if (mounted) {
         setState(() => _currentPaintDrops = result.paintDrops);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '充能成功，獲得 10 滴顏料（剩餘${paintBottle.nameZh}：${result.remainingBottles}）',
+              '充能成功，消耗 $quantity 個${paintBottle.nameZh}，獲得 ${quantity * 10} 滴顏料（剩餘：${result.remainingBottles}）',
               style: const TextStyle(
                 fontWeight: FontWeight.bold,
                 color: AppColors.titleText,
@@ -266,6 +346,8 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   @override
   void dispose() {
     _timer?.cancel();
+    _canvasFlushTimer?.cancel();
+    unawaited(_flushCanvasAndAchievements());
     super.dispose();
   }
 
@@ -424,9 +506,12 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
         // Canvas
         Expanded(
           child: StreamBuilder<Map<String, Color>>(
-            stream: _canvasService.streamCanvas(),
+            stream: _canvasStream,
             builder: (context, snapshot) {
-              final pixelMap = snapshot.data ?? {};
+              final pixelMap = <String, Color>{
+                ...(snapshot.data ?? const <String, Color>{}),
+                ..._optimisticPixels,
+              };
               return Container(
                 color: AppColors.backgroundDark,
                 child: Center(
@@ -487,24 +572,158 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
   }
 }
 
+class _PaintBottleExchangeDialog extends StatefulWidget {
+  final String bottleName;
+  final int maxQuantity;
+
+  const _PaintBottleExchangeDialog({
+    required this.bottleName,
+    required this.maxQuantity,
+  });
+
+  @override
+  State<_PaintBottleExchangeDialog> createState() =>
+      _PaintBottleExchangeDialogState();
+}
+
+class _PaintBottleExchangeDialogState
+    extends State<_PaintBottleExchangeDialog> {
+  late int _quantity = 1;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.cardBackground,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.0)),
+      title: const Text(
+        '批量兌換顏料',
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          color: AppColors.titleText,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '每個${widget.bottleName}可兌換 10 滴顏料',
+            style: const TextStyle(color: AppColors.bodyText),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                onPressed: _quantity > 1
+                    ? () => setState(() => _quantity--)
+                    : null,
+                icon: const Icon(Icons.remove_circle_outline),
+                color: AppColors.primaryBlue,
+              ),
+              SizedBox(
+                width: 64,
+                child: Text(
+                  '$_quantity',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.titleText,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: _quantity < widget.maxQuantity
+                    ? () => setState(() => _quantity++)
+                    : null,
+                icon: const Icon(Icons.add_circle_outline),
+                color: AppColors.primaryBlue,
+              ),
+            ],
+          ),
+          Text(
+            '最多可兌換 ${widget.maxQuantity} 個',
+            style: const TextStyle(color: AppColors.bodyText, fontSize: 12),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(
+            '取消',
+            style: TextStyle(
+              color: AppColors.bodyText,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(context, _quantity),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primaryBlue,
+            foregroundColor: AppColors.backgroundDark,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16.0),
+            ),
+          ),
+          child: const Text('確認'),
+        ),
+      ],
+    );
+  }
+}
+
+Map<String, Color> _decompressRLE(String rleData, int gridSize) {
+  final pixelMap = <String, Color>{};
+  if (rleData.isEmpty) return pixelMap;
+
+  var totalIndex = 0;
+  for (final run in rleData.split(',')) {
+    final parts = run.split(':');
+    if (parts.length != 2) continue;
+
+    final hexColor = parts[0];
+    final length = int.tryParse(parts[1]) ?? 0;
+    if (length <= 0) continue;
+
+    if (hexColor != '00000000') {
+      final colorValue = int.tryParse(hexColor, radix: 16);
+      if (colorValue == null) {
+        totalIndex += length;
+        continue;
+      }
+      final color = Color(colorValue);
+      for (var i = 0; i < length; i++) {
+        final index = totalIndex + i;
+        final x = index % gridSize;
+        final y = index ~/ gridSize;
+        if (x >= 0 && x < gridSize && y >= 0 && y < gridSize) {
+          pixelMap['${x}_$y'] = color;
+        }
+      }
+    }
+    totalIndex += length;
+  }
+  return pixelMap;
+}
+
 // ============================================================================
 // 🕒 History Playback Dialog Widget
 // ============================================================================
 class _HistoryPlaybackDialog extends StatefulWidget {
-  final String stationId;
   final int gridSize;
+  final List<Map<String, Color>> frames;
 
-  const _HistoryPlaybackDialog({
-    required this.stationId,
-    required this.gridSize,
-  });
+  const _HistoryPlaybackDialog({required this.gridSize, required this.frames});
 
   @override
   State<_HistoryPlaybackDialog> createState() => _HistoryPlaybackDialogState();
 }
 
 class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
-  List<Map<String, Color>> _frames = [];
+  late final List<Map<String, Color>> _frames = widget.frames;
   int _currentFrameIndex = 0;
   bool _isLoading = true;
   bool _isPlaying = false;
@@ -513,64 +732,7 @@ class _HistoryPlaybackDialogState extends State<_HistoryPlaybackDialog> {
   @override
   void initState() {
     super.initState();
-    _fetchHistory();
-  }
-
-  /// Fetch compressed data from Firestore and restore to pixel frames
-  Future<void> _fetchHistory() async {
-    try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('stations')
-          .doc(widget.stationId)
-          .collection('canvas_history')
-          .orderBy('snapshotIndex', descending: false)
-          .get();
-
-      List<Map<String, Color>> decodedFrames = [];
-
-      for (var doc in snapshot.docs) {
-        String compressed = doc.data()['compressedData'] ?? "";
-        decodedFrames.add(_decompressRLE(compressed));
-      }
-
-      if (mounted) {
-        setState(() {
-          _frames = decodedFrames;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint("Restore history failed: $e");
-    }
-  }
-
-  /// RLE Decompression algorithm: Restore "Hex:Length" string to drawing Map
-  Map<String, Color> _decompressRLE(String rleData) {
-    Map<String, Color> pixelMap = {};
-    if (rleData.isEmpty) return pixelMap;
-
-    List<String> runs = rleData.split(',');
-    int totalIndex = 0;
-
-    for (var run in runs) {
-      List<String> parts = run.split(':');
-      if (parts.length != 2) continue;
-
-      String hexColor = parts[0];
-      int length = int.tryParse(parts[1]) ?? 0;
-
-      // 00000000 represents transparent, no need to store in Map
-      if (hexColor != "00000000") {
-        Color color = Color(int.parse(hexColor, radix: 16));
-        for (int i = 0; i < length; i++) {
-          int x = (totalIndex + i) % widget.gridSize;
-          int y = (totalIndex + i) ~/ widget.gridSize;
-          pixelMap['${x}_$y'] = color;
-        }
-      }
-      totalIndex += length;
-    }
-    return pixelMap;
+    _isLoading = false;
   }
 
   void _togglePlayback() {

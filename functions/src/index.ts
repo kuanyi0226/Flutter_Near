@@ -836,6 +836,16 @@ export const checkSpamBehavior = onDocumentCreated("stations/{stationId}/message
 // ============================================================================
 // 功能三：圖騰畫布歷史快照 (RLE 像素壓縮演算法)
 // ============================================================================
+const CANVAS_SNAPSHOT_INTERVAL = 300;
+const CANVAS_GRID_SIZE = 100;
+const MAX_HISTORY_SNAPSHOTS_PER_DOCUMENT = 8;
+
+// 100x100 畫布若每一格都和相鄰格不同，RLE 最壞情況是：
+// 10,000 * (8 個 hex 字元 + ':' + '1') + 9,999 個逗號 = 109,999 bytes。
+// 8 個 snapshot 約 880 KB，低於 Firestore 1 MiB 文件上限，並保留欄位
+// 名稱、陣列與 map 編碼的安全空間。這個上限是固定保守值，不依賴目前資料的
+// 壓縮效果，避免未來資料形狀改變後意外超過文件大小限制。
+
 export const snapshotCanvasRLE = onDocumentUpdated("stations/{stationId}/canvas/current", async (event) => {
   const change = event.data;
   if (!change) return;
@@ -845,13 +855,19 @@ export const snapshotCanvasRLE = onDocumentUpdated("stations/{stationId}/canvas/
 
   if (!afterData || !beforeData) return;
 
-  const count = afterData.modificationCount || 0;
-  const beforeCount = beforeData.modificationCount || 0;
+  const count = Number(afterData.modificationCount || 0);
+  const beforeCount = Number(beforeData.modificationCount || 0);
 
-  // 當修改次數突破 300 的倍數，且確定有實際增長時，觸發壓縮
-  if (count > 0 && count % 300 === 0 && count !== beforeCount) {
+  // 批量寫入可能一次跨過多個門檻；目前事件只持有寫入後畫布，因此每次
+  // 跨過門檻儲存一個「寫入後」快照，避免因批量寫入而完全漏掉歷史紀錄。
+  const crossedSnapshotBoundary =
+    count > beforeCount &&
+    Math.floor(count / CANVAS_SNAPSHOT_INTERVAL) >
+      Math.floor(beforeCount / CANVAS_SNAPSHOT_INTERVAL);
+
+  if (crossedSnapshotBoundary) {
     const pixelsMap = afterData.pixels || {};
-    const gridSize = 100; // 固定 100x100 畫布
+    const gridSize = CANVAS_GRID_SIZE;
 
     let rleArray: string[] = [];
     let currentColor: string | null = null;
@@ -886,17 +902,32 @@ export const snapshotCanvasRLE = onDocumentUpdated("stations/{stationId}/canvas/
     const stationId = event.params.stationId; // v2 取得 param 的方式
     
     try {
-      // 存入專屬的 canvas_history 子集合中
-      await db.collection("stations")
+      const snapshotSequence = Math.floor(count / CANVAS_SNAPSHOT_INTERVAL) - 1;
+      const segmentIndex = Math.floor(
+        snapshotSequence / MAX_HISTORY_SNAPSHOTS_PER_DOCUMENT,
+      );
+      const segmentId = `segment_${segmentIndex.toString().padStart(6, "0")}`;
+      const historyRef = db.collection("stations")
         .doc(stationId)
         .collection("canvas_history")
-        .add({
+        .doc(segmentId);
+
+      // 使用固定分段序號，並以 arrayUnion 保證 Cloud Functions retry 不會
+      // 重複插入同一份快照。createdAt 取自本次 canvas 寫入，保持重試時值一致。
+      const rawUpdatedAt = afterData.lastUpdated;
+      const createdAt = rawUpdatedAt instanceof admin.firestore.Timestamp
+        ? rawUpdatedAt
+        : admin.firestore.Timestamp.now();
+      await historyRef.set({
+        segmentIndex,
+        snapshots: admin.firestore.FieldValue.arrayUnion({
           snapshotIndex: count,
           compressedData: rleString,
-          createdAt: admin.firestore.FieldValue.serverTimestamp()
-        });
+          createdAt,
+        }),
+      }, {merge: true});
 
-      console.log(`[Canvas RLE] 站點 ${stationId} 的縮時快照已儲存 (修改次數: ${count}).`);
+      console.log(`[Canvas RLE] 站點 ${stationId} 的縮時快照已儲存 (修改次數: ${count}, 分段: ${segmentIndex}).`);
     } catch (error) {
       console.error(`[Canvas RLE] 儲存站點 ${stationId} 快照時發生錯誤:`, error);
     }

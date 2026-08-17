@@ -442,11 +442,21 @@ class AuthService {
     return (snapshot.data()?['paintDrops'] as num?)?.toInt() ?? 0;
   }
 
-  /// 使用一瓶顏料瓶兌換 10 滴顏料；扣除與增加在同一筆交易完成。
+  static Future<int> loadPaintBottleCount() async {
+    final user = AppData.stationUser;
+    if (user == null) return 0;
+    final snapshot = await _userCol.doc(user.uid).get();
+    final inventory = snapshot.data()?['inventory'];
+    if (inventory is! Map) return 0;
+    return (inventory['[item]paint_bottle'] as num?)?.toInt() ?? 0;
+  }
+
+  /// 批量使用顏料瓶兌換顏料；扣除與增加在同一筆 transaction 完成。
   static Future<({int remainingBottles, int paintDrops})>
-  exchangePaintBottleForDrops() async {
+  exchangePaintBottleForDrops({required int quantity}) async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('使用者未登入');
+    if (quantity < 1) throw Exception('兌換數量必須至少為 1');
 
     final docRef = _userCol.doc(user.uid);
     const itemId = '[item]paint_bottle';
@@ -463,12 +473,13 @@ class AuthService {
         data['inventory'] as Map? ?? const {},
       );
       final currentBottles = (inventory[itemId] as num?)?.toInt() ?? 0;
-      if (currentBottles < 1) {
+      if (currentBottles < quantity) {
         throw Exception('${item.nameZh}不足');
       }
-      remainingBottles = currentBottles - 1;
+      remainingBottles = currentBottles - quantity;
       inventory[itemId] = remainingBottles;
-      paintDrops = ((data['paintDrops'] as num?)?.toInt() ?? 0) + 10;
+      paintDrops = ((data['paintDrops'] as num?)?.toInt() ?? 0) + quantity * 10;
+      // 完整替換 inventory；不要使用 SetOptions(merge: true)，避免舊 key 殘留。
       transaction.update(docRef, {
         'inventory': inventory,
         'paintDrops': paintDrops,

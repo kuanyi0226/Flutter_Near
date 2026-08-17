@@ -7,13 +7,30 @@ import 'package:flutter/material.dart';
 class CanvasService {
   final String stationId;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final Map<String, String> _pendingPixels = <String, String>{};
+  final Set<String> _pendingContributors = <String>{};
+  int _pendingPlacementCount = 0;
+  int _pendingPaintDropCount = 0;
+  String? _pendingPaintDropUserId;
+  Future<Map<String, String>?>? _flushFuture;
   // Stores the last placement time for each station: { stationId: DateTime }
   static final Map<String, DateTime> _lastPlacementTimes = {};
 
   CanvasService({required this.stationId});
 
+  bool get hasPendingPixels => _pendingPixels.isNotEmpty;
+
+  Future<List<Map<String, dynamic>>> fetchHistory() async {
+    final snapshot = await _firestore
+        .collection('stations')
+        .doc(stationId)
+        .collection('canvas_history')
+        .get();
+    return snapshot.docs.map((doc) => doc.data()).toList();
+  }
+
   // 畫布的 Document 參考
-  DocumentReference get _canvasDoc => _firestore
+  DocumentReference<Map<String, dynamic>> get _canvasDoc => _firestore
       .collection('stations')
       .doc(stationId)
       .collection('canvas')
@@ -36,12 +53,13 @@ class CanvasService {
     });
   }
 
-  /// 放置單一像素
+  /// 將單一像素放入本地佇列；實際 Firestore 寫入由 flush() 批量執行。
   Future<void> setPixel({
     required int x,
     required int y,
     required Color color,
     required String userId,
+    bool consumePaintDrop = false,
   }) async {
     // Convert Color to ARGB Hex string
     String colorHex = color
@@ -51,17 +69,102 @@ class CanvasService {
         .toUpperCase();
     String pixelKey = '${x}_$y';
 
+    if (consumePaintDrop &&
+        _pendingPaintDropUserId != null &&
+        _pendingPaintDropUserId != userId) {
+      throw StateError('同一批次不能混用不同使用者的顏料滴數');
+    }
+    _pendingPixels[pixelKey] = colorHex;
+    _pendingContributors.add(userId);
+    _pendingPlacementCount++;
+    if (consumePaintDrop) {
+      _pendingPaintDropUserId = userId;
+      _pendingPaintDropCount++;
+    }
+  }
+
+  /// 每批最多一次讀寫，避免每滴墨水都觸發 Firestore 寫入。
+  /// null 代表本批寫入失敗，空 map 代表沒有待寫入內容。
+  Future<Map<String, String>?> flush() {
+    final existing = _flushFuture;
+    if (existing != null) return existing;
+
+    final future = _flushPendingPixels();
+    _flushFuture = future;
+    future.whenComplete(() {
+      if (identical(_flushFuture, future)) _flushFuture = null;
+    });
+    return future;
+  }
+
+  Future<Map<String, String>?> _flushPendingPixels() async {
+    if (_pendingPixels.isEmpty) return <String, String>{};
+
+    final pixelsToWrite = Map<String, String>.from(_pendingPixels);
+    final contributorsToWrite = Set<String>.from(_pendingContributors);
+    final placementsToWrite = _pendingPlacementCount;
+    final paintDropCountToWrite = _pendingPaintDropCount;
+    final paintDropUserIdToWrite = _pendingPaintDropUserId;
+    _pendingPixels.clear();
+    _pendingContributors.clear();
+    _pendingPlacementCount = 0;
+    _pendingPaintDropCount = 0;
+    _pendingPaintDropUserId = null;
+
     try {
-      await _canvasDoc.set({
-        'pixels': {pixelKey: colorHex},
-        'lastUpdated': FieldValue.serverTimestamp(),
-        'lastContributors': FieldValue.arrayUnion([userId]),
-        // IMPORTANT: Increment the counter for every pixel placed
-        'modificationCount': FieldValue.increment(1),
-      }, SetOptions(merge: true));
+      await _firestore.runTransaction((transaction) async {
+        final snapshot = await transaction.get(_canvasDoc);
+        DocumentSnapshot<Map<String, dynamic>>? userSnapshot;
+        DocumentReference<Map<String, dynamic>>? userRef;
+        if (paintDropCountToWrite > 0 && paintDropUserIdToWrite != null) {
+          userRef = _firestore.collection('users').doc(paintDropUserIdToWrite);
+          userSnapshot = await transaction.get(userRef);
+          final userData = userSnapshot.data();
+          final currentPaintDrops =
+              (userData?['paintDrops'] as num?)?.toInt() ?? 0;
+          if (!userSnapshot.exists ||
+              currentPaintDrops < paintDropCountToWrite) {
+            throw StateError('顏料滴數不足，無法提交畫布批次');
+          }
+        }
+        final data = snapshot.data() ?? <String, dynamic>{};
+        final pixels = <String, dynamic>{
+          ...((data['pixels'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{}),
+          ...pixelsToWrite,
+        };
+
+        transaction.set(_canvasDoc, {
+          'pixels': pixels,
+          'lastUpdated': FieldValue.serverTimestamp(),
+          'lastContributors': FieldValue.arrayUnion(
+            contributorsToWrite.toList(),
+          ),
+          'modificationCount': FieldValue.increment(placementsToWrite),
+        }, SetOptions(merge: true));
+
+        if (userRef != null && userSnapshot != null) {
+          final currentPaintDrops =
+              (userSnapshot.data()?['paintDrops'] as num?)?.toInt() ?? 0;
+          transaction.update(userRef, {
+            'paintDrops': currentPaintDrops - paintDropCountToWrite,
+          });
+        }
+      });
+      return pixelsToWrite;
     } catch (e) {
-      debugPrint("Error setting pixel: $e");
-      rethrow;
+      // 失敗時把本批資料放回佇列；若同一格已有更新，保留較新的顏色。
+      pixelsToWrite.forEach((key, value) {
+        _pendingPixels.putIfAbsent(key, () => value);
+      });
+      _pendingContributors.addAll(contributorsToWrite);
+      _pendingPlacementCount += placementsToWrite;
+      if (paintDropCountToWrite > 0 && paintDropUserIdToWrite != null) {
+        _pendingPaintDropUserId ??= paintDropUserIdToWrite;
+        _pendingPaintDropCount += paintDropCountToWrite;
+      }
+      debugPrint('Error flushing canvas pixels: $e');
+      return null;
     }
   }
 
