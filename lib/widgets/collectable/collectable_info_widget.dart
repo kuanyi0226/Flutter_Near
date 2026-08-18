@@ -6,6 +6,7 @@ import '../../classes/artifact.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/collectable_catalog.dart';
 import '../../services/station/radio_service.dart';
+import '../bgm_player.dart';
 import '../studio_instrument_download_dialog.dart';
 
 /// 收藏品資訊框的唯一入口。collectableId 可直接傳 inventory key。
@@ -30,6 +31,7 @@ class _CollectableInfoWidgetState extends State<CollectableInfoWidget> {
   bool _isLoading = true;
   bool _isPlaying = false;
   bool _isPreparingPreview = false;
+  bool _bgmPausedForPreview = false;
   String? _error;
 
   @override
@@ -41,7 +43,25 @@ class _CollectableInfoWidgetState extends State<CollectableInfoWidget> {
   @override
   void dispose() {
     unawaited(widget.radioService.stopMusicPlayback(stopVoices: true));
+    if (_bgmPausedForPreview) {
+      unawaited(BgmPlayer.resumeAfterForegroundAudio());
+    }
     super.dispose();
+  }
+
+  Future<void> _resumeBackgroundMusic() async {
+    if (!_bgmPausedForPreview) return;
+    _bgmPausedForPreview = false;
+    await BgmPlayer.resumeAfterForegroundAudio();
+  }
+
+  void _handlePreviewCompleted() {
+    unawaited(_resumeBackgroundMusic());
+    if (!mounted) return;
+    setState(() {
+      _isPreparingPreview = false;
+      _isPlaying = false;
+    });
   }
 
   Future<void> _loadArtifact() async {
@@ -81,30 +101,33 @@ class _CollectableInfoWidgetState extends State<CollectableInfoWidget> {
     if (_isPreparingPreview) return;
     if (_isPlaying) {
       await widget.radioService.stopMusicPlayback(stopVoices: true);
+      await _resumeBackgroundMusic();
       if (mounted) setState(() => _isPlaying = false);
       return;
     }
 
     setState(() => _isPreparingPreview = true);
+    _bgmPausedForPreview = true;
+    await BgmPlayer.pauseForForegroundAudio();
+    if (!mounted) {
+      await _resumeBackgroundMusic();
+      return;
+    }
     try {
       final started = await widget.radioService.playMusicData(
         artifact.craftData,
         confirmInstrumentDownload: (instruments) =>
             showStudioInstrumentDownloadDialog(context, instruments),
-        onCompleted: () {
-          if (!mounted) return;
-          setState(() {
-            _isPreparingPreview = false;
-            _isPlaying = false;
-          });
-        },
+        onCompleted: _handlePreviewCompleted,
       );
+      if (!started) await _resumeBackgroundMusic();
       if (!mounted) return;
       setState(() {
         _isPreparingPreview = false;
         _isPlaying = started;
       });
     } catch (error) {
+      await _resumeBackgroundMusic();
       if (!mounted) return;
       setState(() {
         _isPreparingPreview = false;

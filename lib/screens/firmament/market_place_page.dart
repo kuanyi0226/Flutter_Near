@@ -256,7 +256,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
                 BgmPlayer(
                   assetPath: 'bgm/market_bgm.mp3',
                   replayDelay: const Duration(seconds: 30),
-                  volume: 1,
+                  volume: 0.35,
                 ),
                 Positioned.fill(
                   child: CustomPaint(painter: _TechWoodBackgroundPainter()),

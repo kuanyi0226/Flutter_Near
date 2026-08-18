@@ -11,6 +11,41 @@ import '../materials/app_data.dart';
 /// Android 版刻意只保留一個原生播放器，歌曲切換採「淡出 → 切換 → 淡入」，
 /// 避免雙 MediaPlayer 與大量 stop/prepare 操作造成卡音、延遲或閃退。
 class BgmPlayer extends StatefulWidget {
+  static final Set<_BgmPlayerState> _activePlayers = <_BgmPlayerState>{};
+  static Future<void> _foregroundAudioOperation = Future<void>.value();
+  static int _foregroundAudioUsers = 0;
+
+  /// 淡出並暫停目前的 BGM，保留原本的播放位置給前景音訊使用。
+  static Future<void> pauseForForegroundAudio() {
+    _foregroundAudioUsers += 1;
+    if (_foregroundAudioUsers != 1) return _foregroundAudioOperation;
+
+    final players = List<_BgmPlayerState>.of(_activePlayers);
+    _foregroundAudioOperation = _foregroundAudioOperation.then((_) async {
+      await Future.wait(
+        players.map((player) => player._pauseForForegroundAudio()),
+      );
+    });
+    return _foregroundAudioOperation;
+  }
+
+  /// 恢復前景音訊開始前被暫停的 BGM，並以淡入回到原音量。
+  static Future<void> resumeAfterForegroundAudio() {
+    if (_foregroundAudioUsers == 0) return _foregroundAudioOperation;
+    _foregroundAudioUsers -= 1;
+    if (_foregroundAudioUsers != 0) return _foregroundAudioOperation;
+
+    final players = List<_BgmPlayerState>.of(_activePlayers);
+    _foregroundAudioOperation = _foregroundAudioOperation.then((_) async {
+      await Future.wait(
+        players.map((player) => player._resumeAfterForegroundAudio()),
+      );
+    });
+    return _foregroundAudioOperation;
+  }
+
+  static bool get _foregroundAudioActive => _foregroundAudioUsers > 0;
+
   /// 相對於 Flutter assets/ 的路徑，不要加 `assets/`。
   final String assetPath;
 
@@ -46,6 +81,7 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
   bool _configured = false;
   bool _started = false;
   bool _pausedByLifecycle = false;
+  bool _pausedForForegroundAudio = false;
   bool _disposed = false;
   bool _lastShouldPlay = true;
 
@@ -60,6 +96,7 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    BgmPlayer._activePlayers.add(this);
     WidgetsBinding.instance.addObserver(this);
 
     _player = AudioPlayer();
@@ -105,7 +142,7 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
     if (_disposed) return;
 
     if (state == AppLifecycleState.resumed) {
-      if (!_shouldPlay) return;
+      if (!_shouldPlay || BgmPlayer._foregroundAudioActive) return;
       unawaited(
         _enqueue(() async {
           if (_pausedByLifecycle && _started) {
@@ -167,7 +204,7 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
   }
 
   Future<void> _playAsset(String assetPath, {double? startVolume}) async {
-    if (_disposed || !_shouldPlay) return;
+    if (_disposed || !_shouldPlay || BgmPlayer._foregroundAudioActive) return;
 
     _replayTimer?.cancel();
     await _ensureConfigured();
@@ -216,6 +253,7 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
     required double from,
     required double to,
     required int durationMs,
+    bool checkShouldPlay = true,
   }) async {
     if (durationMs <= 0 || !_started || _disposed) return;
 
@@ -224,12 +262,52 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
     final stepDelay = Duration(milliseconds: (durationMs / steps).round());
 
     for (var step = 1; step <= steps; step++) {
-      if (_disposed || !_started || !_shouldPlay) return;
+      if (_disposed || !_started || (checkShouldPlay && !_shouldPlay)) return;
       final progress = step / steps;
       final volume = from + (to - from) * progress;
       await _player.setVolume(volume.clamp(0.0, 1.0).toDouble());
       if (step < steps) await Future<void>.delayed(stepDelay);
     }
+  }
+
+  Future<void> _pauseForForegroundAudio() async {
+    await _enqueue(() async {
+      if (_disposed || !_started || _pausedByLifecycle) return;
+
+      _pausedForForegroundAudio = true;
+      await _fade(
+        from: widget.volume,
+        to: 0,
+        durationMs: 260,
+        checkShouldPlay: false,
+      );
+      if (_disposed || !_started) return;
+      await _player.pause();
+    });
+  }
+
+  Future<void> _resumeAfterForegroundAudio() async {
+    await _enqueue(() async {
+      if (_disposed || !_pausedForForegroundAudio) return;
+      _pausedForForegroundAudio = false;
+      if (!_shouldPlay) {
+        await _stopPlayback();
+        return;
+      }
+
+      try {
+        await _player.setVolume(0);
+        await _player.resume();
+        await _fade(from: 0, to: widget.volume, durationMs: 320);
+      } catch (error, stackTrace) {
+        _log('foreground resume failed: $error', stackTrace);
+        await _replacePlayer();
+        await _playAsset(widget.assetPath, startVolume: 0);
+        if (_started) {
+          await _fade(from: 0, to: widget.volume, durationMs: 320);
+        }
+      }
+    });
   }
 
   Future<void> _stopPlayback() async {
@@ -281,6 +359,10 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
 
     _replayTimer = Timer(widget.replayDelay, () {
       if (!_disposed && mounted && _shouldPlay) {
+        if (BgmPlayer._foregroundAudioActive) {
+          _scheduleReplay();
+          return;
+        }
         unawaited(_enqueue(() => _playAsset(widget.assetPath)));
       }
     });
@@ -294,6 +376,7 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
     _lastShouldPlay = shouldPlay;
 
     if (shouldPlay) {
+      if (_pausedForForegroundAudio) return;
       unawaited(_enqueue(() => _playAsset(widget.assetPath)));
     } else {
       unawaited(_enqueue(_stopPlayback));
@@ -326,6 +409,7 @@ class _BgmPlayerState extends State<BgmPlayer> with WidgetsBindingObserver {
     }
 
     _disposed = true;
+    BgmPlayer._activePlayers.remove(this);
     WidgetsBinding.instance.removeObserver(this);
     _settingsWatcher?.cancel();
     _replayTimer?.cancel();
