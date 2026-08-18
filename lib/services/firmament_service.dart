@@ -26,16 +26,25 @@ class FirmamentService {
       if (!doc.exists || doc.data() == null) return [];
 
       final data = doc.data()!;
-      final List<dynamic> rawList = data['station list of map'] ?? [];
+      final rawLists = <dynamic>[
+        data['station_list'],
+        data['station list of map'],
+      ];
 
       List<Station> visitedStations = [];
+      final visitedIds = <String>{};
 
-      for (var item in rawList) {
-        if (item is Map && item.containsKey('id')) {
-          final stationId = item['id'] as String;
-          final station = StationService.getStationById(stationId);
-          if (station != null) {
-            visitedStations.add(station);
+      for (final rawList in rawLists) {
+        if (rawList is! List) continue;
+        for (final item in rawList) {
+          if (item is Map && item.containsKey('id')) {
+            final stationId = item['id']?.toString().trim() ?? '';
+            if (stationId.isEmpty || !visitedIds.add(stationId)) continue;
+
+            final station = StationService.getStationById(stationId);
+            if (station != null) {
+              visitedStations.add(station);
+            }
           }
         }
       }

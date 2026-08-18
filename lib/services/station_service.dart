@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_remote_config/firebase_remote_config.dart';
@@ -657,12 +656,26 @@ class StationService {
     });
   }
 
-  /// 既有的 Firestore 走訪紀錄保留，避免影響專案中原本依賴 station_history 的功能。
-  /// Limited Time Event 的每日觸發判斷不讀這份資料，而是使用上面的 SQLite API。
+  /// 從 station selection 進入實體站點時，記錄一次每日走訪。
+  ///
+  /// 先讀 SQLite，避免同一台裝置在同一個台北日因進出站重複使用
+  /// Firestore。Firestore 的 counter 更新仍放在 transaction 內，避免
+  /// 多裝置同時進站時互相覆蓋。
+  ///
+  /// 星火小屋／次元連結不會呼叫這個方法，因此不會被計入。
   static Future<void> trackStationVisit(String stationId) async {
     try {
       final uid = AppData.stationUser?.uid;
-      if (uid == null) return;
+      final normalizedStationId = stationId.trim();
+      if (uid == null || uid.trim().isEmpty || normalizedStationId.isEmpty) {
+        return;
+      }
+
+      final todayVisits = await getLocalStationVisitsForTaipeiDay(
+        userId: uid,
+        stationId: normalizedStationId,
+      );
+      if (todayVisits.isNotEmpty) return;
 
       final docRef = FirebaseFirestore.instance
           .collection('users')
@@ -670,14 +683,107 @@ class StationService {
           .collection('history')
           .doc('station_history');
 
-      await docRef.set(<String, dynamic>{
-        'station list of map': FieldValue.arrayUnion(<Map<String, String>>[
-          <String, String>{'id': stationId},
-        ]),
-      }, SetOptions(merge: true));
+      final visitedAt = Timestamp.now();
+      final todayDateKey = taipeiDateKey(visitedAt.toDate());
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snapshot = await transaction.get(docRef);
+        final data = snapshot.data() ?? <String, dynamic>{};
+        final stationEntries = _readStationHistoryEntries(data);
+        final normalizedEntriesById = <String, Map<String, dynamic>>{};
+        for (final entry in stationEntries) {
+          final id = entry['id']?.toString().trim() ?? '';
+          if (id.isEmpty) continue;
+
+          final normalizedEntry = <String, dynamic>{'id': id};
+          final rawCounter = entry['counter'];
+          if (rawCounter is num) {
+            normalizedEntry['counter'] = rawCounter.toInt();
+          }
+          final timestamp = entry['timestamp'];
+          if (timestamp is Timestamp) {
+            normalizedEntry['timestamp'] = timestamp;
+          }
+
+          final existing = normalizedEntriesById[id];
+          if (existing == null) {
+            normalizedEntriesById[id] = normalizedEntry;
+            continue;
+          }
+
+          final existingCounter = existing['counter'];
+          final incomingCounter = normalizedEntry['counter'];
+          if (incomingCounter is num &&
+              (existingCounter is! num ||
+                  incomingCounter.toInt() > existingCounter.toInt())) {
+            existing['counter'] = incomingCounter.toInt();
+          }
+
+          final existingTimestamp = existing['timestamp'];
+          if (existingTimestamp is! Timestamp && timestamp is Timestamp) {
+            existing['timestamp'] = timestamp;
+          } else if (existingTimestamp is Timestamp &&
+              timestamp is Timestamp &&
+              timestamp.compareTo(existingTimestamp) > 0) {
+            existing['timestamp'] = timestamp;
+          }
+        }
+
+        final stationEntry = normalizedEntriesById[normalizedStationId];
+        if (stationEntry == null) {
+          normalizedEntriesById[normalizedStationId] = <String, dynamic>{
+            'id': normalizedStationId,
+            'counter': 1,
+            'timestamp': visitedAt,
+          };
+        } else {
+          final lastTimestamp = stationEntry['timestamp'];
+          final visitedToday =
+              lastTimestamp is Timestamp &&
+              taipeiDateKey(lastTimestamp.toDate()) == todayDateKey;
+          if (!visitedToday) {
+            final currentCounter =
+                (stationEntry['counter'] as num?)?.toInt() ?? 0;
+            stationEntry['counter'] = currentCounter + 1;
+            stationEntry['timestamp'] = visitedAt;
+          }
+        }
+
+        final update = <String, dynamic>{
+          'station_list': normalizedEntriesById.values.toList(growable: false),
+        };
+        if (data.containsKey('station list of map')) {
+          update['station list of map'] = FieldValue.delete();
+        }
+
+        transaction.set(docRef, update, SetOptions(merge: true));
+      });
+
+      // Firestore 成功後才標記本地，失敗時下次仍可重試，不會遺失一次計數。
+      await recordLocalStationVisit(
+        userId: uid,
+        stationId: normalizedStationId,
+      );
     } catch (error) {
       debugPrint('Error tracking station visit: $error');
     }
+  }
+
+  /// 讀取新舊兩種 station history 欄位，並保留所有曾經到過的站點。
+  static List<Map<String, dynamic>> _readStationHistoryEntries(
+    Map<String, dynamic> data,
+  ) {
+    final entries = <Map<String, dynamic>>[];
+    for (final key in <String>['station_list', 'station list of map']) {
+      final rawList = data[key];
+      if (rawList is! List) continue;
+
+      for (final item in rawList) {
+        if (item is Map) {
+          entries.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+    return entries;
   }
 
   static Future<Database> _stationVisitDatabase() {

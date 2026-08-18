@@ -307,7 +307,8 @@ class _StationSelectionPageState extends State<StationSelectionPage>
     _stopRefreshTimer();
 
     try {
-      unawaited(StationService.trackStationVisit(station.id));
+      await StationService.trackStationVisit(station.id);
+      if (!mounted) return;
       await Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => ChatRoomPage(station: station)),
