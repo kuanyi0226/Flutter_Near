@@ -17,6 +17,7 @@ import '../services/avatar_cache_manager.dart';
 import '../services/station/chatroom_service.dart';
 import '../services/station/radio_service.dart';
 import '../services/location_service.dart';
+import '../services/interest_service.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 import '../services/station/mascot_service.dart';
@@ -39,6 +40,7 @@ import '../widgets/collectable/collectable_info_widget.dart';
 import '../widgets/collectable/collectable_picker_widget.dart';
 import '../widgets/collectable/feast_bubble_effect.dart';
 import '../materials/collectable_catalog.dart';
+import '../widgets/interest_widgets.dart';
 
 enum StationViewMode {
   chat,
@@ -82,13 +84,31 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   final Set<String> _cheeringFeastIds = <String>{};
 
   late ChatroomService _chatroomService;
-  late Stream<List<ChatMessage>> _firebaseStream;
+  StreamSubscription<List<ChatMessage>>? _messageSubscription;
+  List<ChatMessage> _cachedMessages = const <ChatMessage>[];
+  bool _messagesLoading = true;
+  Object? _messagesError;
   late Stream<ChatRoomFeastStatus?> _feastStatusStream;
   late final RadioService _radioService;
   Future<Map<String, dynamic>>? _chatInventoryFuture;
   Map<String, dynamic> _chatInventory = <String, dynamic>{};
   Map<String, dynamic> _chatUserData = <String, dynamic>{};
   Timer? _feastTicker;
+
+  final InterestService _interestService = InterestService();
+  StationMatchingSnapshot? _matchingSnapshot;
+  Timer? _presenceRefreshTimer;
+  Timer? _stationCountRefreshTimer;
+  Timer? _matchingTriggerTimer;
+  String? _presenceId;
+  String? _presenceSessionId;
+  DateTime? _presenceEnteredAt;
+  bool _interestEnabled = false;
+  bool _matchingEnabled = false;
+  bool _presenceLoadFailed = false;
+  final Set<String> _seenMatchIds = <String>{};
+  bool _interestInitializationInProgress = false;
+  bool _matchAttemptedThisSession = false;
 
   // UI State Control
   StationViewMode _currentView = StationViewMode.chat;
@@ -173,6 +193,274 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         if (mounted) setState(() => _hasMascotBuff = false);
       }
     });
+
+    if (!widget.isDimensionalConnection) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_initializeInterestPresence());
+      });
+    }
+  }
+
+  Future<void> _initializeInterestPresence() async {
+    if (_interestInitializationInProgress || _presenceId != null) return;
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    _interestInitializationInProgress = true;
+    try {
+      _interestEnabled = await _interestService.getBoolSetting(
+        uid,
+        InterestService.surveyEnabledKey,
+      );
+      _matchingEnabled =
+          _interestEnabled &&
+          await _interestService.getBoolSetting(
+            uid,
+            InterestService.matchingEnabledKey,
+          );
+
+      final sessionId =
+          '${DateTime.now().microsecondsSinceEpoch}_${widget.station.id}';
+      final frequency = _matchingEnabled
+          ? await _interestService.getMatchingFrequency(uid)
+          : MatchingFrequency.high;
+      final entry = await _interestService.enterPresence(
+        stationId: widget.station.id,
+        sessionId: sessionId,
+        categoryIds: _interestEnabled
+            ? await _interestService.getSelectedCategories(uid)
+            : const <String>{},
+        frequency: frequency,
+        includeInterests: _interestEnabled,
+      );
+      if (!mounted || entry == null) return;
+      _presenceLoadFailed = false;
+      _presenceId = entry.presenceId;
+      _presenceSessionId = sessionId;
+      _presenceEnteredAt = DateTime.now();
+      setState(() => _matchingSnapshot = entry.snapshot);
+      _startInterestRefreshTimers();
+      if (_matchingEnabled) _scheduleMatchingTrigger();
+      if (_matchingEnabled) await _checkMatchStatus();
+    } catch (_) {
+      if (mounted) setState(() => _presenceLoadFailed = true);
+      // 興趣服務失敗時不影響既有聊天室與定位流程。
+    } finally {
+      _interestInitializationInProgress = false;
+    }
+  }
+
+  void _startInterestRefreshTimers() {
+    _presenceRefreshTimer?.cancel();
+    _stationCountRefreshTimer?.cancel();
+    _presenceRefreshTimer = Timer.periodic(
+      InterestService.presenceRefreshInterval,
+      (_) => unawaited(_refreshPresence()),
+    );
+    _stationCountRefreshTimer = Timer.periodic(
+      InterestService.stationCountRefreshInterval,
+      (_) => unawaited(_refreshStationMatchingSnapshot()),
+    );
+  }
+
+  Future<void> _refreshPresence() async {
+    final presenceId = _presenceId;
+    final sessionId = _presenceSessionId;
+    if (presenceId == null || sessionId == null || !_isAppActive) return;
+    try {
+      await _interestService.refreshPresence(
+        stationId: widget.station.id,
+        presenceId: presenceId,
+        sessionId: sessionId,
+      );
+    } catch (_) {
+      // TTL 會自然使失聯 presence 過期；不重試成高頻請求。
+    }
+  }
+
+  void _scheduleMatchingTrigger() {
+    _matchingTriggerTimer?.cancel();
+    if (!_matchingEnabled || !_isAppActive || _matchAttemptedThisSession) {
+      return;
+    }
+    final enteredAt = _presenceEnteredAt;
+    if (enteredAt == null) return;
+    const delay = Duration(seconds: 30);
+    final elapsed = DateTime.now().difference(enteredAt);
+    final remaining = elapsed >= delay ? Duration.zero : delay - elapsed;
+    _matchingTriggerTimer = Timer(remaining, () {
+      unawaited(_triggerMatchingOnce());
+    });
+  }
+
+  Future<void> _triggerMatchingOnce() async {
+    final presenceId = _presenceId;
+    final uid = AppData.stationUser?.uid;
+    if (presenceId == null ||
+        uid == null ||
+        !_matchingEnabled ||
+        !_isAppActive) {
+      return;
+    }
+    if (_matchAttemptedThisSession) return;
+    // 先標記再 await，避免生命週期 callback 或快速返回造成重複 callable。
+    _matchAttemptedThisSession = true;
+    final surveyEnabled = await _interestService.getBoolSetting(
+      uid,
+      InterestService.surveyEnabledKey,
+    );
+    final matchingEnabled = await _interestService.getBoolSetting(
+      uid,
+      InterestService.matchingEnabledKey,
+    );
+    if (!surveyEnabled || !matchingEnabled || !mounted || !_isAppActive) {
+      return;
+    }
+    final frequency = await _interestService.getMatchingFrequency(uid);
+    if (!await _interestService.canAttemptMatch(uid, frequency)) return;
+    // 在 callable 前落本地 cooldown，避免生命週期 callback 或多次返回頁面
+    // 造成同一頻率的重複嘗試；Functions 仍會以 transaction 做最後防線。
+    await _interestService.markMatchAttempt(uid);
+    final result = await _interestService.requestMatch(
+      stationId: widget.station.id,
+      presenceId: presenceId,
+      frequency: frequency,
+    );
+    if (mounted && result.status == 'accepted') {
+      _showResonanceCard(result.cardData);
+    }
+  }
+
+  Future<void> _refreshStationMatchingSnapshot() async {
+    if (_presenceId == null || !_isAppActive) return;
+    try {
+      final snapshot = await _interestService.loadMatchingSnapshot(
+        widget.station.id,
+      );
+      if (!mounted) return;
+      setState(() => _matchingSnapshot = _preserveTopicVoteState(snapshot));
+    } catch (_) {
+      // 摘要讀取失敗時保留上一份本地畫面，不影響聊天或 matching。
+    }
+  }
+
+  StationMatchingSnapshot _preserveTopicVoteState(
+    StationMatchingSnapshot next,
+  ) {
+    final previousTopic = _matchingSnapshot?.topic;
+    final nextTopic = next.topic;
+    if (previousTopic == null ||
+        nextTopic == null ||
+        previousTopic.topicId != nextTopic.topicId ||
+        (!previousTopic.hasVoted && previousTopic.selectedOption == null)) {
+      return next;
+    }
+
+    return StationMatchingSnapshot(
+      activeCount: next.activeCount,
+      candidates: next.candidates,
+      topCategoryIds: next.topCategoryIds,
+      topic: StationTopic(
+        topicId: nextTopic.topicId,
+        prompt: nextTopic.prompt,
+        options: nextTopic.options,
+        voteCounts: nextTopic.voteCounts,
+        categoryIds: nextTopic.categoryIds,
+        expiresAt: nextTopic.expiresAt,
+        hasVoted: true,
+        selectedOption:
+            previousTopic.selectedOption ?? nextTopic.selectedOption,
+      ),
+    );
+  }
+
+  void _handleTopicVoted(
+    String topicId,
+    String option,
+    Map<String, int> voteCounts,
+  ) {
+    final snapshot = _matchingSnapshot;
+    final topic = snapshot?.topic;
+    if (!mounted ||
+        snapshot == null ||
+        topic == null ||
+        topic.topicId != topicId) {
+      return;
+    }
+    setState(() {
+      _matchingSnapshot = StationMatchingSnapshot(
+        activeCount: snapshot.activeCount,
+        candidates: snapshot.candidates,
+        topCategoryIds: snapshot.topCategoryIds,
+        topic: StationTopic(
+          topicId: topic.topicId,
+          prompt: topic.prompt,
+          options: topic.options,
+          voteCounts: voteCounts,
+          categoryIds: topic.categoryIds,
+          expiresAt: topic.expiresAt,
+          hasVoted: true,
+          selectedOption: option,
+        ),
+      );
+    });
+  }
+
+  Future<void> _checkMatchStatus() async {
+    final result = await _interestService.getMatchStatus(
+      stationId: widget.station.id,
+    );
+    if (!mounted || result.matchId == null || result.status == 'none') return;
+    if (result.status == 'pending' && result.role != 'recipient') return;
+    if (_seenMatchIds.contains(result.matchId)) return;
+    _seenMatchIds.add(result.matchId!);
+    if (result.status == 'accepted') {
+      if (result.cardData.isNotEmpty) _showResonanceCard(result.cardData);
+      return;
+    }
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.cardBackground,
+        title: const Text(
+          '遇見一位共鳴者',
+          style: TextStyle(color: AppColors.titleText),
+        ),
+        content: const Text(
+          '對方也願意交換一個輕鬆話題。要一起聊聊嗎？',
+          style: TextStyle(color: AppColors.bodyText),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('先不用'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('同意交換'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || accepted == null || result.matchId == null) return;
+    final response = await _interestService.respondToMatch(
+      stationId: widget.station.id,
+      matchId: result.matchId!,
+      accept: accepted,
+    );
+    if (mounted && response.status == 'accepted') {
+      _showResonanceCard(response.cardData);
+    }
+  }
+
+  void _showResonanceCard(Map<String, dynamic> cardData) {
+    if (cardData.isEmpty || !mounted) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ResonanceCard(data: cardData),
+    );
   }
 
   @override
@@ -193,10 +481,22 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         }
         _startLocationCheckTimer();
       }
+      if (_presenceId != null) {
+        _startInterestRefreshTimers();
+        _scheduleMatchingTrigger();
+        unawaited(_refreshPresence());
+        unawaited(_checkMatchStatus());
+      }
     } else {
       _revalidateAfterCurrentLocation = false;
       _locationCheckTimer?.cancel();
       _locationCheckTimer = null;
+      _presenceRefreshTimer?.cancel();
+      _presenceRefreshTimer = null;
+      _stationCountRefreshTimer?.cancel();
+      _stationCountRefreshTimer = null;
+      _matchingTriggerTimer?.cancel();
+      _matchingTriggerTimer = null;
       _clearOutOfRangeState();
     }
   }
@@ -214,7 +514,32 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   void _loadStream() {
-    _firebaseStream = _chatroomService.readMessages(_messageLimit);
+    final previousSubscription = _messageSubscription;
+    _messageSubscription = null;
+    if (previousSubscription != null) {
+      unawaited(previousSubscription.cancel());
+    }
+    _messagesLoading = true;
+    _messagesError = null;
+    _messageSubscription = _chatroomService
+        .readMessages(_messageLimit)
+        .listen(
+          (messages) {
+            if (!mounted) return;
+            setState(() {
+              _cachedMessages = messages;
+              _messagesLoading = false;
+              _messagesError = null;
+            });
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!mounted) return;
+            setState(() {
+              _messagesLoading = false;
+              _messagesError = error;
+            });
+          },
+        );
   }
 
   Future<Map<String, dynamic>> _loadChatInventory() async {
@@ -267,6 +592,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void _loadMoreMessages() {
     setState(() {
       _messageLimit += 20;
+      _messagesLoading = true;
+      _messagesError = null;
       _loadStream();
     });
   }
@@ -1346,6 +1673,17 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
+    final presenceId = _presenceId;
+    final sessionId = _presenceSessionId;
+    if (presenceId != null && sessionId != null) {
+      unawaited(
+        _interestService.leavePresence(
+          stationId: widget.station.id,
+          presenceId: presenceId,
+          sessionId: sessionId,
+        ),
+      );
+    }
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.dispose();
     _textController.dispose();
@@ -1354,6 +1692,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _outOfRangeTimer?.cancel();
     _dimensionalTimer?.cancel();
     _summonTimer?.cancel();
+    _presenceRefreshTimer?.cancel();
+    _stationCountRefreshTimer?.cancel();
+    _matchingTriggerTimer?.cancel();
+    _messageSubscription?.cancel();
     _mascotSubscription?.cancel();
     _feastTicker?.cancel();
     unawaited(_radioService.disposeStudioAudio());
@@ -1364,6 +1706,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   Widget build(BuildContext context) {
     String mmss =
         '${(_dimensionalSecondsLeft ~/ 60).toString().padLeft(2, '0')}:${(_dimensionalSecondsLeft % 60).toString().padLeft(2, '0')}';
+    final presenceLabel = _matchingSnapshot == null
+        ? (_presenceLoadFailed ? '目前人數暫時無法取得' : '目前人數讀取中')
+        : '目前 ${_matchingSnapshot!.activeCount} 人';
 
     return ScaffoldMessenger(
       key: _chatMessengerKey,
@@ -1423,19 +1768,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 else
                   SizedBox(
                     width: double.infinity,
-                    height: 17,
+                    height: 21,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.center,
                       child: Text(
-                        widget.station.nameEn,
+                        presenceLabel,
                         maxLines: 1,
                         softWrap: false,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.bodyText,
-                          fontWeight: FontWeight.normal,
+                          fontSize: 14,
+                          color: Color(0xFFB7F3D1),
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
@@ -1612,100 +1957,105 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             final feast = feastSnapshot.data?.isActive == true
                 ? feastSnapshot.data
                 : null;
-            return StreamBuilder<List<ChatMessage>>(
-              stream: _firebaseStream,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return const Center(
-                    child: Text(
-                      'Something went wrong!',
-                      style: TextStyle(color: AppColors.bodyText),
-                    ),
-                  );
-                } else if (snapshot.hasData) {
-                  final messages = snapshot.data!;
-                  return Stack(
-                    children: [
-                      Column(
-                        children: [
-                          if (feast != null) _buildFeastBanner(feast),
-                          Expanded(
-                            child: messages.isEmpty
-                                ? const Center(
-                                    child: Text(
-                                      "打聲招呼吧！",
-                                      style: TextStyle(
-                                        color: AppColors.bodyText,
-                                      ),
-                                    ),
-                                  )
-                                : NotificationListener<ScrollNotification>(
-                                    onNotification:
-                                        (ScrollNotification notification) {
-                                          final metrics = notification.metrics;
-                                          WidgetsBinding.instance
-                                              .addPostFrameCallback((_) {
-                                                if (mounted) {
-                                                  setState(() {
-                                                    _isBottom =
-                                                        metrics.pixels <= 200;
-                                                  });
-                                                }
-                                              });
+            if (_messagesError != null) {
+              return const Center(
+                child: Text(
+                  'Something went wrong!',
+                  style: TextStyle(color: AppColors.bodyText),
+                ),
+              );
+            }
 
-                                          if (notification
-                                                  is ScrollEndNotification &&
-                                              metrics.pixels >=
-                                                  metrics.maxScrollExtent -
-                                                      50) {
-                                            _loadMoreMessages();
-                                          }
-                                          return false;
-                                        },
-                                    child: ListView.builder(
-                                      controller: _scrollController,
-                                      reverse: true,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                        vertical: 10,
-                                      ),
-                                      itemCount: messages.length,
-                                      itemBuilder: (context, index) {
-                                        final message = messages[index];
-                                        return _buildMessageBubble(
-                                          message,
-                                          activeFeast: feast,
-                                        );
-                                      },
-                                    ),
-                                  ),
-                          ),
-                        ],
-                      ),
-                      if (feast != null)
-                        Positioned.fill(
-                          child: TickerMode(
-                            enabled: _isAppActive,
-                            child: FeastBubbleEffect(
-                              cheerCount: feast.cheerCount,
-                              bubbleColor:
-                                  CollectableCatalog.colorFromHex(
-                                    feast.brewColorHex,
-                                  ) ??
-                                  const Color(0xFF8E4A55),
-                            ),
-                          ),
+            final isLoadingMessages = _messagesLoading;
+            final messages = _cachedMessages;
+            final topic = _matchingSnapshot == null
+                ? null
+                : InterestService.buildLocalTopic(_matchingSnapshot!);
+            return Stack(
+              children: [
+                Column(
+                  children: [
+                    if (feast != null) _buildFeastBanner(feast),
+                    if (topic != null)
+                      StationTopicBanner(
+                        stationId: widget.station.id,
+                        topic: topic,
+                        service: _interestService,
+                        onVoted: (option, voteCounts) => _handleTopicVoted(
+                          topic.topicId,
+                          option,
+                          voteCounts,
                         ),
-                    ],
-                  );
-                } else {
-                  return const Center(
-                    child: CircularProgressIndicator(
-                      color: AppColors.primaryBlue,
+                      ),
+                    Expanded(
+                      child: isLoadingMessages
+                          ? const Center(
+                              child: CircularProgressIndicator(
+                                color: AppColors.primaryBlue,
+                              ),
+                            )
+                          : messages.isEmpty
+                          ? const Center(
+                              child: Text(
+                                "打聲招呼吧！",
+                                style: TextStyle(color: AppColors.bodyText),
+                              ),
+                            )
+                          : NotificationListener<ScrollNotification>(
+                              onNotification:
+                                  (ScrollNotification notification) {
+                                    final metrics = notification.metrics;
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          if (mounted) {
+                                            setState(() {
+                                              _isBottom = metrics.pixels <= 200;
+                                            });
+                                          }
+                                        });
+
+                                    if (notification is ScrollEndNotification &&
+                                        metrics.pixels >=
+                                            metrics.maxScrollExtent - 50) {
+                                      _loadMoreMessages();
+                                    }
+                                    return false;
+                                  },
+                              child: ListView.builder(
+                                controller: _scrollController,
+                                reverse: true,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 10,
+                                ),
+                                itemCount: messages.length,
+                                itemBuilder: (context, index) {
+                                  final message = messages[index];
+                                  return _buildMessageBubble(
+                                    message,
+                                    activeFeast: feast,
+                                  );
+                                },
+                              ),
+                            ),
                     ),
-                  );
-                }
-              },
+                  ],
+                ),
+                if (feast != null)
+                  Positioned.fill(
+                    child: TickerMode(
+                      enabled: _isAppActive,
+                      child: FeastBubbleEffect(
+                        cheerCount: feast.cheerCount,
+                        bubbleColor:
+                            CollectableCatalog.colorFromHex(
+                              feast.brewColorHex,
+                            ) ??
+                            const Color(0xFF8E4A55),
+                      ),
+                    ),
+                  ),
+              ],
             );
           },
         );

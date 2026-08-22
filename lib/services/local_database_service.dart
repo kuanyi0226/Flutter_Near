@@ -18,10 +18,7 @@ class InstrumentFileSpec {
   /// Firebase Storage 與本機實際檔名。
   final String fileName;
 
-  const InstrumentFileSpec({
-    required this.key,
-    required this.fileName,
-  });
+  const InstrumentFileSpec({required this.key, required this.fileName});
 }
 
 /// Near 的本機持久化入口。
@@ -39,9 +36,13 @@ class LocalDatabaseService {
   static final LocalDatabaseService instance = LocalDatabaseService._();
 
   static const String _databaseName = 'near_local_cache.db';
-  static const int _databaseVersion = 1;
+  static const int _databaseVersion = 2;
 
   static const String _artifactTable = 'artifact_cache';
+  static const String _localSettingsTable = 'local_settings';
+  static const String _interestCategoriesTable = 'interest_category_selections';
+  static const String _interestAnswersTable = 'interest_answers';
+  static const String _interestPromptsTable = 'interest_daily_prompts';
 
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseStorage _storage = FirebaseStorage.instance;
@@ -66,10 +67,225 @@ class LocalDatabaseService {
             cached_at INTEGER NOT NULL
           )
         ''');
+        await _createInterestTables(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createInterestTables(db);
+        }
       },
     );
 
     return _database!;
+  }
+
+  static Future<void> _createInterestTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $_localSettingsTable (
+        user_id TEXT NOT NULL,
+        setting_key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (user_id, setting_key)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_local_settings_user
+      ON $_localSettingsTable(user_id)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $_interestCategoriesTable (
+        user_id TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        selected INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (user_id, category_id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_interest_categories_selected
+      ON $_interestCategoriesTable(user_id, selected)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $_interestAnswersTable (
+        user_id TEXT NOT NULL,
+        question_id TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        option_id TEXT NOT NULL,
+        bank_version TEXT NOT NULL,
+        question_revision INTEGER NOT NULL,
+        answered_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (user_id, question_id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_interest_answers_category
+      ON $_interestAnswersTable(user_id, category_id)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_interest_answers_time
+      ON $_interestAnswersTable(user_id, answered_at_ms)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $_interestPromptsTable (
+        user_id TEXT NOT NULL,
+        taipei_date_key TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        question_ids TEXT NOT NULL,
+        status TEXT NOT NULL,
+        shown_at_ms INTEGER NOT NULL,
+        completed_at_ms INTEGER,
+        PRIMARY KEY (user_id, taipei_date_key)
+      )
+    ''');
+  }
+
+  Future<String?> getLocalSetting({
+    required String userId,
+    required String key,
+  }) async {
+    final db = await _db;
+    final rows = await db.query(
+      _localSettingsTable,
+      columns: const <String>['value'],
+      where: 'user_id = ? AND setting_key = ?',
+      whereArgs: <Object?>[userId, key],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['value']?.toString();
+  }
+
+  Future<void> setLocalSetting({
+    required String userId,
+    required String key,
+    required String value,
+  }) async {
+    final db = await _db;
+    await db.insert(_localSettingsTable, <String, Object?>{
+      'user_id': userId,
+      'setting_key': key,
+      'value': value,
+      'updated_at_ms': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<Set<String>> getSelectedInterestCategories(String userId) async {
+    final db = await _db;
+    final rows = await db.query(
+      _interestCategoriesTable,
+      columns: const <String>['category_id'],
+      where: 'user_id = ? AND selected = 1',
+      whereArgs: <Object?>[userId],
+    );
+    return rows
+        .map((row) => row['category_id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  Future<void> setSelectedInterestCategories({
+    required String userId,
+    required Set<String> categoryIds,
+  }) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.delete(
+        _interestCategoriesTable,
+        where: 'user_id = ?',
+        whereArgs: <Object?>[userId],
+      );
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final categoryId in categoryIds) {
+        await txn.insert(_interestCategoriesTable, <String, Object?>{
+          'user_id': userId,
+          'category_id': categoryId,
+          'selected': 1,
+          'updated_at_ms': now,
+        });
+      }
+    });
+  }
+
+  Future<void> saveInterestAnswer({
+    required String userId,
+    required String questionId,
+    required String categoryId,
+    required String optionId,
+    required String bankVersion,
+    required int questionRevision,
+    DateTime? answeredAt,
+  }) async {
+    final db = await _db;
+    await db.insert(_interestAnswersTable, <String, Object?>{
+      'user_id': userId,
+      'question_id': questionId,
+      'category_id': categoryId,
+      'option_id': optionId,
+      'bank_version': bankVersion,
+      'question_revision': questionRevision,
+      'answered_at_ms': (answeredAt ?? DateTime.now()).millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> saveInterestAnswers({
+    required String userId,
+    required List<Map<String, Object?>> answers,
+  }) async {
+    if (answers.isEmpty) return;
+    final db = await _db;
+    await db.transaction((txn) async {
+      for (final answer in answers) {
+        await txn.insert(_interestAnswersTable, <String, Object?>{
+          ...answer,
+          'user_id': userId,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+  }
+
+  Future<List<Map<String, Object?>>> getInterestAnswers(String userId) async {
+    final db = await _db;
+    return db.query(
+      _interestAnswersTable,
+      where: 'user_id = ?',
+      whereArgs: <Object?>[userId],
+      orderBy: 'answered_at_ms ASC',
+    );
+  }
+
+  Future<Map<String, Object?>?> getInterestPrompt({
+    required String userId,
+    required String taipeiDateKey,
+  }) async {
+    final db = await _db;
+    final rows = await db.query(
+      _interestPromptsTable,
+      where: 'user_id = ? AND taipei_date_key = ?',
+      whereArgs: <Object?>[userId, taipeiDateKey],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  Future<void> saveInterestPrompt({
+    required String userId,
+    required String taipeiDateKey,
+    required String mode,
+    required String questionIds,
+    required String status,
+  }) async {
+    final db = await _db;
+    await db.insert(_interestPromptsTable, <String, Object?>{
+      'user_id': userId,
+      'taipei_date_key': taipeiDateKey,
+      'mode': mode,
+      'question_ids': questionIds,
+      'status': status,
+      'shown_at_ms': DateTime.now().millisecondsSinceEpoch,
+      'completed_at_ms': status == 'completed'
+          ? DateTime.now().millisecondsSinceEpoch
+          : null,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   // ---------------------------------------------------------------------------
@@ -263,15 +479,11 @@ class LocalDatabaseService {
   Future<void> cacheArtifact(CraftedArtifact artifact) async {
     final db = await _db;
 
-    await db.insert(
-      _artifactTable,
-      <String, Object?>{
-        'id': artifact.id,
-        'json': jsonEncode(artifact.toCacheMap()),
-        'cached_at': DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.insert(_artifactTable, <String, Object?>{
+      'id': artifact.id,
+      'json': jsonEncode(artifact.toCacheMap()),
+      'cached_at': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> cacheArtifacts(Iterable<CraftedArtifact> artifacts) async {
@@ -283,15 +495,11 @@ class LocalDatabaseService {
     final now = DateTime.now().millisecondsSinceEpoch;
 
     for (final artifact in list) {
-      batch.insert(
-        _artifactTable,
-        <String, Object?>{
-          'id': artifact.id,
-          'json': jsonEncode(artifact.toCacheMap()),
-          'cached_at': now,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      batch.insert(_artifactTable, <String, Object?>{
+        'id': artifact.id,
+        'json': jsonEncode(artifact.toCacheMap()),
+        'cached_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
 
     await batch.commit(noResult: true);
@@ -302,7 +510,10 @@ class LocalDatabaseService {
     final cached = await getCachedArtifact(artifactId);
     if (cached != null) return cached;
 
-    final document = await _firestore.collection('artifacts').doc(artifactId).get();
+    final document = await _firestore
+        .collection('artifacts')
+        .doc(artifactId)
+        .get();
     if (!document.exists) return null;
 
     final artifact = CraftedArtifact.fromFirestore(document);

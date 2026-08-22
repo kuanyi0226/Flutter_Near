@@ -6,12 +6,99 @@ import 'package:near/widgets/promo_carousel_widget.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 import '../materials/guardian_info.dart'; // 顏色統一從這裡來，詳見 design.md
+import '../services/interest_service.dart';
+import '../widgets/interest_widgets.dart';
 import './screens/station_selection_page.dart'; // 確保路徑正確
 import './screens/home_drawer_page.dart';
 import 'screens/workshop_page.dart'; // 引入你的 Drawer 頁面
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  static bool _interestSurveyFlowActive = false;
+  bool _interestSurveyCheckInProgress = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_maybeShowInterestSurvey());
+    });
+  }
+
+  Future<void> _maybeShowInterestSurvey() async {
+    if (_interestSurveyCheckInProgress || _interestSurveyFlowActive) return;
+    _interestSurveyCheckInProgress = true;
+    _interestSurveyFlowActive = true;
+
+    try {
+      await _runInterestSurveyFlow();
+    } finally {
+      _interestSurveyCheckInProgress = false;
+      _interestSurveyFlowActive = false;
+    }
+  }
+
+  Future<void> _runInterestSurveyFlow() async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final service = InterestService();
+    if (!await service.getBoolSetting(uid, InterestService.surveyEnabledKey)) {
+      return;
+    }
+
+    // SQLite 是興趣調查的主要來源；先確認是否已經選過至少一個興趣。
+    final selected = await service.getSelectedCategories(uid);
+    if (selected.isEmpty) {
+      // 尚未選過興趣時，每次進入 Home 都要重新提供選擇。
+      await service.reserveTodayPrompt(uid, 'categories');
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.cardBackground,
+        builder: (sheetContext) => InterestSurveySheet(
+          uid: uid,
+          questions: const <InterestQuestion>[],
+          initialCategories: selected,
+          onComplete: (categoryIds, answers) => service.saveSurvey(
+            uid: uid,
+            categoryIds: categoryIds,
+            answers: answers,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 已選過興趣後，每天最多顯示一次三題；當所有題目回答完後停止顯示。
+    if (await service.hasShownToday(uid)) return;
+    final questions = await service.selectQuestions(uid);
+    if (questions.isEmpty) return;
+    await service.reserveTodayPrompt(uid, 'questions');
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardBackground,
+      builder: (sheetContext) => InterestSurveySheet(
+        uid: uid,
+        questions: questions,
+        initialCategories: selected,
+        onComplete: (categoryIds, answers) => service.saveSurvey(
+          uid: uid,
+          categoryIds: categoryIds,
+          answers: answers,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

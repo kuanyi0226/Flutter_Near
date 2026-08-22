@@ -56,6 +56,8 @@
 		<string>Near需要您的同意才能使用麥克風來錄製聲音給其他旅人</string>
 		<key>NSPhotoLibraryUsageDescription</key>
 		<string>Near需要您的同意才能讀取相簿</string>
+		<key>NSPhotoLibraryAddUsageDescription</key>
+		<string>Near需要您的同意才能將共鳴卡片保存到相簿</string>
 		<key>UIApplicationSceneManifest</key>
 		<dict>
 			<key>UIApplicationSupportsMultipleScenes</key>

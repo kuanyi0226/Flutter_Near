@@ -13,11 +13,13 @@ class InitContentVersions {
   final int schemaVersion;
   final String? stations;
   final String? limitedTimeEvents;
+  final String? interestQuestions;
 
   const InitContentVersions({
     this.schemaVersion = 1,
     this.stations,
     this.limitedTimeEvents,
+    this.interestQuestions,
   });
 
   factory InitContentVersions.fromRemoteConfig(String raw) {
@@ -44,6 +46,12 @@ class InitContentVersions {
             root['limited_time_events'] ??
             root['limitedTimeEvents'],
       ),
+      interestQuestions: _readVersion(
+        datasets['interest_questions'] ??
+            datasets['interestQuestions'] ??
+            root['interest_questions'] ??
+            root['interestQuestions'],
+      ),
     );
   }
 
@@ -64,10 +72,12 @@ class InitContentCacheService {
 
   static const String stationsDataset = 'stations';
   static const String limitedTimeEventsDataset = 'limited_time_events';
+  static const String interestQuestionsDataset = 'interest_questions';
   static const int _cacheSchemaVersion = 1;
   static const Set<String> _supportedDatasets = <String>{
     stationsDataset,
     limitedTimeEventsDataset,
+    interestQuestionsDataset,
   };
 
   static Future<String?> readExact({

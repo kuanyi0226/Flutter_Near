@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
+import '../../services/interest_service.dart';
 import '../../services/mail_notification_service.dart';
+import '../../widgets/interest_widgets.dart';
 
 class OtherSettingsPage extends StatefulWidget {
   const OtherSettingsPage({super.key});
@@ -20,7 +22,11 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
 
   bool _mailNotifEnabled = true;
   bool _bgmMuted = false;
+  bool _interestSurveyEnabled = true;
+  bool _matchingEnabled = true;
+  MatchingFrequency _matchingFrequency = MatchingFrequency.high;
   bool _isSaving = false;
+  bool _interestFlowActive = false;
 
   Timer? _saveTimer;
   Map<String, dynamic> _persistedSettings = <String, dynamic>{};
@@ -36,6 +42,45 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
     _mailNotifEnabled = settings['mailNotification'] == true;
     _bgmMuted = settings['bgmMuted'] == true;
     _persistedSettings = settings;
+    unawaited(_loadInterestSettings());
+  }
+
+  Future<void> _loadInterestSettings() async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final service = InterestService();
+    final surveyEnabled = await service.getBoolSetting(
+      uid,
+      InterestService.surveyEnabledKey,
+    );
+    final matchingEnabled = await service.getBoolSetting(
+      uid,
+      InterestService.matchingEnabledKey,
+    );
+    final frequency = await service.getMatchingFrequency(uid);
+    if (!mounted) return;
+    setState(() {
+      _interestSurveyEnabled = surveyEnabled;
+      _matchingEnabled = matchingEnabled;
+      _matchingFrequency = frequency;
+    });
+  }
+
+  Future<void> _saveInterestSettings() async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final service = InterestService();
+    await service.setBoolSetting(
+      uid,
+      InterestService.surveyEnabledKey,
+      _interestSurveyEnabled,
+    );
+    await service.setBoolSetting(
+      uid,
+      InterestService.matchingEnabledKey,
+      _matchingEnabled,
+    );
+    await service.setMatchingFrequency(uid, _matchingFrequency);
   }
 
   @override
@@ -71,6 +116,115 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
     setState(() => _bgmMuted = value);
     _updateLocalSettingsImmediately();
     _scheduleSave();
+  }
+
+  void _toggleInterestSurvey(bool value) {
+    setState(() => _interestSurveyEnabled = value);
+    unawaited(_saveInterestSettings());
+  }
+
+  void _toggleMatching(bool value) {
+    setState(() => _matchingEnabled = value);
+    unawaited(_saveInterestSettings());
+  }
+
+  void _changeMatchingFrequency(MatchingFrequency? value) {
+    if (value == null) return;
+    setState(() => _matchingFrequency = value);
+    unawaited(_saveInterestSettings());
+  }
+
+  Future<void> _editInterests() async {
+    if (_interestFlowActive) return;
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+
+    setState(() => _interestFlowActive = true);
+    try {
+      final service = InterestService();
+      final selected = await service.getSelectedCategories(uid);
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.cardBackground,
+        builder: (_) => InterestSurveySheet(
+          uid: uid,
+          questions: const <InterestQuestion>[],
+          initialCategories: selected,
+          onComplete: (categoryIds, answers) => service.saveSurvey(
+            uid: uid,
+            categoryIds: categoryIds,
+            answers: answers,
+            recordDailyPrompt: false,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _interestFlowActive = false);
+    }
+  }
+
+  Future<void> _answerInterestQuestions() async {
+    if (_interestFlowActive) return;
+    final uid = AppData.stationUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+
+    setState(() => _interestFlowActive = true);
+    try {
+      final service = InterestService();
+      final selected = await service.getSelectedCategories(uid);
+      final pendingAnswers = <String, InterestAnswer>{};
+      final shownQuestionIds = <String>{};
+
+      while (mounted) {
+        final questions = await service.selectQuestions(
+          uid,
+          excludedQuestionIds: shownQuestionIds,
+        );
+        if (questions.isEmpty) {
+          if (pendingAnswers.isNotEmpty) {
+            await service.saveSurvey(
+              uid: uid,
+              categoryIds: selected,
+              answers: pendingAnswers.values.toList(growable: false),
+            );
+          }
+          break;
+        }
+        shownQuestionIds.addAll(questions.map((question) => question.id));
+        if (!mounted) return;
+
+        final result = await showModalBottomSheet<InterestSurveySheetResult>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: AppColors.cardBackground,
+          builder: (_) => InterestSurveySheet(
+            uid: uid,
+            questions: questions,
+            initialCategories: selected,
+            deferQuestionSave: true,
+            onComplete: (_, __) async {},
+          ),
+        );
+        if (result == null) break;
+        for (final answer in result.answers) {
+          pendingAnswers[answer.questionId] = answer;
+        }
+        if (!result.answerMore) {
+          if (pendingAnswers.isNotEmpty) {
+            await service.saveSurvey(
+              uid: uid,
+              categoryIds: selected,
+              answers: pendingAnswers.values.toList(growable: false),
+            );
+          }
+          break;
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _interestFlowActive = false);
+    }
   }
 
   void _updateLocalSettingsImmediately() {
@@ -231,12 +385,129 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
                     ),
                   ),
                   subtitle: const Text(
-                    '關閉 App 中所有背景音樂',
+                    '關閉App中所有背景音樂',
                     style: TextStyle(fontSize: 12, color: AppColors.bodyText),
                   ),
                   value: _bgmMuted,
                   onChanged: _toggleBgmMuted,
                 ),
+                Divider(
+                  height: 1,
+                  indent: 72,
+                  color: AppColors.bodyText.withOpacity(0.12),
+                ),
+                SwitchListTile(
+                  activeColor: AppColors.primaryBlue,
+                  secondary: _buildSettingIcon(
+                    icon: Icons.forum_rounded,
+                    color: AppColors.primaryBlue,
+                  ),
+                  title: const Text(
+                    '興趣調查',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.titleText,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    '每天進入App時，提供幾個輕量的興趣問題。',
+                    style: TextStyle(fontSize: 12, color: AppColors.bodyText),
+                  ),
+                  value: _interestSurveyEnabled,
+                  onChanged: _toggleInterestSurvey,
+                ),
+                if (_interestSurveyEnabled)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(72, 0, 16, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _interestFlowActive
+                                ? null
+                                : _editInterests,
+                            icon: const Icon(Icons.edit_rounded, size: 17),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('修改興趣', maxLines: 1, softWrap: false),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _interestFlowActive
+                                ? null
+                                : _answerInterestQuestions,
+                            icon: const Icon(Icons.quiz_rounded, size: 17),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '回答興趣問題',
+                                maxLines: 1,
+                                softWrap: false,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Divider(
+                  height: 1,
+                  indent: 72,
+                  color: AppColors.bodyText.withOpacity(0.12),
+                ),
+                SwitchListTile(
+                  activeColor: AppColors.accentPink,
+                  secondary: _buildSettingIcon(
+                    icon: Icons.hub_rounded,
+                    color: AppColors.accentPink,
+                  ),
+                  title: const Text(
+                    '站點匹配',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.titleText,
+                    ),
+                  ),
+                  subtitle: Text(
+                    _matchingEnabled ? '進站時依頻率嘗試找一位適合開口的過客。' : '不參與站點興趣匹配。',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.bodyText,
+                    ),
+                  ),
+                  value: _matchingEnabled,
+                  onChanged: _toggleMatching,
+                ),
+                if (_matchingEnabled)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(72, 0, 16, 12),
+                    child: DropdownButtonFormField<MatchingFrequency>(
+                      value: _matchingFrequency,
+                      decoration: const InputDecoration(
+                        labelText: '匹配頻率',
+                        labelStyle: TextStyle(color: AppColors.bodyText),
+                      ),
+                      dropdownColor: AppColors.cardBackground,
+                      items: const [
+                        DropdownMenuItem(
+                          value: MatchingFrequency.high,
+                          child: Text('高・每次進站一次'),
+                        ),
+                        DropdownMenuItem(
+                          value: MatchingFrequency.medium,
+                          child: Text('中・每小時最多一次'),
+                        ),
+                        DropdownMenuItem(
+                          value: MatchingFrequency.low,
+                          child: Text('低・每天最多一次'),
+                        ),
+                      ],
+                      onChanged: _changeMatchingFrequency,
+                    ),
+                  ),
               ],
             ),
           ),

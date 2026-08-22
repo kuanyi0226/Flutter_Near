@@ -15,6 +15,7 @@ import '../../materials/app_colors.dart';
 import '../../materials/init_lines.dart';
 import '../../limited_time_events/core/limited_time_event_manager.dart';
 import '../../services/init_content_cache_service.dart';
+import '../../services/interest_service.dart';
 import '../../services/station_service.dart';
 import 'tutorial_page.dart';
 
@@ -48,8 +49,7 @@ class _InitPageState extends State<InitPage> {
 
   String _errorMessage = '';
   BeginnerTutorialData? _tutorialData;
-  Map<String, Uint8List> _tutorialImagesByPageId =
-      const <String, Uint8List>{};
+  Map<String, Uint8List> _tutorialImagesByPageId = const <String, Uint8List>{};
 
   int _runToken = 0;
 
@@ -124,6 +124,14 @@ class _InitPageState extends State<InitPage> {
 
       _setProgress(0.10, '限時活動設定已就緒');
 
+      await _initializeInterestQuestionBank(
+        remoteConfig: remoteConfig,
+        contentVersion: versions.interestQuestions,
+        remoteDataAvailable: remoteDataAvailable,
+      );
+
+      _setProgress(0.14, '興趣題庫已就緒');
+
       await StationService.ensureLoaded(
         forceReload: true,
         activatedRemoteConfig: remoteConfig,
@@ -156,12 +164,8 @@ class _InitPageState extends State<InitPage> {
           tutorial: tutorial,
           token: token,
           onFileLoaded: (loadedCount) {
-            final mapped =
-                0.77 + (loadedCount / totalImages.toDouble()) * 0.13;
-            _setProgress(
-              mapped,
-              '正在讀取新手指引 $loadedCount / $totalImages',
-            );
+            final mapped = 0.77 + (loadedCount / totalImages.toDouble()) * 0.13;
+            _setProgress(mapped, '正在讀取新手指引 $loadedCount / $totalImages');
           },
         );
 
@@ -235,9 +239,7 @@ class _InitPageState extends State<InitPage> {
   BeginnerTutorialData _readBeginnerTutorial(
     FirebaseRemoteConfig remoteConfig,
   ) {
-    final raw = remoteConfig
-        .getString(_beginnerTutorialRemoteConfigKey)
-        .trim();
+    final raw = remoteConfig.getString(_beginnerTutorialRemoteConfigKey).trim();
 
     try {
       return BeginnerTutorialData.fromRemoteConfigJson(raw);
@@ -336,6 +338,70 @@ class _InitPageState extends State<InitPage> {
       debugPrint('Invalid init content versions: $error');
       debugPrintStack(stackTrace: stackTrace);
       return const InitContentVersions();
+    }
+  }
+
+  Future<void> _initializeInterestQuestionBank({
+    required FirebaseRemoteConfig remoteConfig,
+    required String? contentVersion,
+    required bool remoteDataAvailable,
+  }) async {
+    InterestBank.resetToFallback();
+
+    if (remoteDataAvailable && contentVersion != null) {
+      final matchingCache = await InitContentCacheService.readExact(
+        dataset: InitContentCacheService.interestQuestionsDataset,
+        version: contentVersion,
+      );
+      if (_tryInitializeInterestQuestionBank(matchingCache)) return;
+    } else if (!remoteDataAvailable) {
+      final lastSuccess = await InitContentCacheService.readLatest(
+        InitContentCacheService.interestQuestionsDataset,
+      );
+      if (_tryInitializeInterestQuestionBank(lastSuccess)) return;
+    }
+
+    final remoteJson = remoteConfig
+        .getString(InterestService.questionBankRemoteConfigKey)
+        .trim();
+    if (_tryInitializeInterestQuestionBank(remoteJson)) {
+      try {
+        await InitContentCacheService.write(
+          dataset: InitContentCacheService.interestQuestionsDataset,
+          version: contentVersion,
+          payload: remoteJson,
+        );
+      } catch (error, stackTrace) {
+        debugPrint('Interest question bank cache write skipped: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+      return;
+    }
+
+    try {
+      final bundledJson = await rootBundle.loadString(
+        'assets/data/interests/question_bank.json',
+      );
+      if (_tryInitializeInterestQuestionBank(bundledJson)) return;
+    } catch (error, stackTrace) {
+      debugPrint('Bundled interest question bank load failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+
+    // Keep the embedded fallback so an invalid remote payload never blocks
+    // the rest of the app initialization.
+    InterestBank.resetToFallback();
+  }
+
+  bool _tryInitializeInterestQuestionBank(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+    try {
+      InterestBank.initializeFromJson(raw);
+      return true;
+    } catch (error, stackTrace) {
+      debugPrint('Invalid interest question bank: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return false;
     }
   }
 

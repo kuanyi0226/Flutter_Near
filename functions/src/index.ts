@@ -19,6 +19,16 @@ export {
 export {
   settleCivilizationEcho,
 } from "./civilization_echo_functions";
+export {
+  enterStationPresence,
+  refreshStationPresence,
+  getStationPresenceSummary,
+  leaveStationPresence,
+  requestStationMatch,
+  getStationMatchStatus,
+  respondToStationMatch,
+  voteStationTopic,
+} from "./interest_matching_functions";
 
 // 初始化 Admin SDK
 if (!admin.apps.length) {

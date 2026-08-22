@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 3,
+  "bankVersion": "2026.08.22.4",
+  "source": "assets/data/interests/question_bank.json",
+  "idPolicy": "stable-category-and-question-ids",
+  "questionType": "binary",
+  "questionCountPerCategory": 50,
+  "categoryCount": 43,
+  "questionCount": 2150,
+  "legacyCategoryCount": 32,
+  "legacyCategoryPolicy": "keep-disabled-for-answer-compatibility",
+  "locales": ["zh-Hant"],
+  "note": "Active categories are Taiwan-oriented, non-overlapping domains. Each category has 50 independently edited binary questions. Stable question IDs are derived from normalized question content, so adding questions does not renumber existing records. Deprecated IDs remain parseable for historical answers but are not shown in new surveys."
+}
