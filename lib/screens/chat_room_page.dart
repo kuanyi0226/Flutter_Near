@@ -98,17 +98,24 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   final InterestService _interestService = InterestService();
   StationMatchingSnapshot? _matchingSnapshot;
   Timer? _presenceRefreshTimer;
-  Timer? _stationCountRefreshTimer;
   Timer? _matchingTriggerTimer;
+  StreamSubscription<StationMatchingSnapshot>? _matchingSummarySubscription;
+  StreamSubscription<MatchResult?>? _matchInboxSubscription;
   String? _presenceId;
   String? _presenceSessionId;
   DateTime? _presenceEnteredAt;
   bool _interestEnabled = false;
   bool _matchingEnabled = false;
   bool _presenceLoadFailed = false;
-  final Set<String> _seenMatchIds = <String>{};
+  final Set<String> _shownMatchPromptIds = <String>{};
+  final Set<String> _shownAcceptedMatchIds = <String>{};
+  final Set<String> _seenTopicAnnouncementIds = <String>{};
   bool _interestInitializationInProgress = false;
   bool _matchAttemptedThisSession = false;
+  bool _matchDialogVisible = false;
+  MatchResult? _queuedMatchResult;
+  Future<void>? _presenceLeaveFuture;
+  bool _routeExitInProgress = false;
 
   // UI State Control
   StationViewMode _currentView = StationViewMode.chat;
@@ -231,6 +238,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             : const <String>{},
         frequency: frequency,
         includeInterests: _interestEnabled,
+        matchingEnabled: _matchingEnabled,
+        lastMatchAttemptMs: await _interestService.getLastMatchAttemptMs(uid),
       );
       if (!mounted || entry == null) return;
       _presenceLoadFailed = false;
@@ -239,8 +248,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _presenceEnteredAt = DateTime.now();
       setState(() => _matchingSnapshot = entry.snapshot);
       _startInterestRefreshTimers();
+      _startMatchingSummaryListener();
+      if (_matchingEnabled) _startMatchInboxListener(uid);
       if (_matchingEnabled) _scheduleMatchingTrigger();
-      if (_matchingEnabled) await _checkMatchStatus();
     } catch (_) {
       if (mounted) setState(() => _presenceLoadFailed = true);
       // 興趣服務失敗時不影響既有聊天室與定位流程。
@@ -249,16 +259,46 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
+  void _startMatchingSummaryListener() {
+    _matchingSummarySubscription?.cancel();
+    _matchingSummarySubscription = _interestService
+        .watchPublicMatchingSummary(widget.station.id)
+        .listen(
+          (snapshot) {
+            if (!mounted) return;
+            setState(() {
+              _matchingSnapshot = _preserveTopicVoteState(snapshot);
+            });
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            // Rules 或網路短暫失敗時保留最後畫面，避免 snapshot stream
+            // 變成 unhandled exception 影響聊天室。
+            if (!mounted || _matchingSnapshot != null) return;
+            setState(() => _presenceLoadFailed = true);
+          },
+        );
+  }
+
+  void _startMatchInboxListener(String uid) {
+    _matchInboxSubscription?.cancel();
+    _matchInboxSubscription = _interestService
+        .watchMatchInbox(stationId: widget.station.id, uid: uid)
+        .listen(
+          (result) {
+            if (!mounted || result == null) return;
+            unawaited(_handleMatchResult(result));
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            // 保留聊天室運作；Rules 或網路恢復後 lifecycle resume 會重建 listener。
+          },
+        );
+  }
+
   void _startInterestRefreshTimers() {
     _presenceRefreshTimer?.cancel();
-    _stationCountRefreshTimer?.cancel();
     _presenceRefreshTimer = Timer.periodic(
       InterestService.presenceRefreshInterval,
       (_) => unawaited(_refreshPresence()),
-    );
-    _stationCountRefreshTimer = Timer.periodic(
-      InterestService.stationCountRefreshInterval,
-      (_) => unawaited(_refreshStationMatchingSnapshot()),
     );
   }
 
@@ -284,7 +324,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
     final enteredAt = _presenceEnteredAt;
     if (enteredAt == null) return;
-    const delay = Duration(seconds: 30);
+    const delay = Duration(seconds: 5);
     final elapsed = DateTime.now().difference(enteredAt);
     final remaining = elapsed >= delay ? Duration.zero : delay - elapsed;
     _matchingTriggerTimer = Timer(remaining, () {
@@ -320,26 +360,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     // 在 callable 前落本地 cooldown，避免生命週期 callback 或多次返回頁面
     // 造成同一頻率的重複嘗試；Functions 仍會以 transaction 做最後防線。
     await _interestService.markMatchAttempt(uid);
-    final result = await _interestService.requestMatch(
-      stationId: widget.station.id,
-      presenceId: presenceId,
-      frequency: frequency,
-    );
-    if (mounted && result.status == 'accepted') {
-      _showResonanceCard(result.cardData);
-    }
-  }
-
-  Future<void> _refreshStationMatchingSnapshot() async {
-    if (_presenceId == null || !_isAppActive) return;
     try {
-      final snapshot = await _interestService.loadMatchingSnapshot(
-        widget.station.id,
+      final result = await _interestService.requestMatch(
+        stationId: widget.station.id,
+        presenceId: presenceId,
+        frequency: frequency,
       );
       if (!mounted) return;
-      setState(() => _matchingSnapshot = _preserveTopicVoteState(snapshot));
+      await _handleMatchResult(result);
     } catch (_) {
-      // 摘要讀取失敗時保留上一份本地畫面，不影響聊天或 matching。
+      // 進站只主動嘗試一次；網路失敗時不做高頻重試。
     }
   }
 
@@ -405,51 +435,206 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     });
   }
 
-  Future<void> _checkMatchStatus() async {
-    final result = await _interestService.getMatchStatus(
-      stationId: widget.station.id,
-    );
+  List<String> _matchCategoryLabels(List<String> categoryIds) {
+    return categoryIds
+        .map(
+          (id) => InterestBank.categories
+              .firstWhere(
+                (category) => category.id == id,
+                orElse: () => InterestCategory(id, id),
+              )
+              .title,
+        )
+        .toList(growable: false);
+  }
+
+  List<String> _matchTopicPrompts(List<String> questionIds) {
+    return questionIds
+        .take(3)
+        .map((id) => InterestBank.questionById(id)?.prompt ?? '一個可以一起聊聊的興趣話題')
+        .toList(growable: false);
+  }
+
+  List<String> _matchTopicPreviewLabels(MatchResult result) {
+    final labels = <String>[];
+    for (final preview in result.topicPreviews.take(3)) {
+      final question = InterestBank.questionById(preview.questionId);
+      if (question == null) continue;
+      final option = question.options.firstWhere(
+        (item) => item.id == preview.optionId,
+        orElse: () => const InterestOption('', ''),
+      );
+      if (option.id.isEmpty) continue;
+      labels.add('${question.prompt}\n對方選擇「${option.label}」');
+    }
+    return labels.isNotEmpty
+        ? labels
+        : _matchTopicPrompts(result.commonQuestionIds);
+  }
+
+  Future<void> _handleMatchResult(MatchResult result) async {
     if (!mounted || result.matchId == null || result.status == 'none') return;
-    if (result.status == 'pending' && result.role != 'recipient') return;
-    if (_seenMatchIds.contains(result.matchId)) return;
-    _seenMatchIds.add(result.matchId!);
-    if (result.status == 'accepted') {
-      if (result.cardData.isNotEmpty) _showResonanceCard(result.cardData);
+
+    final matchId = result.matchId!;
+    if (result.status == 'rejected') {
+      // 對方先拒絕時，不主動關閉本端尚未作答的匹配框；本端仍可自行選擇。
       return;
     }
+    if (result.status == 'accepted') {
+      if (result.cardData.isEmpty) return;
+      if (_shownAcceptedMatchIds.contains(matchId)) return;
+      _shownAcceptedMatchIds.add(matchId);
+      final uid = AppData.stationUser?.uid;
+      if (uid != null && uid.isNotEmpty) {
+        try {
+          if (await _interestService.hasSeenResonanceCard(uid, matchId)) {
+            return;
+          }
+          await _interestService.markResonanceCardSeen(uid, matchId);
+        } catch (_) {
+          // SQLite 暫時失敗時仍顯示本次卡片；記憶體集合可避免同頁重複。
+        }
+      }
+      if (mounted) _showResonanceCard(result.cardData);
+      return;
+    }
+    if (result.status != 'pending' || _shownMatchPromptIds.contains(matchId)) {
+      return;
+    }
+    if (_matchDialogVisible) {
+      _queuedMatchResult = result;
+      return;
+    }
+    _shownMatchPromptIds.add(matchId);
+    _matchDialogVisible = true;
+    final uid = AppData.stationUser?.uid;
+    if (uid != null && uid.isNotEmpty) {
+      await _interestService.markMatchAttempt(uid);
+    }
+    if (!mounted) return;
 
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.cardBackground,
-        title: const Text(
-          '遇見一位共鳴者',
-          style: TextStyle(color: AppColors.titleText),
-        ),
-        content: const Text(
-          '對方也願意交換一個輕鬆話題。要一起聊聊嗎？',
-          style: TextStyle(color: AppColors.bodyText),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('先不用'),
+    final sharedCategories = _matchCategoryLabels(result.sharedCategoryIds);
+    final commonTopics = _matchTopicPreviewLabels(result);
+    bool? accepted;
+    try {
+      accepted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          title: const Text(
+            '遇見了頻率相近的人',
+            style: TextStyle(color: AppColors.titleText),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('同意交換'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '雙方都同意交換呼號後，才會顯示對方資料。',
+                  style: TextStyle(color: AppColors.bodyText),
+                ),
+                if (sharedCategories.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    '共同興趣',
+                    style: TextStyle(
+                      color: AppColors.titleText,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: sharedCategories
+                        .map(
+                          (label) => Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.backgroundDark,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: AppColors.primaryBlue.withOpacity(.55),
+                              ),
+                            ),
+                            child: Text(
+                              label,
+                              style: const TextStyle(
+                                color: AppColors.bodyText,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                  ),
+                ],
+                if (commonTopics.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    '對方回答過的話題',
+                    style: TextStyle(
+                      color: AppColors.titleText,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ...commonTopics.map(
+                    (prompt) => Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Text(
+                        '・$prompt',
+                        style: const TextStyle(color: AppColors.bodyText),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ],
-      ),
-    );
-    if (!mounted || accepted == null || result.matchId == null) return;
-    final response = await _interestService.respondToMatch(
-      stationId: widget.station.id,
-      matchId: result.matchId!,
-      accept: accepted,
-    );
-    if (mounted && response.status == 'accepted') {
-      _showResonanceCard(response.cardData);
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('先不用'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('同意交換'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || accepted == null) return;
+      // showDialog 已經在這裡關閉；後續回應結果不可再 pop root route，
+      // 否則按「先不用」會連聊天室一起退出到站點選擇頁。
+      _matchDialogVisible = false;
+      try {
+        final response = await _interestService.respondToMatch(
+          stationId: widget.station.id,
+          matchId: matchId,
+          accept: accepted,
+        );
+        if (mounted) await _handleMatchResult(response);
+      } catch (_) {
+        _shownMatchPromptIds.remove(matchId);
+        if (mounted) {
+          _chatMessengerKey.currentState?.showSnackBar(
+            const SnackBar(content: Text('交換回應暫時送不出去，請稍後再試')),
+          );
+        }
+      }
+    } finally {
+      _matchDialogVisible = false;
+      final queued = _queuedMatchResult;
+      _queuedMatchResult = null;
+      if (mounted && queued != null) {
+        unawaited(_handleMatchResult(queued));
+      }
     }
   }
 
@@ -459,7 +644,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => ResonanceCard(data: cardData),
+      builder: (_) => SingleChildScrollView(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: ResonanceCard(data: cardData),
+      ),
     );
   }
 
@@ -482,10 +672,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _startLocationCheckTimer();
       }
       if (_presenceId != null) {
+        _startMatchingSummaryListener();
+        final uid = AppData.stationUser?.uid;
+        if (_matchingEnabled && uid != null && uid.isNotEmpty) {
+          _startMatchInboxListener(uid);
+        }
         _startInterestRefreshTimers();
         _scheduleMatchingTrigger();
         unawaited(_refreshPresence());
-        unawaited(_checkMatchStatus());
       }
     } else {
       _revalidateAfterCurrentLocation = false;
@@ -493,24 +687,49 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _locationCheckTimer = null;
       _presenceRefreshTimer?.cancel();
       _presenceRefreshTimer = null;
-      _stationCountRefreshTimer?.cancel();
-      _stationCountRefreshTimer = null;
+      _matchingSummarySubscription?.cancel();
+      _matchingSummarySubscription = null;
+      _matchInboxSubscription?.cancel();
+      _matchInboxSubscription = null;
       _matchingTriggerTimer?.cancel();
       _matchingTriggerTimer = null;
       _clearOutOfRangeState();
     }
   }
 
+  Future<void> _leaveInterestPresenceOnce() {
+    final existing = _presenceLeaveFuture;
+    if (existing != null) return existing;
+    final presenceId = _presenceId;
+    final sessionId = _presenceSessionId;
+    _presenceId = null;
+    _presenceSessionId = null;
+    _presenceRefreshTimer?.cancel();
+    _presenceRefreshTimer = null;
+    if (presenceId == null || sessionId == null) {
+      return _presenceLeaveFuture = Future<void>.value();
+    }
+    return _presenceLeaveFuture = _interestService.leavePresence(
+      stationId: widget.station.id,
+      presenceId: presenceId,
+      sessionId: sessionId,
+    );
+  }
+
+  Future<void> _leaveAndPop([Object? result]) async {
+    if (_routeExitInProgress) return;
+    _routeExitInProgress = true;
+    await _leaveInterestPresenceOnce();
+    if (!mounted) return;
+    Navigator.of(context).pop(result);
+  }
+
   // 安全退出方法
   void _exitSafely() {
-    if (mounted) {
-      // 第一步：一直 pop，直到目前的頁面變回 ChatRoomPage 為止 (這會強制關閉所有 Dialog 與 BottomSheet)
-      Navigator.of(context).popUntil((route) => route == _currentRoute);
-      // 第二步：退出 ChatRoomPage 自己，回到 MyHousesPage 或主畫面
-      if (Navigator.canPop(context)) {
-        Navigator.of(context).pop();
-      }
-    }
+    if (!mounted) return;
+    // 先關閉 ChatRoomPage 上方的 Dialog / BottomSheet，再由同一條離站流程退出。
+    Navigator.of(context).popUntil((route) => route == _currentRoute);
+    if (Navigator.canPop(context)) unawaited(_leaveAndPop());
   }
 
   void _loadStream() {
@@ -526,11 +745,18 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         .listen(
           (messages) {
             if (!mounted) return;
+            _seenTopicAnnouncementIds.addAll(
+              messages
+                  .where(_isStationTopicAnnouncement)
+                  .map((message) => message.messageId),
+            );
             setState(() {
               _cachedMessages = messages;
               _messagesLoading = false;
               _messagesError = null;
             });
+            // 話題與投票數由公開摘要 listener 即時提供；聊天室訊息仍沿用
+            // 既有 message stream，不另外呼叫 matching summary。
           },
           onError: (Object error, StackTrace stackTrace) {
             if (!mounted) return;
@@ -540,6 +766,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             });
           },
         );
+  }
+
+  bool _isStationTopicAnnouncement(ChatMessage message) {
+    return message.senderId == 'system_mascot' &&
+        message.senderTitle == '站點燈塔' &&
+        message.text.startsWith('大家來聊聊這個話題吧！');
   }
 
   Future<Map<String, dynamic>> _loadChatInventory() async {
@@ -1673,17 +1905,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
-    final presenceId = _presenceId;
-    final sessionId = _presenceSessionId;
-    if (presenceId != null && sessionId != null) {
-      unawaited(
-        _interestService.leavePresence(
-          stationId: widget.station.id,
-          presenceId: presenceId,
-          sessionId: sessionId,
-        ),
-      );
-    }
+    unawaited(_leaveInterestPresenceOnce());
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.dispose();
     _textController.dispose();
@@ -1693,8 +1915,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _dimensionalTimer?.cancel();
     _summonTimer?.cancel();
     _presenceRefreshTimer?.cancel();
-    _stationCountRefreshTimer?.cancel();
     _matchingTriggerTimer?.cancel();
+    _matchingSummarySubscription?.cancel();
+    _matchInboxSubscription?.cancel();
     _messageSubscription?.cancel();
     _mascotSubscription?.cancel();
     _feastTicker?.cancel();
@@ -1715,6 +1938,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       child: Scaffold(
         backgroundColor: AppColors.backgroundDark, // 💡 套用高質感深色背景
         appBar: AppBar(
+          leading: Navigator.canPop(context)
+              ? BackButton(onPressed: () => unawaited(_leaveAndPop()))
+              : null,
           backgroundColor: AppColors.backgroundDark, // 💡 套用符合規範的深色背景
           elevation: 0,
           title: SizedBox(

@@ -279,19 +279,47 @@ class StationMatchingSnapshot {
   }
 }
 
+class MatchTopicPreview {
+  final String questionId;
+  final String optionId;
+  final String relation;
+
+  const MatchTopicPreview({
+    required this.questionId,
+    required this.optionId,
+    required this.relation,
+  });
+
+  factory MatchTopicPreview.fromMap(Map<String, dynamic> data) {
+    return MatchTopicPreview(
+      questionId: data['questionId']?.toString() ?? '',
+      optionId: data['optionId']?.toString() ?? '',
+      relation: data['relation']?.toString() ?? 'both_answered',
+    );
+  }
+}
+
 class MatchResult {
   final String status;
   final String? matchId;
   final Map<String, dynamic> cardData;
   final List<String> reasonIds;
+  final List<String> sharedCategoryIds;
+  final List<String> commonQuestionIds;
+  final List<MatchTopicPreview> topicPreviews;
   final String? role;
+  final DateTime? expiresAt;
 
   const MatchResult({
     required this.status,
     this.matchId,
     this.cardData = const <String, dynamic>{},
     this.reasonIds = const <String>[],
+    this.sharedCategoryIds = const <String>[],
+    this.commonQuestionIds = const <String>[],
+    this.topicPreviews = const <MatchTopicPreview>[],
     this.role,
+    this.expiresAt,
   });
 
   factory MatchResult.fromData(Object? raw) {
@@ -307,7 +335,29 @@ class MatchResult {
       reasonIds: data['reasonIds'] is List
           ? (data['reasonIds'] as List).whereType<String>().toList()
           : const <String>[],
+      sharedCategoryIds: data['sharedCategoryIds'] is List
+          ? (data['sharedCategoryIds'] as List).whereType<String>().toList()
+          : const <String>[],
+      commonQuestionIds: data['commonQuestionIds'] is List
+          ? (data['commonQuestionIds'] as List).whereType<String>().toList()
+          : const <String>[],
+      topicPreviews: data['topicPreviews'] is List
+          ? (data['topicPreviews'] as List)
+                .whereType<Map>()
+                .map(
+                  (item) => MatchTopicPreview.fromMap(
+                    Map<String, dynamic>.from(item),
+                  ),
+                )
+                .where(
+                  (item) =>
+                      item.questionId.isNotEmpty && item.optionId.isNotEmpty,
+                )
+                .take(3)
+                .toList(growable: false)
+          : const <MatchTopicPreview>[],
       role: data['role']?.toString(),
+      expiresAt: _interestDateTime(data['expiresAt']),
     );
   }
 }
@@ -1084,6 +1134,8 @@ class InterestService {
   static const String matchingEnabledKey = 'interest_matching_enabled';
   static const String matchingFrequencyKey = 'interest_matching_frequency';
   static const String lastMatchAttemptKey = 'interest_last_match_attempt_ms';
+  static const String _resonanceCardSeenKeyPrefix =
+      'interest_resonance_card_seen_';
   static const String questionBankRemoteConfigKey =
       'interest_question_bank_json';
   static const String questionBankVersionRemoteConfigKey =
@@ -1091,6 +1143,7 @@ class InterestService {
   static const Duration presenceRefreshInterval = Duration(minutes: 20);
   static const Duration stationCountRefreshInterval = Duration(minutes: 10);
   static const Duration presenceTtl = Duration(minutes: 35);
+  static const int maxPresenceInterestCategories = 50;
 
   final FirebaseFirestore _firestore;
   final FirebaseFunctions _functions;
@@ -1169,6 +1222,30 @@ class InterestService {
       key: lastMatchAttemptKey,
       value: DateTime.now().millisecondsSinceEpoch.toString(),
     );
+  }
+
+  Future<bool> hasSeenResonanceCard(String uid, String matchId) async {
+    final value = await _localDatabase.getLocalSetting(
+      userId: uid,
+      key: '$_resonanceCardSeenKeyPrefix$matchId',
+    );
+    return value == '1';
+  }
+
+  Future<void> markResonanceCardSeen(String uid, String matchId) {
+    return _localDatabase.setLocalSetting(
+      userId: uid,
+      key: '$_resonanceCardSeenKeyPrefix$matchId',
+      value: '1',
+    );
+  }
+
+  Future<int> getLastMatchAttemptMs(String uid) async {
+    final raw = await _localDatabase.getLocalSetting(
+      userId: uid,
+      key: lastMatchAttemptKey,
+    );
+    return int.tryParse(raw ?? '') ?? 0;
   }
 
   Future<bool> hasShownToday(String uid) async {
@@ -1340,14 +1417,20 @@ class InterestService {
     required Set<String> categoryIds,
     required MatchingFrequency frequency,
     required bool includeInterests,
+    required bool matchingEnabled,
+    required int lastMatchAttemptMs,
   }) async {
     final callable = _functions.httpsCallable('enterStationPresence');
     final result = await callable.call(<String, dynamic>{
       'stationId': stationId,
       'sessionId': sessionId,
-      'categoryIds': categoryIds.take(12).toList(growable: false),
+      'categoryIds': categoryIds
+          .take(maxPresenceInterestCategories)
+          .toList(growable: false),
       'frequency': frequency.name,
       'includeInterests': includeInterests,
+      'matchingEnabled': matchingEnabled,
+      'lastMatchAttemptMs': lastMatchAttemptMs,
     });
     final data = result.data is Map
         ? Map<String, dynamic>.from(result.data as Map)
@@ -1415,11 +1498,47 @@ class InterestService {
     return StationMatchingSnapshot.fromSummary(data);
   }
 
+  Stream<StationMatchingSnapshot> watchPublicMatchingSummary(String stationId) {
+    return _firestore
+        .collection('stations')
+        .doc(stationId)
+        .collection('matching')
+        .doc('summary')
+        .snapshots()
+        .where((snapshot) => snapshot.exists && snapshot.data() != null)
+        .map(
+          (snapshot) => StationMatchingSnapshot.fromSummary(snapshot.data()!),
+        );
+  }
+
   Future<MatchResult> getMatchStatus({required String stationId}) async {
     final result = await _functions.httpsCallable('getStationMatchStatus').call(
       {'stationId': stationId},
     );
     return MatchResult.fromData(result.data);
+  }
+
+  Stream<MatchResult?> watchMatchInbox({
+    required String stationId,
+    required String uid,
+  }) {
+    return FirebaseFirestore.instance
+        .collection('stations')
+        .doc(stationId)
+        .collection('matching')
+        .doc('inbox_$uid')
+        .snapshots()
+        .map((snapshot) {
+          if (!snapshot.exists || snapshot.data() == null) return null;
+          final data = <String, dynamic>{...snapshot.data()!};
+          if (data['recordType'] != 'match_inbox') return null;
+          final result = MatchResult.fromData(data);
+          if (result.expiresAt != null &&
+              !result.expiresAt!.isAfter(DateTime.now())) {
+            return null;
+          }
+          return result;
+        });
   }
 
   Future<MatchResult> requestMatch({

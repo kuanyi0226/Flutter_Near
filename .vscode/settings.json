@@ -1,0 +1,27 @@
+{
+  "java.import.exclusions": [
+    "**/android/**",
+    "**/ios/build/**",
+    "**/build/ios/**",
+    "**/build/**",
+    "**/ios/**",
+    "**/.dart_tool/**",
+    "**/.pub-cache/**"
+  ],
+  "java.import.gradle.enabled": false,
+  "java.import.gradle.wrapper.enabled": false,
+  "java.server.launchMode": "LightWeight",
+  "java.autobuild.enabled": false,
+  "java.configuration.updateBuildConfiguration": "disabled",
+  "java.project.excludedFolders": [
+    "**/android/**",
+    "**/ios/**",
+    "**/build/**",
+    "**/.dart_tool/**",
+    "**/.pub-cache/**"
+  ],
+  "files.exclude": {
+    "**/.dart_tool": true,
+    "**/build": true
+  }
+}

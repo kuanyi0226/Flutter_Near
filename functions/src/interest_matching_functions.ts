@@ -8,10 +8,18 @@ const matchTtlMs = 5 * 60 * 1000;
 const acceptedMatchTtlMs = 24 * 60 * 60 * 1000;
 const mediumCooldownMs = 60 * 60 * 1000;
 const lowCooldownMs = 24 * 60 * 60 * 1000;
+const recentMatchWindowMs = 12 * 60 * 60 * 1000;
 const topicRefreshMs = 60 * 60 * 1000;
 const topicBankCacheMs = 5 * 60 * 1000;
+const maxInterestCategories = 50;
 
 type JsonMap = Record<string, unknown>;
+
+type MatchTopicPreview = {
+  questionId: string;
+  optionId: string;
+  relation: "both_answered" | "shared_interest_discovery" | "other_answer";
+};
 
 type TopicBankItem = {
   id: string;
@@ -45,8 +53,19 @@ function stationRef(stationId: string) {
   return db.collection("stations").doc(stationId).collection("matching");
 }
 
+function stateRef(stationId: string) {
+  return stationRef(stationId).doc("state");
+}
+
 function summaryRef(stationId: string) {
   return stationRef(stationId).doc("summary");
+}
+
+function matchInboxRef(
+  matching: ReturnType<typeof stationRef>,
+  uid: string,
+) {
+  return matching.doc(`inbox_${uid}`);
 }
 
 function ownerKey(uid: string): string {
@@ -64,8 +83,11 @@ function answerMap(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const result: Record<string, string> = {};
   for (const [questionId, raw] of Object.entries(value as JsonMap)) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-    const optionId = (raw as JsonMap).optionId;
+    const optionId = typeof raw === "string"
+      ? raw
+      : raw && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as JsonMap).optionId
+        : null;
     if (typeof optionId === "string" && questionId.length <= 120) {
       result[questionId] = optionId.slice(0, 80);
     }
@@ -73,40 +95,55 @@ function answerMap(value: unknown): Record<string, string> {
   return Object.fromEntries(Object.entries(result).slice(0, 80));
 }
 
+function matchTopicPreviews(value: unknown): MatchTopicPreview[] {
+  if (!Array.isArray(value)) return [];
+  const previews: MatchTopicPreview[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const item = raw as JsonMap;
+    if (typeof item.questionId !== "string" || typeof item.optionId !== "string") continue;
+    previews.push({
+      questionId: item.questionId.slice(0, 120),
+      optionId: item.optionId.slice(0, 80),
+      relation: item.relation === "shared_interest_discovery" || item.relation === "other_answer"
+        ? item.relation
+        : "both_answered",
+    });
+    if (previews.length === 3) break;
+  }
+  return previews;
+}
+
 function isLive(data: JsonMap, nowMs: number): boolean {
   const expiresAt = data.expiresAt;
   return expiresAt instanceof admin.firestore.Timestamp && expiresAt.toMillis() > nowMs;
 }
 
-function summaryPresenceIds(value: unknown): string[] {
-  return stringList(value, 200);
-}
-
-function summaryExpiryMap(value: unknown): Record<string, admin.firestore.Timestamp> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const result: Record<string, admin.firestore.Timestamp> = {};
-  for (const [presenceId, raw] of Object.entries(value as JsonMap)) {
-    if (raw instanceof admin.firestore.Timestamp) result[presenceId] = raw;
-  }
-  return result;
-}
-
-function summaryCategoryIdsByPresence(value: unknown): Record<string, string[]> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const result: Record<string, string[]> = {};
-  for (const [presenceId, raw] of Object.entries(value as JsonMap)) {
-    result[presenceId] = stringList(raw, 12);
-  }
-  return result;
-}
-
-function summaryPresenceMap(value: unknown): Record<string, JsonMap> {
+function objectMap(value: unknown): Record<string, JsonMap> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const result: Record<string, JsonMap> = {};
-  for (const [presenceId, raw] of Object.entries(value as JsonMap)) {
+  for (const [key, raw] of Object.entries(value as JsonMap)) {
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      result[presenceId] = raw as JsonMap;
+      result[key] = raw as JsonMap;
     }
+  }
+  return result;
+}
+
+function timestampMap(value: unknown): Record<string, admin.firestore.Timestamp> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, admin.firestore.Timestamp> = {};
+  for (const [key, raw] of Object.entries(value as JsonMap)) {
+    if (raw instanceof admin.firestore.Timestamp) result[key] = raw;
+  }
+  return result;
+}
+
+function optionMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value as JsonMap)) {
+    if (typeof raw === "string" && raw.length <= 80) result[key] = raw;
   }
   return result;
 }
@@ -120,39 +157,84 @@ function summaryCategoryCounts(value: unknown): Record<string, number> {
   return result;
 }
 
-function adjustCategoryCounts(
-  value: unknown,
-  categoryIds: string[],
-  delta: number,
+function categoryCountsFromPresences(
+  presences: Record<string, JsonMap>,
 ): Record<string, number> {
-  const counts = summaryCategoryCounts(value);
-  for (const categoryId of categoryIds) {
-    const next = (counts[categoryId] ?? 0) + delta;
-    if (next > 0) counts[categoryId] = next;
-    else delete counts[categoryId];
+  const counts: Record<string, number> = {};
+  for (const presence of Object.values(presences)) {
+    for (const categoryId of stringList(presence.categoryIds, maxInterestCategories)) {
+      counts[categoryId] = (counts[categoryId] ?? 0) + 1;
+    }
   }
   return counts;
 }
 
-function summaryData(
+type MatchingState = {
+  presences: Record<string, JsonMap>;
+  activeMatches: Record<string, JsonMap>;
+  locks: Record<string, JsonMap>;
+  recentPairs: Record<string, admin.firestore.Timestamp>;
+  topicId: string;
+  topicVotes: Record<string, string>;
+};
+
+function cleanMatchingState(data: JsonMap, nowMs: number): MatchingState {
+  const presences = objectMap(data.presences);
+  for (const [presenceId, presence] of Object.entries(presences)) {
+    if (!isLive(presence, nowMs)) delete presences[presenceId];
+  }
+
+  const activeMatches = objectMap(data.activeMatches);
+  for (const [matchId, match] of Object.entries(activeMatches)) {
+    if (!isLive(match, nowMs)) delete activeMatches[matchId];
+  }
+
+  const locks = objectMap(data.locks);
+  for (const [hash, lock] of Object.entries(locks)) {
+    const matchId = typeof lock.matchId === "string" ? lock.matchId : "";
+    if (!matchId || !isLive(lock, nowMs) || !activeMatches[matchId]) {
+      delete locks[hash];
+    }
+  }
+
+  const recentPairs = timestampMap(data.recentPairs);
+  for (const [key, expiresAt] of Object.entries(recentPairs)) {
+    if (expiresAt.toMillis() <= nowMs) delete recentPairs[key];
+  }
+
+  return {
+    presences,
+    activeMatches,
+    locks,
+    recentPairs,
+    topicId: typeof data.topicId === "string" ? data.topicId : "",
+    topicVotes: optionMap(data.topicVotes),
+  };
+}
+
+function matchingStateData(state: MatchingState, nowMs: number): JsonMap {
+  return {
+    recordType: "matching_state",
+    presences: state.presences,
+    activeMatches: state.activeMatches,
+    locks: state.locks,
+    recentPairs: state.recentPairs,
+    topicId: state.topicId,
+    topicVotes: state.topicVotes,
+    updatedAt: admin.firestore.Timestamp.fromMillis(nowMs),
+  };
+}
+
+function publicSummaryData(
   data: JsonMap,
   presences: Record<string, JsonMap>,
-  presenceIds: string[],
-  expiresAtByPresence: Record<string, admin.firestore.Timestamp>,
-  categoryIdsByPresence: Record<string, string[]>,
-  activeCount: number,
-  categoryCounts: Record<string, number>,
   nowMs: number,
 ): JsonMap {
   return {
-    recordType: "summary",
-    presences,
-    activePresenceIds: presenceIds,
-    presenceExpiresAt: expiresAtByPresence,
-    presenceCategoryIds: categoryIdsByPresence,
-    activeCount,
-    categoryCounts,
-    ...(data.topicId ? {
+    recordType: "public_summary",
+    activeCount: Object.keys(presences).length,
+    categoryCounts: categoryCountsFromPresences(presences),
+    ...(typeof data.topicId === "string" && data.topicId ? {
       topicId: data.topicId,
       topicPrompt: data.topicPrompt,
       topicOptions: data.topicOptions,
@@ -160,6 +242,12 @@ function summaryData(
       topicVoteCounts: data.topicVoteCounts,
       topicCreatedAt: data.topicCreatedAt,
       topicExpiresAt: data.topicExpiresAt,
+      ...(data.topicUpdatedAt instanceof admin.firestore.Timestamp
+        ? {topicUpdatedAt: data.topicUpdatedAt}
+        : {}),
+      ...(typeof data.topicAnnouncementSent === "boolean"
+        ? {topicAnnouncementSent: data.topicAnnouncementSent}
+        : {}),
     } : {}),
     updatedAt: admin.firestore.Timestamp.fromMillis(nowMs),
   };
@@ -187,6 +275,13 @@ function sanitizeSummary(
     } : {}),
     updatedAt: data.updatedAt,
   };
+}
+
+function pairKey(leftHash: string, rightHash: string): string {
+  return createHash("sha256")
+    .update([leftHash, rightHash].sort().join("|"))
+    .digest("hex")
+    .slice(0, 24);
 }
 
 function topCategoryIds(categoryCounts: Record<string, number>): string[] {
@@ -347,38 +442,130 @@ function scoreMatch(
   leftAnswers: Record<string, string>,
   rightCategories: string[],
   rightAnswers: Record<string, string>,
-): {score: number; reasonIds: string[]; sharedCategoryIds: string[]} {
+): {
+  score: number;
+  reasonIds: string[];
+  sharedCategoryIds: string[];
+  commonQuestionIds: string[];
+} {
   const reasons: string[] = [];
   const rightSet = new Set(rightCategories);
   const shared = leftCategories.filter((category) => rightSet.has(category));
   if (shared.length > 0) reasons.push("shared_category");
 
-  let score = shared.length * 4;
+  const unionSize = new Set([...leftCategories, ...rightCategories]).size;
+  let score = unionSize > 0 ? (shared.length / unionSize) * 40 : 0;
+  const commonQuestionIds: string[] = [];
+  let sameAnswerCount = 0;
+  let oppositeAnswerCount = 0;
   for (const [questionId, optionId] of Object.entries(leftAnswers)) {
     const other = rightAnswers[questionId];
     if (!other) continue;
+    commonQuestionIds.push(questionId);
     if (other === optionId) {
-      score += 3;
+      sameAnswerCount += 1;
+      score += 8;
       if (!reasons.includes("same_answer")) reasons.push("same_answer");
     } else {
-      score += 1.5;
+      oppositeAnswerCount += 1;
+      score += 3;
       if (!reasons.includes("opposite_answer")) reasons.push("opposite_answer");
     }
+  }
+  if (sameAnswerCount + oppositeAnswerCount > 0) {
+    score += Math.min(commonQuestionIds.length, 3) * 2;
   }
   return {
     score,
     reasonIds: reasons.slice(0, 3),
-    sharedCategoryIds: shared.slice(0, 5),
+    // Presence categories are already bounded before scoring. Keep the full
+    // intersection so both sides can see every shared interest.
+    sharedCategoryIds: shared,
+    commonQuestionIds: commonQuestionIds.slice(0, 3),
   };
 }
 
-function publicCard(userData: JsonMap, categoryIds: string[], reasonIds: string[]): JsonMap {
+function questionCategoryId(questionId: string): string {
+  const separator = questionId.indexOf(".q_");
+  return separator > 0 ? questionId.slice(0, separator) : "";
+}
+
+function topicPreviewsForViewer(
+  sharedCategoryIds: string[],
+  viewerAnswers: Record<string, string>,
+  otherAnswers: Record<string, string>,
+): MatchTopicPreview[] {
+  const sharedCategories = new Set(sharedCategoryIds);
+  const previews: MatchTopicPreview[] = [];
+  const commonQuestionIds = Object.keys(otherAnswers)
+    .filter((questionId) => viewerAnswers[questionId] != null)
+    .sort((left, right) => {
+      const leftSame = viewerAnswers[left] === otherAnswers[left] ? 1 : 0;
+      const rightSame = viewerAnswers[right] === otherAnswers[right] ? 1 : 0;
+      return rightSame - leftSame || left.localeCompare(right);
+    });
+  for (const questionId of commonQuestionIds) {
+    previews.push({
+      questionId,
+      optionId: otherAnswers[questionId],
+      relation: "both_answered",
+    });
+    if (previews.length === 3) return previews;
+  }
+  for (const [questionId, optionId] of Object.entries(otherAnswers)) {
+    if (viewerAnswers[questionId] != null) continue;
+    if (!sharedCategories.has(questionCategoryId(questionId))) continue;
+    previews.push({
+      questionId,
+      optionId,
+      relation: "shared_interest_discovery",
+    });
+    if (previews.length === 3) break;
+  }
+  if (previews.length < 3) {
+    const selectedQuestionIds = new Set(previews.map((item) => item.questionId));
+    for (const [questionId, optionId] of Object.entries(otherAnswers)) {
+      if (selectedQuestionIds.has(questionId)) continue;
+      previews.push({
+        questionId,
+        optionId,
+        relation: viewerAnswers[questionId] != null ? "both_answered" : "other_answer",
+      });
+      if (previews.length === 3) break;
+    }
+  }
+  return previews;
+}
+
+function weightedTopMatch<T extends {score: number}>(items: T[]): T {
+  const ranked = items.slice(0, Math.min(3, items.length));
+  const weights = ranked.map((item) => Math.max(item.score, 1));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let cursor = Math.random() * total;
+  for (let index = 0; index < ranked.length; index += 1) {
+    cursor -= weights[index];
+    if (cursor <= 0) return ranked[index];
+  }
+  return ranked[ranked.length - 1];
+}
+
+function publicCard(
+  userData: JsonMap,
+  categoryIds: string[],
+  reasonIds: string[],
+  commonQuestionIds: string[] = [],
+  topicPreviews: MatchTopicPreview[] = [],
+): JsonMap {
   return {
     displayName: typeof userData.userName === "string" ? userData.userName.slice(0, 40) : "匿名用戶",
     callSign: typeof userData.callSign === "string" ? userData.callSign.slice(0, 20) : "----",
     avatarUrl: typeof userData.imgUrl === "string" ? userData.imgUrl.slice(0, 500) : null,
-    sharedCategoryIds: categoryIds.slice(0, 5),
+    // Keep all shared interests. The caller has already bounded categoryIds
+    // to the supported presence limit.
+    sharedCategoryIds: categoryIds.slice(0, maxInterestCategories),
     reasonIds: reasonIds.slice(0, 3),
+    commonQuestionIds: commonQuestionIds.slice(0, 3),
+    topicPreviews: topicPreviews.slice(0, 3),
   };
 }
 
@@ -390,8 +577,59 @@ async function profileAnswers(uid: string): Promise<{
     .collection("interests").doc("profile").get();
   const data = snapshot.data() ?? {};
   return {
-    categoryIds: stringList(data.categoryIds, 12),
+    categoryIds: stringList(data.categoryIds, maxInterestCategories),
     answers: answerMap(data.answers),
+  };
+}
+
+function cooldownMs(frequency: unknown): number {
+  return frequency === "low" ? lowCooldownMs : mediumCooldownMs;
+}
+
+function inboxData(
+  match: JsonMap,
+  ownerUid: string,
+  status: string,
+  expiresAt: admin.firestore.Timestamp,
+  now: admin.firestore.Timestamp,
+  cardData: JsonMap = {},
+): JsonMap {
+  const requesterUid = typeof match.requesterUid === "string" ? match.requesterUid : "";
+  const isRequester = ownerUid === requesterUid;
+  return {
+    recordType: "match_inbox",
+    ownerUid,
+    matchId: match.matchId,
+    role: isRequester ? "requester" : "recipient",
+    status,
+    requesterConsent: match.requesterConsent === true,
+    recipientConsent: match.recipientConsent === true,
+    reasonIds: stringList(match.reasonIds, 3),
+    sharedCategoryIds: stringList(match.sharedCategoryIds, maxInterestCategories),
+    commonQuestionIds: stringList(match.commonQuestionIds, 3),
+    topicPreviews: matchTopicPreviews(
+      isRequester ? match.requesterTopicPreviews : match.recipientTopicPreviews,
+    ),
+    cardData,
+    expiresAt,
+    updatedAt: now,
+  };
+}
+
+function viewerMatchResult(match: JsonMap, uid: string): JsonMap {
+  const isRequester = match.requesterUid === uid;
+  return {
+    status: match.status,
+    matchId: match.matchId,
+    requesterConsent: match.requesterConsent === true,
+    recipientConsent: match.recipientConsent === true,
+    reasonIds: stringList(match.reasonIds, 3),
+    sharedCategoryIds: stringList(match.sharedCategoryIds, maxInterestCategories),
+    commonQuestionIds: stringList(match.commonQuestionIds, 3),
+    topicPreviews: matchTopicPreviews(
+      isRequester ? match.requesterTopicPreviews : match.recipientTopicPreviews,
+    ),
+    expiresAt: match.expiresAt,
   };
 }
 
@@ -403,116 +641,95 @@ export const enterStationPresence = onCall(async (request) => {
   const firestoreProfile = includeInterests
     ? await profileAnswers(uid)
     : {categoryIds: [], answers: {}};
-  // 類別以 SQLite 目前選擇結果為準，避免剛選完興趣但 profile 尚未同步時
-  // 進站沒有可用的話題依據；回答內容仍只使用伺服器讀取的 profile answers。
-  const requestedCategoryIds = stringList(request.data?.categoryIds, 12);
+  const requestedCategoryIds = stringList(
+    request.data?.categoryIds,
+    maxInterestCategories,
+  );
   const profile = {
     categoryIds: includeInterests && requestedCategoryIds.length > 0
       ? requestedCategoryIds
       : firestoreProfile.categoryIds,
     answers: firestoreProfile.answers,
   };
-  const matching = stationRef(stationId);
-  const hash = ownerKey(uid);
   const frequency = request.data?.frequency;
   if (!["high", "medium", "low"].includes(frequency)) {
     throw new HttpsError("invalid-argument", "matching 頻率不合法。");
   }
-  // 同一個使用者在同一站點共用 presence 文件；重入只更新 TTL，不新增人數。
-  const presenceId = `presence_${ownerKey(uid)}`;
+  const matchingEnabled = request.data?.matchingEnabled === true;
+  const rawLastMatchAttemptMs = request.data?.lastMatchAttemptMs;
+  const clientLastMatchAttemptMs = typeof rawLastMatchAttemptMs === "number" &&
+    Number.isFinite(rawLastMatchAttemptMs) && rawLastMatchAttemptMs > 0
+    ? Math.min(rawLastMatchAttemptMs, Date.now())
+    : 0;
+  const hash = ownerKey(uid);
+  const presenceId = `presence_${hash}`;
   const now = admin.firestore.Timestamp.now();
-  const expiresAt = admin.firestore.Timestamp.fromMillis(now.toMillis() + presenceTtlMs);
-  const summary = summaryRef(stationId);
-  const topicArchiveMessageId = `topic_archive_${Math.floor(now.toMillis() / topicRefreshMs)}`;
-  const topicArchiveMessageRef = db.collection("stations").doc(stationId)
-    .collection("messages").doc(topicArchiveMessageId);
-  const topicStartMessageRef = db.collection("stations").doc(stationId)
-    .collection("messages").doc(`topic_start_${Math.floor(now.toMillis() / topicRefreshMs)}`);
-  // 題庫只在函式 instance 的短期快取失效時讀一次，絕不放進 Firestore
-  // transaction，避免 transaction retry 重複打 Remote Config。
+  const nowMs = now.toMillis();
+  const expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + presenceTtlMs);
   const topicBank = await loadTopicBank();
-  let publicSummary: JsonMap = {};
+  let resultSummary: JsonMap = {};
+
   await db.runTransaction(async (transaction) => {
-    const summarySnapshot = await transaction.get(summary);
-    const summaryDataBefore = summarySnapshot.data() ?? {};
-    const presences = summaryPresenceMap(summaryDataBefore.presences);
-    const presenceIds = summaryPresenceIds(summaryDataBefore.activePresenceIds);
-    const expiresAtByPresence = summaryExpiryMap(summaryDataBefore.presenceExpiresAt);
-    const categoryIdsByPresence = summaryCategoryIdsByPresence(
-      summaryDataBefore.presenceCategoryIds,
+    const [stateSnapshot, summarySnapshot] = await transaction.getAll(
+      stateRef(stationId),
+      summaryRef(stationId),
     );
-    let categoryCounts = summaryCategoryCounts(summaryDataBefore.categoryCounts);
-    for (const oldPresenceId of presenceIds) {
-      const oldExpiresAt = expiresAtByPresence[oldPresenceId];
-      if (!oldExpiresAt || oldExpiresAt.toMillis() <= now.toMillis()) {
-        categoryCounts = adjustCategoryCounts(
-          categoryCounts,
-          stringList(presences[oldPresenceId]?.categoryIds, 12).length > 0
-            ? stringList(presences[oldPresenceId]?.categoryIds, 12)
-            : categoryIdsByPresence[oldPresenceId] ?? [],
-          -1,
-        );
-        delete expiresAtByPresence[oldPresenceId];
-        delete categoryIdsByPresence[oldPresenceId];
-        delete presences[oldPresenceId];
-      }
-    }
-    const activeIds = presenceIds.filter((id) => expiresAtByPresence[id]);
-    const alreadyActive = activeIds.includes(presenceId);
-    if (!alreadyActive) activeIds.push(presenceId);
-    expiresAtByPresence[presenceId] = expiresAt;
-    if (alreadyActive) {
-      categoryCounts = adjustCategoryCounts(
-        categoryCounts,
-        stringList(presences[presenceId]?.categoryIds, 12),
-        -1,
-      );
-    }
-    categoryCounts = adjustCategoryCounts(categoryCounts, profile.categoryIds, 1);
-    categoryIdsByPresence[presenceId] = profile.categoryIds;
-    let nextSummaryData = summaryData(
-      summaryDataBefore,
-      presences,
-      activeIds,
-      expiresAtByPresence,
-      categoryIdsByPresence,
-      activeIds.length,
-      categoryCounts,
-      now.toMillis(),
-    );
-    let topicVotedByUser = false;
-    let topicVotedOption: string | undefined;
-    if (typeof summaryDataBefore.topicId === "string" && summaryDataBefore.topicId) {
-      const voteSnapshot = await transaction.get(
-        matching.doc(`topic_vote_${summaryDataBefore.topicId}_${hash}`),
-      );
-      topicVotedByUser = voteSnapshot.exists;
-      const voteData = voteSnapshot.data() ?? {};
-      if (typeof voteData.option === "string") topicVotedOption = voteData.option;
-    }
-    const oldTopicUpdatedAt = summaryDataBefore.topicUpdatedAt;
+    const state = cleanMatchingState(stateSnapshot.data() ?? {}, nowMs);
+    const summaryBefore = summarySnapshot.data() ?? {};
+    const previousPresence = state.presences[presenceId] ?? {};
+    const previousCooldown = previousPresence.cooldownUntil instanceof admin.firestore.Timestamp
+      ? previousPresence.cooldownUntil.toMillis()
+      : 0;
+    const localCooldown = frequency === "high" || clientLastMatchAttemptMs === 0
+      ? 0
+      : clientLastMatchAttemptMs + cooldownMs(frequency);
+    const cooldownUntilMs = Math.max(previousCooldown, localCooldown);
+    const receiveUnlimited = matchingEnabled && frequency === "high";
+    state.presences[presenceId] = {
+      recordType: "presence",
+      ownerKey: hash,
+      ownerUid: uid,
+      presenceId,
+      sessionId,
+      categoryIds: profile.categoryIds,
+      answers: profile.answers,
+      matchingEnabled,
+      matchingFrequency: frequency,
+      receiveUnlimited,
+      matchingAvailable: matchingEnabled &&
+        (receiveUnlimited || cooldownUntilMs <= nowMs),
+      lastMatchAttemptAt: clientLastMatchAttemptMs > 0
+        ? admin.firestore.Timestamp.fromMillis(clientLastMatchAttemptMs)
+        : null,
+      cooldownUntil: cooldownUntilMs > nowMs
+        ? admin.firestore.Timestamp.fromMillis(cooldownUntilMs)
+        : null,
+      expiresAt,
+      updatedAt: now,
+      matchAttempted: false,
+    };
+
+    const categoryCounts = categoryCountsFromPresences(state.presences);
+    const oldTopicUpdatedAt = summaryBefore.topicUpdatedAt;
     const topicIsStale = !(oldTopicUpdatedAt instanceof admin.firestore.Timestamp) ||
-      now.toMillis() - oldTopicUpdatedAt.toMillis() >= topicRefreshMs;
-    const existingTopicId = typeof summaryDataBefore.topicId === "string"
-      ? summaryDataBefore.topicId
+      nowMs - oldTopicUpdatedAt.toMillis() >= topicRefreshMs;
+    const existingTopicId = typeof summaryBefore.topicId === "string"
+      ? summaryBefore.topicId
       : "";
-    const shouldBackfillTopicAnnouncement = !topicIsStale &&
-      existingTopicId.length > 0 &&
-      summaryDataBefore.topicAnnouncementSent !== true;
-    if (topicIsStale && activeIds.length >= 1 && Object.keys(categoryCounts).length > 0) {
-      const [topicArchiveMessageSnapshot, topicStartMessageSnapshot] = await transaction.getAll(
-        topicArchiveMessageRef,
-        topicStartMessageRef,
+    let topicData: JsonMap = summaryBefore;
+
+    if (topicIsStale && Object.keys(categoryCounts).length > 0) {
+      const topic = createTopic(stationId, nowMs, categoryCounts, topicBank, existingTopicId);
+      const archiveMessageRef = db.collection("stations").doc(stationId)
+        .collection("messages").doc(`topic_archive_${existingTopicId || topic.topicId}`);
+      const startMessageRef = db.collection("stations").doc(stationId)
+        .collection("messages").doc(`topic_start_${topic.topicId}`);
+      const [archiveSnapshot, startSnapshot] = await transaction.getAll(
+        archiveMessageRef,
+        startMessageRef,
       );
-      const topic = createTopic(
-        stationId,
-        now.toMillis(),
-        categoryCounts,
-        topicBank,
-        existingTopicId,
-      );
-      nextSummaryData = {
-        ...nextSummaryData,
+      topicData = {
+        ...summaryBefore,
         topicId: topic.topicId,
         topicPrompt: topic.prompt,
         topicOptions: topic.options,
@@ -523,12 +740,12 @@ export const enterStationPresence = onCall(async (request) => {
         topicUpdatedAt: now,
         topicAnnouncementSent: true,
       };
-      topicVotedByUser = false;
-      topicVotedOption = undefined;
-      if (!topicArchiveMessageSnapshot.exists && summaryDataBefore.topicId) {
-        transaction.create(topicArchiveMessageRef, {
+      state.topicId = typeof topic.topicId === "string" ? topic.topicId : "";
+      state.topicVotes = {};
+      if (existingTopicId && !archiveSnapshot.exists) {
+        transaction.create(archiveMessageRef, {
           messageType: "text",
-          text: archiveTopicText(summaryDataBefore),
+          text: archiveTopicText(summaryBefore),
           senderId: "system_mascot",
           senderName: "光精靈",
           senderImgUrl: null,
@@ -537,8 +754,8 @@ export const enterStationPresence = onCall(async (request) => {
           topicId: topic.topicId,
         });
       }
-      if (!topicStartMessageSnapshot.exists) {
-        transaction.create(topicStartMessageRef, {
+      if (!startSnapshot.exists) {
+        transaction.create(startMessageRef, {
           messageType: "text",
           text: topicAnnouncementText(
             typeof topic.prompt === "string" ? topic.prompt : "今天的站點話題",
@@ -551,19 +768,16 @@ export const enterStationPresence = onCall(async (request) => {
           topicId: topic.topicId,
         });
       }
-    }
-    if (shouldBackfillTopicAnnouncement) {
-      const existingTopicStartMessageRef = db.collection("stations").doc(stationId)
+    } else if (existingTopicId && summaryBefore.topicAnnouncementSent !== true) {
+      const startMessageRef = db.collection("stations").doc(stationId)
         .collection("messages").doc(`topic_start_${existingTopicId}`);
-      const existingTopicStartMessageSnapshot = await transaction.get(
-        existingTopicStartMessageRef,
-      );
-      if (!existingTopicStartMessageSnapshot.exists) {
-        transaction.create(existingTopicStartMessageRef, {
+      const startSnapshot = await transaction.get(startMessageRef);
+      if (!startSnapshot.exists) {
+        transaction.create(startMessageRef, {
           messageType: "text",
           text: topicAnnouncementText(
-            typeof summaryDataBefore.topicPrompt === "string"
-              ? summaryDataBefore.topicPrompt
+            typeof summaryBefore.topicPrompt === "string"
+              ? summaryBefore.topicPrompt
               : "今天的站點話題",
           ),
           senderId: "system_mascot",
@@ -574,37 +788,24 @@ export const enterStationPresence = onCall(async (request) => {
           topicId: existingTopicId,
         });
       }
-      nextSummaryData = {
-        ...nextSummaryData,
-        topicAnnouncementSent: true,
-      };
+      topicData = {...summaryBefore, topicAnnouncementSent: true};
     }
-    presences[presenceId] = {
-      recordType: "presence",
-      available: true,
-      ownerKey: hash,
-      ownerUid: uid,
-      presenceId,
-      sessionId,
-      categoryIds: profile.categoryIds,
-      answers: profile.answers,
-      expiresAt,
-      updatedAt: now,
-      // 每次 enter 都代表新的進站 session；高頻模式可在新 session 再嘗試一次。
-      matchAttempted: false,
-    };
-    nextSummaryData.presences = presences;
-    publicSummary = sanitizeSummary(
-      nextSummaryData,
-      topicVotedByUser,
-      topicVotedOption,
-    );
-    transaction.set(summary, nextSummaryData, {merge: true});
+
+    if (state.topicId !== (typeof topicData.topicId === "string" ? topicData.topicId : "")) {
+      state.topicId = typeof topicData.topicId === "string" ? topicData.topicId : "";
+      state.topicVotes = {};
+    }
+    const nextSummary = publicSummaryData(topicData, state.presences, nowMs);
+    const votedOption = state.topicVotes[hash];
+    resultSummary = sanitizeSummary(nextSummary, votedOption != null, votedOption);
+    transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+    transaction.set(summaryRef(stationId), nextSummary);
   });
+
   return {
     presenceId,
     expiresAt: expiresAt.toMillis(),
-    summary: publicSummary,
+    summary: resultSummary,
     matchResult: {status: "none"},
   };
 });
@@ -614,50 +815,42 @@ export const refreshStationPresence = onCall(async (request) => {
   const stationId = id(request.data?.stationId, "stationId");
   const presenceId = id(request.data?.presenceId, "presenceId");
   const sessionId = id(request.data?.sessionId, "sessionId");
-  const summary = summaryRef(stationId);
   const now = admin.firestore.Timestamp.now();
-  const expiresAt = admin.firestore.Timestamp.fromMillis(now.toMillis() + presenceTtlMs);
+  const nowMs = now.toMillis();
+  const expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + presenceTtlMs);
   await db.runTransaction(async (transaction) => {
-    const summarySnapshot = await transaction.get(summary);
-    const summaryDataBefore = summarySnapshot.data() ?? {};
-    const presenceIds = summaryPresenceIds(summaryDataBefore.activePresenceIds);
-    const expiresAtByPresence = summaryExpiryMap(summaryDataBefore.presenceExpiresAt);
-    const categoryIdsByPresence = summaryCategoryIdsByPresence(
-      summaryDataBefore.presenceCategoryIds,
+    const [stateSnapshot, summarySnapshot] = await transaction.getAll(
+      stateRef(stationId),
+      summaryRef(stationId),
     );
-    const presences = summaryPresenceMap(summaryDataBefore.presences);
-    const presenceData = presences[presenceId] ?? {};
-    if (!summarySnapshot.exists ||
-        presenceData.ownerKey !== ownerKey(uid) || presenceData.sessionId !== sessionId ||
-        !presenceIds.includes(presenceId) ||
-        !isLive(presenceData, now.toMillis())) {
+    const state = cleanMatchingState(stateSnapshot.data() ?? {}, nowMs);
+    const presence = state.presences[presenceId];
+    if (!presence || presence.ownerKey !== ownerKey(uid) || presence.sessionId !== sessionId) {
       throw new HttpsError("permission-denied", "presence 不屬於目前使用者。");
     }
-    expiresAtByPresence[presenceId] = expiresAt;
-    presences[presenceId] = {
-      ...presenceData,
-      expiresAt,
-      updatedAt: now,
-    };
-    transaction.set(summary, summaryData(
-      summaryDataBefore,
-      presences,
-      presenceIds,
-      expiresAtByPresence,
-      categoryIdsByPresence,
-      (summaryDataBefore.activeCount as number) ?? presenceIds.length,
-      summaryCategoryCounts(summaryDataBefore.categoryCounts),
-      now.toMillis(),
-    ), {merge: true});
+    state.presences[presenceId] = {...presence, expiresAt, updatedAt: now};
+    transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+    transaction.set(
+      summaryRef(stationId),
+      publicSummaryData(summarySnapshot.data() ?? {}, state.presences, nowMs),
+    );
   });
   return {expiresAt: expiresAt.toMillis()};
 });
 
 export const getStationPresenceSummary = onCall(async (request) => {
-  authUid(request);
+  const uid = authUid(request);
   const stationId = id(request.data?.stationId, "stationId");
-  const snapshot = await summaryRef(stationId).get();
-  return sanitizeSummary(snapshot.data() ?? {});
+  const [stateSnapshot, summarySnapshot] = await db.getAll(
+    stateRef(stationId),
+    summaryRef(stationId),
+  );
+  const state = cleanMatchingState(stateSnapshot.data() ?? {}, Date.now());
+  const summary = summarySnapshot.data() ?? {};
+  const votedOption = state.topicId === summary.topicId
+    ? state.topicVotes[ownerKey(uid)]
+    : undefined;
+  return sanitizeSummary(summary, votedOption != null, votedOption);
 });
 
 export const leaveStationPresence = onCall(async (request) => {
@@ -665,41 +858,49 @@ export const leaveStationPresence = onCall(async (request) => {
   const stationId = id(request.data?.stationId, "stationId");
   const presenceId = id(request.data?.presenceId, "presenceId");
   const sessionId = id(request.data?.sessionId, "sessionId");
+  const matching = stationRef(stationId);
+  const now = admin.firestore.Timestamp.now();
+  const nowMs = now.toMillis();
   await db.runTransaction(async (transaction) => {
-    const summary = summaryRef(stationId);
-    const [summarySnapshot] = await transaction.getAll(summary);
-    const summaryDataBefore = summarySnapshot.data() ?? {};
-    const presenceIds = summaryPresenceIds(summaryDataBefore.activePresenceIds);
-    const expiresAtByPresence = summaryExpiryMap(summaryDataBefore.presenceExpiresAt);
-    const categoryIdsByPresence = summaryCategoryIdsByPresence(
-      summaryDataBefore.presenceCategoryIds,
+    const [stateSnapshot, summarySnapshot] = await transaction.getAll(
+      stateRef(stationId),
+      summaryRef(stationId),
     );
-    const presences = summaryPresenceMap(summaryDataBefore.presences);
-    const presenceData = presences[presenceId] ?? {};
-    if (!summarySnapshot.exists ||
-        presenceData.ownerKey !== ownerKey(uid) || presenceData.sessionId !== sessionId ||
-        !presenceIds.includes(presenceId)) {
+    const state = cleanMatchingState(stateSnapshot.data() ?? {}, nowMs);
+    const presence = state.presences[presenceId];
+    if (!presence) return;
+    if (presence.ownerKey !== ownerKey(uid) || presence.sessionId !== sessionId) {
       throw new HttpsError("permission-denied", "presence 不屬於目前使用者。");
     }
-    const nextPresenceIds = presenceIds.filter((id) => id !== presenceId);
-    delete expiresAtByPresence[presenceId];
-    delete categoryIdsByPresence[presenceId];
-    delete presences[presenceId];
-    const nextCategoryCounts = adjustCategoryCounts(
-      summaryDataBefore.categoryCounts,
-      stringList(presenceData.categoryIds, 12),
-      -1,
+    delete state.presences[presenceId];
+    const hash = ownerKey(uid);
+    const lock = state.locks[hash];
+    const activeMatchId = typeof lock?.matchId === "string" ? lock.matchId : "";
+    const activeMatch = activeMatchId ? state.activeMatches[activeMatchId] : undefined;
+    if (activeMatch && activeMatch.status === "pending") {
+      const requesterUid = typeof activeMatch.requesterUid === "string" ? activeMatch.requesterUid : "";
+      const recipientUid = typeof activeMatch.recipientUid === "string" ? activeMatch.recipientUid : "";
+      const shortExpiry = admin.firestore.Timestamp.fromMillis(nowMs + matchTtlMs);
+      const expiredMatch = {...activeMatch, status: "expired", expiresAt: shortExpiry};
+      state.activeMatches[activeMatchId] = expiredMatch;
+      delete state.locks[String(activeMatch.requesterUidHash ?? "")];
+      delete state.locks[String(activeMatch.recipientUidHash ?? "")];
+      if (requesterUid && recipientUid) {
+        transaction.set(
+          matchInboxRef(matching, requesterUid),
+          inboxData(expiredMatch, requesterUid, "expired", shortExpiry, now),
+        );
+        transaction.set(
+          matchInboxRef(matching, recipientUid),
+          inboxData(expiredMatch, recipientUid, "expired", shortExpiry, now),
+        );
+      }
+    }
+    transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+    transaction.set(
+      summaryRef(stationId),
+      publicSummaryData(summarySnapshot.data() ?? {}, state.presences, nowMs),
     );
-    transaction.set(summary, summaryData(
-      summaryDataBefore,
-      presences,
-      nextPresenceIds,
-      expiresAtByPresence,
-      categoryIdsByPresence,
-      Math.max(0, ((summaryDataBefore.activeCount as number) ?? presenceIds.length) - 1),
-      nextCategoryCounts,
-      Date.now(),
-    ), {merge: true});
   });
   return {ok: true};
 });
@@ -708,137 +909,143 @@ export const requestStationMatch = onCall(async (request) => {
   const uid = authUid(request);
   const stationId = id(request.data?.stationId, "stationId");
   const presenceId = id(request.data?.presenceId, "presenceId");
-  const frequency = request.data?.frequency;
-  if (!["high", "medium", "low"].includes(frequency)) {
-    throw new HttpsError("invalid-argument", "matching 頻率不合法。");
-  }
   const matching = stationRef(stationId);
-  const summary = summaryRef(stationId);
   const now = admin.firestore.Timestamp.now();
-  const requesterLock = matching.doc(`lock_${ownerKey(uid)}`);
+  const nowMs = now.toMillis();
+  const requesterHash = ownerKey(uid);
   return db.runTransaction(async (transaction) => {
-    const [summarySnapshot, lockSnapshot, cooldownSnapshot] =
-      await transaction.getAll(
-        summary,
-        requesterLock,
-        matching.doc(`cooldown_${ownerKey(uid)}`),
-      );
-    const summaryDataBefore = summarySnapshot.data() ?? {};
-    const presences = summaryPresenceMap(summaryDataBefore.presences);
-    const requesterPresence = presences[presenceId] ?? {};
-    const presenceIds = summaryPresenceIds(summaryDataBefore.activePresenceIds);
-    const expiresAtByPresence = summaryExpiryMap(summaryDataBefore.presenceExpiresAt);
-    if (!summarySnapshot.exists ||
-        requesterPresence.ownerKey !== ownerKey(uid) ||
-        !presenceIds.includes(presenceId) ||
-        !expiresAtByPresence[presenceId] ||
-        expiresAtByPresence[presenceId].toMillis() <= now.toMillis()) {
+    const stateSnapshot = await transaction.get(stateRef(stationId));
+    const state = cleanMatchingState(stateSnapshot.data() ?? {}, nowMs);
+    const requester = state.presences[presenceId];
+    if (!requester || requester.ownerKey !== requesterHash || !isLive(requester, nowMs)) {
       throw new HttpsError("failed-precondition", "目前 presence 已失效。");
     }
-    const lock = lockSnapshot.data() ?? {};
-    if (lock.matchId && isLive(lock, now.toMillis())) {
-      return {status: "pending", matchId: lock.matchId};
+    if (requester.matchingEnabled !== true || requester.matchingAvailable !== true) {
+      return {status: "cooldown"};
     }
-    const cooldown = cooldownSnapshot.data() ?? {};
-    if (isLive(cooldown, now.toMillis())) return {status: "cooldown"};
-    if (frequency === "high" && requesterPresence.matchAttempted === true) {
+    const existingLock = state.locks[requesterHash];
+    const existingMatchId = typeof existingLock?.matchId === "string"
+      ? existingLock.matchId
+      : "";
+    const existingMatch = existingMatchId ? state.activeMatches[existingMatchId] : undefined;
+    if (existingMatch) return viewerMatchResult(existingMatch, uid);
+    const requesterFrequency = requester.matchingFrequency;
+    if (requesterFrequency === "high" && requester.matchAttempted === true) {
       return {status: "cooldown"};
     }
 
-    const requesterAnswers = answerMap(requesterPresence.answers);
-    const requestedIds = presenceIds
-      .filter((candidateId) => candidateId !== presenceId &&
-        expiresAtByPresence[candidateId] &&
-        expiresAtByPresence[candidateId].toMillis() > now.toMillis())
-      .slice(0, 5);
-    const candidatePresences = requestedIds.map((candidateId) =>
-      presences[candidateId] ?? {});
-    const candidateHashes = candidatePresences.map((data) => {
-      return typeof data.ownerKey === "string" ? data.ownerKey : "";
-    });
-    const candidateLockRefs = candidateHashes.map((hash) =>
-      matching.doc(`lock_${hash}`));
-    const candidateLockSnapshots = candidateLockRefs.length > 0
-      ? await transaction.getAll(...candidateLockRefs)
-      : [];
-    const viable: Array<{
-      presenceId: string;
-      data: JsonMap;
-      answers: Record<string, string>;
-      score: number;
-      reasonIds: string[];
-      sharedCategoryIds: string[];
-    }> = [];
-    for (let index = 0; index < requestedIds.length; index += 1) {
-      const candidateId = requestedIds[index];
-      const candidatePresence = candidatePresences[index];
-      const lockSnapshot = candidateLockSnapshots[index];
-      if (candidatePresence.recordType !== "presence") continue;
-      const candidateHash = typeof candidatePresence.ownerKey === "string" ? candidatePresence.ownerKey : "";
-      if (!candidateHash) continue;
-      if (lockSnapshot.exists && isLive(lockSnapshot.data() ?? {}, now.toMillis())) continue;
-      const candidateAnswers = answerMap(candidatePresence.answers);
-      const scored = scoreMatch(
-        stringList(requesterPresence.categoryIds, 12),
-        requesterAnswers,
-        stringList(candidatePresence.categoryIds, 12),
-        candidateAnswers,
+    const requesterAnswers = answerMap(requester.answers);
+    const requesterCategories = stringList(
+      requester.categoryIds,
+      maxInterestCategories,
+    );
+    const candidates = Object.entries(state.presences)
+      .filter(([candidateId, candidate]) => {
+        if (candidateId === presenceId || candidate.ownerKey === requesterHash) return false;
+        if (candidate.matchingEnabled !== true || candidate.matchingAvailable !== true) return false;
+        const hash = typeof candidate.ownerKey === "string" ? candidate.ownerKey : "";
+        return Boolean(hash) && !state.locks[hash] && !state.recentPairs[pairKey(requesterHash, hash)];
+      })
+      .map(([candidateId, candidate]) => {
+        const answers = answerMap(candidate.answers);
+        const scored = scoreMatch(
+          requesterCategories,
+          requesterAnswers,
+          stringList(candidate.categoryIds, maxInterestCategories),
+          answers,
+        );
+        return {
+          presenceId: candidateId,
+          presence: candidate,
+          answers,
+          ...scored,
+          requesterTopicPreviews: topicPreviewsForViewer(
+            scored.sharedCategoryIds,
+            requesterAnswers,
+            answers,
+          ),
+          recipientTopicPreviews: topicPreviewsForViewer(
+            scored.sharedCategoryIds,
+            answers,
+            requesterAnswers,
+          ),
+        };
+      })
+      .sort((left, right) => right.score - left.score)
+      .slice(0, 8);
+
+    requester.matchAttempted = true;
+    requester.lastMatchAttemptAt = now;
+    if (requesterFrequency !== "high") {
+      requester.matchingAvailable = false;
+      requester.cooldownUntil = admin.firestore.Timestamp.fromMillis(
+        nowMs + cooldownMs(requesterFrequency),
       );
-      viable.push({
-        presenceId: candidateId,
-        data: {
-          ownerKey: candidateHash,
-          ownerUid: candidatePresence.ownerUid,
-          categoryIds: stringList(candidatePresence.categoryIds, 12),
-        },
-        answers: candidateAnswers,
-        score: scored.score,
-        reasonIds: scored.reasonIds,
-        sharedCategoryIds: scored.sharedCategoryIds,
-      });
     }
-    transaction.update(summary, {
-      [`presences.${presenceId}.matchAttempted`]: true,
-    });
-    if (frequency !== "high") {
-      const cooldownMs = frequency === "low" ? lowCooldownMs : mediumCooldownMs;
-      transaction.set(matching.doc(`cooldown_${ownerKey(uid)}`), {
-        recordType: "match_cooldown",
-        cooldownUntil: admin.firestore.Timestamp.fromMillis(now.toMillis() + cooldownMs),
-      });
+    state.presences[presenceId] = requester;
+    if (candidates.length === 0) {
+      transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+      return {status: "none"};
     }
-    if (viable.length === 0) return {status: "none"};
-    viable.sort((left, right) => right.score - left.score);
-    const selected = viable[0];
-    const recipientUidHash = typeof selected.data.ownerKey === "string" ? selected.data.ownerKey : "";
-    const recipientUid = typeof selected.data.ownerUid === "string" ? selected.data.ownerUid : "";
-    if (!recipientUidHash) return {status: "none"};
-    if (!recipientUid) return {status: "none"};
-    const matchId = `match_${Date.now()}_${ownerKey(uid).slice(0, 12)}`;
-    const expiresAt = admin.firestore.Timestamp.fromMillis(now.toMillis() + matchTtlMs);
-    const recipientLock = matching.doc(`lock_${recipientUidHash}`);
-    const matchRef = matching.doc(matchId);
-    transaction.set(matchRef, {
+
+    const selected = weightedTopMatch(candidates);
+    const recipientHash = typeof selected.presence.ownerKey === "string"
+      ? selected.presence.ownerKey
+      : "";
+    const recipientUid = typeof selected.presence.ownerUid === "string"
+      ? selected.presence.ownerUid
+      : "";
+    if (!recipientHash || !recipientUid) {
+      transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+      return {status: "none"};
+    }
+    if (selected.presence.matchingFrequency !== "high") {
+      selected.presence.matchingAvailable = false;
+      selected.presence.lastMatchAttemptAt = now;
+      selected.presence.cooldownUntil = admin.firestore.Timestamp.fromMillis(
+        nowMs + cooldownMs(selected.presence.matchingFrequency),
+      );
+      state.presences[selected.presenceId] = selected.presence;
+    }
+
+    const matchId = `m_${nowMs}_${requesterHash.slice(0, 10)}`;
+    const expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + matchTtlMs);
+    const match: JsonMap = {
       recordType: "match",
       matchId,
-      requesterUidHash: ownerKey(uid),
-      recipientUidHash,
+      requesterUidHash: requesterHash,
+      recipientUidHash: recipientHash,
       requesterUid: uid,
       recipientUid,
-      participantHashes: [ownerKey(uid), recipientUidHash],
+      participantHashes: [requesterHash, recipientHash],
       requesterPresenceId: presenceId,
       recipientPresenceId: selected.presenceId,
       status: "pending",
-      requesterConsent: true,
+      requesterConsent: false,
       recipientConsent: false,
       reasonIds: selected.reasonIds,
       sharedCategoryIds: selected.sharedCategoryIds,
+      commonQuestionIds: selected.commonQuestionIds,
+      requesterTopicPreviews: selected.requesterTopicPreviews,
+      recipientTopicPreviews: selected.recipientTopicPreviews,
       expiresAt,
       createdAt: now,
-    });
-    transaction.set(requesterLock, {recordType: "match_lock", matchId, expiresAt});
-    transaction.set(recipientLock, {recordType: "match_lock", matchId, expiresAt});
-    return {status: "pending", matchId};
+    };
+    state.activeMatches[matchId] = match;
+    state.locks[requesterHash] = {matchId, expiresAt};
+    state.locks[recipientHash] = {matchId, expiresAt};
+    state.recentPairs[pairKey(requesterHash, recipientHash)] =
+      admin.firestore.Timestamp.fromMillis(nowMs + recentMatchWindowMs);
+    transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+    transaction.set(
+      matchInboxRef(matching, uid),
+      inboxData(match, uid, "pending", expiresAt, now),
+    );
+    transaction.set(
+      matchInboxRef(matching, recipientUid),
+      inboxData(match, recipientUid, "pending", expiresAt, now),
+    );
+    return viewerMatchResult(match, uid);
   });
 });
 
@@ -847,28 +1054,9 @@ export const getStationMatchStatus = onCall(async (request) => {
   const stationId = id(request.data?.stationId, "stationId");
   const matching = stationRef(stationId);
   const now = admin.firestore.Timestamp.now();
-  const matches = await matching.where("recordType", "==", "match")
-    .where("participantHashes", "array-contains", ownerKey(uid)).limit(5).get();
-  for (const match of matches.docs) {
-    const data = match.data() as JsonMap;
-    if (!isLive(data, now.toMillis())) continue;
-    const status = typeof data.status === "string" ? data.status : "none";
-    if (status === "pending" || status === "accepted") {
-      const cards = data.cardDataByHash && typeof data.cardDataByHash === "object"
-        ? data.cardDataByHash as JsonMap
-        : {};
-      const cardData = cards[ownerKey(uid)] && typeof cards[ownerKey(uid)] === "object"
-        ? cards[ownerKey(uid)] as JsonMap
-        : {};
-      return {
-        status,
-        matchId: match.id,
-        role: data.requesterUidHash === ownerKey(uid) ? "requester" : "recipient",
-        reasonIds: stringList(data.reasonIds, 3),
-        cardData,
-      };
-    }
-  }
+  const inboxSnapshot = await matchInboxRef(matching, uid).get();
+  const data = inboxSnapshot.data() ?? {};
+  if (inboxSnapshot.exists && isLive(data, now.toMillis())) return data;
   return {status: "none"};
 });
 
@@ -878,66 +1066,109 @@ export const respondToStationMatch = onCall(async (request) => {
   const matchId = id(request.data?.matchId, "matchId");
   const accept = request.data?.accept === true;
   const matching = stationRef(stationId);
-  const matchRef = matching.doc(matchId);
   const now = admin.firestore.Timestamp.now();
+  const nowMs = now.toMillis();
   return db.runTransaction(async (transaction) => {
-    const matchSnapshot = await transaction.get(matchRef);
-    const data = matchSnapshot.data() ?? {};
+    const stateSnapshot = await transaction.get(stateRef(stationId));
+    const state = cleanMatchingState(stateSnapshot.data() ?? {}, nowMs);
+    const match = state.activeMatches[matchId];
     const hash = ownerKey(uid);
-    const participantHashes = stringList(data.participantHashes, 2);
-    if (!matchSnapshot.exists || !participantHashes.includes(hash) || data.status !== "pending" || !isLive(data, now.toMillis())) {
+    const participantHashes = stringList(match?.participantHashes, 2);
+    const requesterUid = typeof match?.requesterUid === "string" ? match.requesterUid : "";
+    const recipientUid = typeof match?.recipientUid === "string" ? match.recipientUid : "";
+    if (!match || !participantHashes.includes(hash) || !requesterUid || !recipientUid ||
+        match.status !== "pending" || !isLive(match, nowMs)) {
       throw new HttpsError("failed-precondition", "邀請已失效。");
     }
-    const requesterConsent = data.requesterUidHash === hash ? accept : data.requesterConsent === true;
-    const recipientConsent = data.recipientUidHash === hash ? accept : data.recipientConsent === true;
+
+    match.requesterConsent = match.requesterUidHash === hash
+      ? accept
+      : match.requesterConsent === true;
+    match.recipientConsent = match.recipientUidHash === hash
+      ? accept
+      : match.recipientConsent === true;
+
     if (!accept) {
-      transaction.update(matchRef, {
-        status: "rejected",
-        requesterConsent,
-        recipientConsent,
-      });
-      transaction.delete(matching.doc(`lock_${data.requesterUidHash}`));
-      transaction.delete(matching.doc(`lock_${data.recipientUidHash}`));
+      const expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + matchTtlMs);
+      match.status = "rejected";
+      match.expiresAt = expiresAt;
+      state.activeMatches[matchId] = match;
+      delete state.locks[String(match.requesterUidHash ?? "")];
+      delete state.locks[String(match.recipientUidHash ?? "")];
+      transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+      transaction.set(
+        matchInboxRef(matching, requesterUid),
+        inboxData(match, requesterUid, "rejected", expiresAt, now),
+      );
+      transaction.set(
+        matchInboxRef(matching, recipientUid),
+        inboxData(match, recipientUid, "rejected", expiresAt, now),
+      );
       return {status: "rejected", matchId};
     }
-    if (!requesterConsent || !recipientConsent) {
-      transaction.update(matchRef, {status: "pending", requesterConsent, recipientConsent});
-      return {status: "pending", matchId};
+
+    if (match.requesterConsent !== true || match.recipientConsent !== true) {
+      state.activeMatches[matchId] = match;
+      const expiresAt = match.expiresAt as admin.firestore.Timestamp;
+      transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+      transaction.set(
+        matchInboxRef(matching, requesterUid),
+        inboxData(match, requesterUid, "pending", expiresAt, now),
+      );
+      transaction.set(
+        matchInboxRef(matching, recipientUid),
+        inboxData(match, recipientUid, "pending", expiresAt, now),
+      );
+      return viewerMatchResult(match, uid);
     }
 
-    const [summarySnapshot, requesterUser, recipientUser] = await transaction.getAll(
-      summaryRef(stationId),
-      db.collection("users").doc(data.requesterUid as string),
-      db.collection("users").doc(data.recipientUid as string),
+    const [requesterUser, recipientUser] = await transaction.getAll(
+      db.collection("users").doc(requesterUid),
+      db.collection("users").doc(recipientUid),
     );
-    const summaryData = summarySnapshot.data() ?? {};
-    const presences = summaryPresenceMap(summaryData.presences);
-    const requesterPresence = presences[data.requesterPresenceId as string];
-    const recipientPresence = presences[data.recipientPresenceId as string];
-    if (!requesterPresence || !recipientPresence ||
-        !isLive(requesterPresence, now.toMillis()) ||
-        !isLive(recipientPresence, now.toMillis())) {
-      throw new HttpsError("failed-precondition", "其中一方的站點 presence 已失效。");
-    }
-    const requesterCategories = stringList(requesterPresence.categoryIds, 12);
-    const recipientCategories = stringList(recipientPresence.categoryIds, 12);
-    const requesterData = requesterUser.data() ?? {};
-    const recipientData = recipientUser.data() ?? {};
-    const ownData = data.requesterUidHash === hash ? recipientData : requesterData;
-    const ownCategories = data.requesterUidHash === hash ? recipientCategories : requesterCategories;
-    const sharedCategoryIds = stringList(data.sharedCategoryIds, 5);
-    const card = publicCard(ownData, sharedCategoryIds.length > 0 ? sharedCategoryIds : ownCategories, stringList(data.reasonIds, 3));
-    transaction.update(matchRef, {
+    const sharedCategoryIds = stringList(
+      match.sharedCategoryIds,
+      maxInterestCategories,
+    );
+    const commonQuestionIds = stringList(match.commonQuestionIds, 3);
+    const reasonIds = stringList(match.reasonIds, 3);
+    const requesterTopicPreviews = matchTopicPreviews(match.requesterTopicPreviews);
+    const recipientTopicPreviews = matchTopicPreviews(match.recipientTopicPreviews);
+    const requesterCard = publicCard(
+      recipientUser.data() ?? {},
+      sharedCategoryIds,
+      reasonIds,
+      commonQuestionIds,
+      requesterTopicPreviews,
+    );
+    const recipientCard = publicCard(
+      requesterUser.data() ?? {},
+      sharedCategoryIds,
+      reasonIds,
+      commonQuestionIds,
+      recipientTopicPreviews,
+    );
+    const inboxExpiresAt = admin.firestore.Timestamp.fromMillis(nowMs + acceptedMatchTtlMs);
+    match.status = "accepted";
+    match.expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + matchTtlMs);
+    state.activeMatches[matchId] = match;
+    delete state.locks[String(match.requesterUidHash ?? "")];
+    delete state.locks[String(match.recipientUidHash ?? "")];
+    transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+    transaction.set(
+      matchInboxRef(matching, requesterUid),
+      inboxData(match, requesterUid, "accepted", inboxExpiresAt, now, requesterCard),
+    );
+    transaction.set(
+      matchInboxRef(matching, recipientUid),
+      inboxData(match, recipientUid, "accepted", inboxExpiresAt, now, recipientCard),
+    );
+    return {
       status: "accepted",
-      expiresAt: admin.firestore.Timestamp.fromMillis(now.toMillis() + acceptedMatchTtlMs),
-      cardDataByHash: {
-      [data.requesterUidHash as string]: publicCard(recipientData, sharedCategoryIds.length > 0 ? sharedCategoryIds : recipientCategories, stringList(data.reasonIds, 3)),
-      [data.recipientUidHash as string]: publicCard(requesterData, sharedCategoryIds.length > 0 ? sharedCategoryIds : requesterCategories, stringList(data.reasonIds, 3)),
-      },
-    });
-    transaction.delete(matching.doc(`lock_${data.requesterUidHash}`));
-    transaction.delete(matching.doc(`lock_${data.recipientUidHash}`));
-    return {status: "accepted", matchId, cardData: card, reasonIds: stringList(data.reasonIds, 3)};
+      matchId,
+      cardData: hash === match.requesterUidHash ? requesterCard : recipientCard,
+      reasonIds,
+    };
   });
 });
 
@@ -946,73 +1177,44 @@ export const voteStationTopic = onCall(async (request) => {
   const stationId = id(request.data?.stationId, "stationId");
   const topicId = id(request.data?.topicId, "topicId");
   const option = id(request.data?.option, "option");
-  const matching = stationRef(stationId);
-  const topicRef = matching.doc(`topic_${topicId}`);
-  const voteRef = matching.doc(`topic_vote_${topicId}_${ownerKey(uid)}`);
-  const summary = summaryRef(stationId);
-  const topicExpiresAt = admin.firestore.Timestamp.fromMillis(
-    Date.now() + 24 * 60 * 60 * 1000,
-  );
-  const voteResult = await db.runTransaction(async (transaction) => {
-    const [topicSnapshot, voteSnapshot, summarySnapshot] = await transaction.getAll(
-      topicRef,
-      voteRef,
-      summary,
+  const now = admin.firestore.Timestamp.now();
+  const nowMs = now.toMillis();
+  const result = await db.runTransaction(async (transaction) => {
+    const [stateSnapshot, summarySnapshot] = await transaction.getAll(
+      stateRef(stationId),
+      summaryRef(stationId),
     );
-    const summaryDataBefore = summarySnapshot.data() ?? {};
-    const activeTopicExpiresAt = summaryDataBefore.topicExpiresAt;
-    if (summaryDataBefore.topicId !== topicId ||
+    const state = cleanMatchingState(stateSnapshot.data() ?? {}, nowMs);
+    const summary = summarySnapshot.data() ?? {};
+    const activeTopicExpiresAt = summary.topicExpiresAt;
+    if (summary.topicId !== topicId ||
         !(activeTopicExpiresAt instanceof admin.firestore.Timestamp) ||
-        activeTopicExpiresAt.toMillis() <= Date.now()) {
+        activeTopicExpiresAt.toMillis() <= nowMs) {
       throw new HttpsError("failed-precondition", "站點話題已更新或已結束。");
     }
-    if (voteSnapshot.exists) {
-      const existingCounts = topicSnapshot.data()?.voteCounts;
-      return {
-        voteCounts: existingCounts && typeof existingCounts === "object"
-          ? existingCounts as Record<string, number>
-          : {},
-      };
-    }
-    const prompt = typeof summaryDataBefore.topicPrompt === "string"
-      ? summaryDataBefore.topicPrompt.slice(0, 200)
-      : "今日站點話題";
-    const options = stringList(summaryDataBefore.topicOptions, 3);
-    const categoryIds = stringList(summaryDataBefore.topicCategoryIds, 5);
+    const options = stringList(summary.topicOptions, 3);
     if (!options.includes(option)) {
       throw new HttpsError("invalid-argument", "投票選項不合法。");
     }
-    const previous = topicSnapshot.data() ?? {};
-    const counts = previous.voteCounts && typeof previous.voteCounts === "object"
-      ? {...previous.voteCounts as Record<string, number>}
-      : {};
-    counts[option] = (typeof counts[option] === "number" ? counts[option] : 0) + 1;
-    transaction.set(topicRef, {
-      recordType: "topic",
-      topicId,
-      prompt,
-      options,
-      categoryIds,
-      voteCounts: counts,
-      expiresAt: topicExpiresAt,
-    }, {merge: true});
-    transaction.set(summary, {
-      recordType: "summary",
-      topicId,
-      topicPrompt: prompt,
-      topicOptions: options,
-      topicCategoryIds: categoryIds,
+    if (state.topicId !== topicId) {
+      state.topicId = topicId;
+      state.topicVotes = {};
+    }
+    const hash = ownerKey(uid);
+    const counts = summaryCategoryCounts(summary.topicVoteCounts);
+    if (!state.topicVotes[hash]) {
+      state.topicVotes[hash] = option;
+      counts[option] = (counts[option] ?? 0) + 1;
+    }
+    const nextSummary = {
+      ...summary,
+      recordType: "public_summary",
       topicVoteCounts: counts,
-      topicExpiresAt,
-      updatedAt: admin.firestore.Timestamp.now(),
-    }, {merge: true});
-    transaction.create(voteRef, {
-      recordType: "topic_vote",
-      option,
-      createdAt: admin.firestore.Timestamp.now(),
-      expiresAt: topicExpiresAt,
-    });
-    return {voteCounts: counts};
+      updatedAt: now,
+    };
+    transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+    transaction.set(summaryRef(stationId), nextSummary);
+    return {voteCounts: counts, selectedOption: state.topicVotes[hash]};
   });
-  return {ok: true, voteCounts: voteResult.voteCounts};
+  return {ok: true, ...result};
 });

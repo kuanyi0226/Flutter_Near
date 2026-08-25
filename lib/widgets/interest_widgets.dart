@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 
 import '../materials/app_colors.dart';
@@ -281,8 +282,15 @@ class _StationTopicBannerState extends State<StationTopicBanner> {
       _hasVoted = widget.topic.hasVoted;
       _collapsed = widget.topic.hasVoted || widget.topic.selectedOption != null;
       _voteCounts = Map<String, int>.from(widget.topic.voteCounts);
-    } else if (!oldWidget.topic.hasVoted && widget.topic.hasVoted) {
-      _collapsed = true;
+    } else {
+      // 同一個站點話題的 snapshot 更新時也要同步其他玩家的票數；
+      // 自己的選項仍以本地狀態為準，避免公開摘要覆蓋已投票狀態。
+      _voteCounts = Map<String, int>.from(widget.topic.voteCounts);
+      if (!_hasVoted && widget.topic.hasVoted) {
+        _hasVoted = true;
+        _selected = widget.topic.selectedOption;
+        _collapsed = true;
+      }
     }
   }
 
@@ -494,19 +502,37 @@ class ResonanceCard extends StatefulWidget {
 class _ResonanceCardState extends State<ResonanceCard> {
   final GlobalKey _cardKey = GlobalKey();
   bool _saving = false;
+  bool _downloaded = false;
+  bool _hideCopyButton = false;
 
   Future<void> _saveImage() async {
     if (_saving) return;
-    setState(() => _saving = true);
+
+    setState(() {
+      _saving = true;
+      _hideCopyButton = true;
+    });
+
     try {
+      // 等待 Flutter 重新 render，
+      // 確保複製按鈕已經從卡片中隱藏
+      await WidgetsBinding.instance.endOfFrame;
+
       final boundary =
           _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+
       if (boundary == null) return;
+
       final image = await boundary.toImage(pixelRatio: 3);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+
       if (bytes == null) return;
+
       await Gal.putImageBytes(bytes.buffer.asUint8List());
+
       if (mounted) {
+        setState(() => _downloaded = true);
+
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(const SnackBar(content: Text('共鳴卡片已保存到相簿')));
@@ -518,17 +544,21 @@ class _ResonanceCardState extends State<ResonanceCard> {
         ).showSnackBar(SnackBar(content: Text('無法保存卡片：${error.type}')));
       }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _hideCopyButton = false;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final shared =
+    final sharedCategoryLabels =
         (widget.data['sharedCategoryIds'] is List
                 ? (widget.data['sharedCategoryIds'] as List).whereType<String>()
                 : const <String>[])
-            .take(3)
             .map(
               (id) => InterestBank.categories
                   .firstWhere(
@@ -537,14 +567,26 @@ class _ResonanceCardState extends State<ResonanceCard> {
                   )
                   .title,
             )
-            .join('・');
-    final reasons =
-        (widget.data['reasonIds'] is List
-                ? (widget.data['reasonIds'] as List).whereType<String>()
-                : const <String>[])
-            .take(3)
-            .map(_reasonLabel)
+            .toSet()
             .toList(growable: false);
+    final topicPreviews = <String>[];
+    final rawTopicPreviews = widget.data['topicPreviews'];
+    if (rawTopicPreviews is List) {
+      for (final rawPreview in rawTopicPreviews.take(3)) {
+        if (rawPreview is! Map) continue;
+        final preview = Map<String, dynamic>.from(rawPreview);
+        final question = InterestBank.questionById(
+          preview['questionId']?.toString() ?? '',
+        );
+        if (question == null) continue;
+        final option = question.options.firstWhere(
+          (item) => item.id == preview['optionId']?.toString(),
+          orElse: () => const InterestOption('', ''),
+        );
+        if (option.id.isEmpty) continue;
+        topicPreviews.add('${question.prompt}\n對方選擇「${option.label}」');
+      }
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -554,126 +596,373 @@ class _ResonanceCardState extends State<ResonanceCard> {
           child: Container(
             width: double.infinity,
             margin: const EdgeInsets.all(20),
-            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A2527),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xF21B315B),
+                  Color(0xF20A1533),
+                  Color(0xF2142448),
+                ],
+                stops: [0, .54, 1],
+              ),
               borderRadius: BorderRadius.circular(24),
               border: Border.all(
-                color: const Color(0xFF78BDB8).withOpacity(.75),
+                color: const Color(0xFF83CFFF).withOpacity(.88),
+                width: 1.2,
               ),
-              boxShadow: const [
+              boxShadow: [
                 BoxShadow(
-                  color: Colors.black38,
-                  blurRadius: 18,
-                  offset: Offset(0, 8),
+                  color: const Color(0xFF4C8DFF).withOpacity(.3),
+                  blurRadius: 26,
+                  spreadRadius: 1,
+                ),
+                const BoxShadow(
+                  color: Colors.black54,
+                  blurRadius: 22,
+                  offset: Offset(0, 10),
                 ),
               ],
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'NEAR / 共鳴紀錄',
-                  style: TextStyle(
-                    color: AppColors.primaryBlue,
-                    fontSize: 11,
-                    letterSpacing: 1.8,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: AppColors.backgroundDark,
-                      backgroundImage: widget.data['avatarUrl'] is String
-                          ? NetworkImage(widget.data['avatarUrl'] as String)
-                          : null,
-                      child: widget.data['avatarUrl'] is String
-                          ? null
-                          : const Icon(
-                              Icons.person_rounded,
-                              color: AppColors.bodyText,
-                            ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(23),
+              child: CustomPaint(
+                painter: const _ResonanceStarfieldPainter(),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
                         children: [
                           Text(
-                            widget.data['displayName']?.toString() ?? '過客',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.titleText,
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
+                            'NEAR / 興趣名片',
+                            style: TextStyle(
+                              color: Color(0xFFC5EAFF),
+                              fontSize: 11,
+                              letterSpacing: 1.8,
+                              fontWeight: FontWeight.w900,
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            '呼號 ${widget.data['callSign']?.toString() ?? '----'}',
-                            style: const TextStyle(color: AppColors.bodyText),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                const Text(
-                  '你們可能會聊得來的方向',
-                  style: TextStyle(color: AppColors.bodyText, fontSize: 12),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  shared.isEmpty ? '有一點相似，也保留一點未知' : shared,
-                  style: const TextStyle(
-                    color: AppColors.titleText,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (reasons.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  ...reasons.map(
-                    (reason) => Padding(
-                      padding: const EdgeInsets.only(bottom: 5),
-                      child: Text(
-                        '・$reason',
-                        style: const TextStyle(
-                          color: AppColors.bodyText,
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFBCDFFF).withOpacity(.08),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: const Color(0xFFB8E4FF).withOpacity(.2),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Color(0xFF73D7FF),
+                                    Color(0xFF867BFF),
+                                  ],
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(
+                                      0xFF5EAFFF,
+                                    ).withOpacity(.45),
+                                    blurRadius: 12,
+                                  ),
+                                ],
+                              ),
+                              child: CircleAvatar(
+                                radius: 30,
+                                backgroundColor: const Color(0xFF091229),
+                                backgroundImage:
+                                    widget.data['avatarUrl'] is String
+                                    ? NetworkImage(
+                                        widget.data['avatarUrl'] as String,
+                                      )
+                                    : null,
+                                child: widget.data['avatarUrl'] is String
+                                    ? null
+                                    : const Icon(
+                                        Icons.person_rounded,
+                                        color: Color(0xFFD6ECFF),
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.data['displayName']?.toString() ??
+                                        '過客',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFFF5FAFF),
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: .2,
+                                      shadows: [
+                                        Shadow(
+                                          color: Color(0x995EAFFF),
+                                          blurRadius: 10,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Text(
+                                        '呼號 ${widget.data['callSign']?.toString() ?? '----'}',
+                                        style: const TextStyle(
+                                          color: Color(0xFFBED7EC),
+                                          fontSize: 14,
+                                          letterSpacing: 1,
+                                        ),
+                                      ),
+                                      if (!_hideCopyButton)
+                                        IconButton(
+                                          onPressed: () async {
+                                            final displayName =
+                                                widget.data['displayName']
+                                                    ?.toString() ??
+                                                '過客';
+                                            final callSign =
+                                                widget.data['callSign']
+                                                    ?.toString() ??
+                                                '----';
+
+                                            await Clipboard.setData(
+                                              ClipboardData(
+                                                text: '$displayName #$callSign',
+                                              ),
+                                            );
+
+                                            if (!mounted) return;
+
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text('已複製對方暱稱與呼號'),
+                                                duration: Duration(seconds: 1),
+                                              ),
+                                            );
+                                          },
+                                          icon: const Icon(Icons.copy_rounded),
+                                          iconSize: 18,
+                                          color: AppColors.primaryBlue,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 24,
+                                            minHeight: 24,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      const Text(
+                        '你們可能會聊得來的方向',
+                        style: TextStyle(
+                          color: Color(0xFFC1D5E8),
                           fontSize: 12,
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 7),
+                      if (sharedCategoryLabels.isEmpty)
+                        const Text(
+                          '有一點相似，也保留一點未知',
+                          style: TextStyle(
+                            color: AppColors.titleText,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        )
+                      else
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: sharedCategoryLabels
+                              .map(
+                                (label) => Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF23383A),
+                                    borderRadius: BorderRadius.circular(9),
+                                    border: Border.all(
+                                      color: const Color(
+                                        0xFF78BDB8,
+                                      ).withOpacity(.8),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    label,
+                                    style: const TextStyle(
+                                      color: AppColors.titleText,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(growable: false),
+                        ),
+                      if (topicPreviews.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        const Text(
+                          '對方回答過的話題',
+                          style: TextStyle(
+                            color: AppColors.bodyText,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ...topicPreviews.map(
+                          (topic) => Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              '・$topic',
+                              style: const TextStyle(
+                                color: AppColors.titleText,
+                                fontSize: 12,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
           ),
         ),
         OutlinedButton.icon(
           onPressed: _saving ? null : _saveImage,
           icon: const Icon(Icons.download_rounded, size: 18),
-          label: Text(_saving ? '保存中…' : '下載共鳴卡片'),
+          label: Text(
+            _saving
+                ? '保存中…'
+                : _downloaded
+                ? '再次下載對方興趣名片'
+                : '下載對方興趣名片',
+          ),
         ),
       ],
     );
   }
+}
 
-  String _reasonLabel(String reasonId) {
-    switch (reasonId) {
-      case 'shared_category':
-        return '你們有共同興趣，可以從熟悉的話題開始。';
-      case 'same_answer':
-        return '你們在一個二選一問題上選了相同答案。';
-      case 'opposite_answer':
-        return '你們有不同答案，剛好可以交換各自的理由。';
-      default:
-        return '系統找到了一個適合開口的話題。';
+class _ResonanceStarfieldPainter extends CustomPainter {
+  const _ResonanceStarfieldPainter();
+
+  static const List<Offset> _stars = [
+    Offset(.06, .08),
+    Offset(.14, .19),
+    Offset(.22, .06),
+    Offset(.31, .14),
+    Offset(.43, .07),
+    Offset(.53, .18),
+    Offset(.62, .08),
+    Offset(.73, .15),
+    Offset(.84, .06),
+    Offset(.94, .19),
+    Offset(.09, .31),
+    Offset(.19, .38),
+    Offset(.29, .27),
+    Offset(.38, .35),
+    Offset(.48, .29),
+    Offset(.59, .39),
+    Offset(.69, .27),
+    Offset(.79, .37),
+    Offset(.9, .3),
+    Offset(.97, .43),
+    Offset(.04, .52),
+    Offset(.16, .6),
+    Offset(.25, .48),
+    Offset(.35, .58),
+    Offset(.45, .49),
+    Offset(.56, .61),
+    Offset(.66, .51),
+    Offset(.76, .59),
+    Offset(.87, .5),
+    Offset(.94, .64),
+    Offset(.08, .72),
+    Offset(.18, .83),
+    Offset(.3, .7),
+    Offset(.4, .82),
+    Offset(.5, .72),
+    Offset(.61, .86),
+    Offset(.71, .75),
+    Offset(.82, .84),
+    Offset(.91, .73),
+    Offset(.97, .9),
+    Offset(.12, .94),
+    Offset(.26, .9),
+    Offset(.47, .94),
+    Offset(.68, .93),
+    Offset(.86, .96),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final glowPaint = Paint()
+      ..shader =
+          const RadialGradient(
+            colors: [Color(0x4D63AFFF), Color(0x0063AFFF)],
+          ).createShader(
+            Rect.fromCircle(
+              center: Offset(size.width * .83, size.height * .12),
+              radius: size.width * .43,
+            ),
+          );
+    canvas.drawRect(Offset.zero & size, glowPaint);
+
+    for (var index = 0; index < _stars.length; index++) {
+      final point = _stars[index];
+      final radius = index % 9 == 0
+          ? 1.35
+          : index % 4 == 0
+          ? .9
+          : .55;
+      final opacity = index % 3 == 0 ? .72 : .42;
+      canvas.drawCircle(
+        Offset(point.dx * size.width, point.dy * size.height),
+        radius,
+        Paint()..color = Colors.white.withOpacity(opacity),
+      );
     }
+
+    final linePaint = Paint()
+      ..color = const Color(0xFF8BCBFF).withOpacity(.12)
+      ..strokeWidth = .7;
+    canvas.drawLine(
+      Offset(size.width * .08, size.height * .235),
+      Offset(size.width * .92, size.height * .235),
+      linePaint,
+    );
   }
+
+  @override
+  bool shouldRepaint(covariant _ResonanceStarfieldPainter oldDelegate) => false;
 }
