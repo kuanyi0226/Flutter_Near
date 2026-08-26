@@ -16,6 +16,7 @@ class ChatMessage {
   final DateTime sentTime;
   final String? senderTitle;
   final String? senderAvatar;
+  final String? senderBadge;
 
   /// Guardian blessing fields. Null for normal chat messages.
   final String? guardianId;
@@ -42,6 +43,7 @@ class ChatMessage {
     required this.sentTime,
     this.senderTitle,
     this.senderAvatar,
+    this.senderBadge,
     this.guardianId,
     this.tokenItemId,
     this.blessingText,
@@ -107,6 +109,7 @@ class ChatMessage {
       sentTime: sentTime,
       senderTitle: json['senderTitle'] as String?,
       senderAvatar: json['senderAvatar'] as String?,
+      senderBadge: json['senderBadge'] as String?,
       guardianId: json['guardianId'] as String?,
       tokenItemId: json['tokenItemId'] as String?,
       blessingText: json['blessingText'] as String?,
@@ -129,6 +132,7 @@ class ChatMessage {
       'sentTime': Timestamp.fromDate(sentTime),
       'senderTitle': senderTitle,
       'senderAvatar': senderAvatar,
+      'senderBadge': senderBadge,
       if (guardianId != null) 'guardianId': guardianId,
       if (tokenItemId != null) 'tokenItemId': tokenItemId,
       if (blessingText != null) 'blessingText': blessingText,

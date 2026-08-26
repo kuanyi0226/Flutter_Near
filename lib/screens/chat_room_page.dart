@@ -14,6 +14,7 @@ import '../classes/chat_message.dart';
 import '../classes/artifact.dart';
 import '../services/achievement_service.dart';
 import '../services/avatar_cache_manager.dart';
+import '../services/badge_service.dart';
 import '../services/station/chatroom_service.dart';
 import '../services/station/radio_service.dart';
 import '../services/location_service.dart';
@@ -771,6 +772,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   bool _isStationTopicAnnouncement(ChatMessage message) {
     return message.senderId == 'system_mascot' &&
         message.senderTitle == '站點燈塔' &&
+        message.senderImgUrl ==
+            'https://firebasestorage.googleapis.com/v0/b/near-6dcb3.firebasestorage.app/o/resources%2Fmascot.png?alt=media&token=0fa7238f-53c9-42da-a1ec-ee05ada99182' &&
         message.text.startsWith('大家來聊聊這個話題吧！');
   }
 
@@ -786,6 +789,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _chatUserData['inventory'] as Map? ?? const <String, dynamic>{},
     );
     _chatInventory = inventory;
+    if (mounted) setState(() {});
     return inventory;
   }
 
@@ -1051,6 +1055,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       await _getChatInventoryOnce();
       final currentTitle = _selectedTitle(_chatUserData);
       final currentAvatar = _selectedAvatar(_chatUserData);
+      final currentBadge = _selectedBadge(_chatUserData);
 
       await _chatroomService.createMessage(
         senderId: user.uid,
@@ -1059,6 +1064,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         senderImgUrl: user.imgUrl,
         senderTitle: currentTitle,
         senderAvatar: currentAvatar,
+        senderBadge: currentBadge,
       );
 
       AchievementService.trackProgress(achievementId: 'chat_count', count: 1);
@@ -1251,6 +1257,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         senderImgUrl: user.imgUrl,
         senderTitle: _selectedTitle(_chatUserData),
         senderAvatar: _selectedAvatar(_chatUserData),
+        senderBadge: _selectedBadge(_chatUserData),
         collectableKey: inventoryKey,
         artifact: artifact,
       );
@@ -1275,6 +1282,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         senderImgUrl: user.imgUrl,
         senderTitle: _selectedTitle(_chatUserData),
         senderAvatar: _selectedAvatar(_chatUserData),
+        senderBadge: _selectedBadge(_chatUserData),
         collectableKey: inventoryKey,
       );
       final current = (_chatInventory[inventoryKey] as num?)?.toInt() ?? 0;
@@ -1316,6 +1324,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     return null;
   }
 
+  String? _selectedBadge(Map<String, dynamic>? data) {
+    return BadgeService.selectedBadgeId(data);
+  }
+
   Future<void> _sendGuardianBlessing(_BlessingSelection selection) async {
     if (_isSending) return;
     final user = AppData.stationUser;
@@ -1331,6 +1343,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         senderImgUrl: user.imgUrl,
         senderTitle: _selectedTitle(_chatUserData),
         senderAvatar: _selectedAvatar(_chatUserData),
+        senderBadge: _selectedBadge(_chatUserData),
         guardianId: selection.guardian.id,
         tokenItemId: selection.token.id,
         blessingText: selection.blessingText,
@@ -2174,7 +2187,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       case StationViewMode.law:
         return StationLawWidget(stationId: widget.station.id);
       case StationViewMode.infoCenter:
-        return InfoCenterWidget(stationId: widget.station.id);
+        return InfoCenterWidget(
+          stationId: widget.station.id,
+          senderTitle: _selectedTitle(_chatUserData),
+          senderAvatar: _selectedAvatar(_chatUserData),
+          senderBadge: _selectedBadge(_chatUserData),
+        );
       case StationViewMode.chat:
       default:
         return StreamBuilder<ChatRoomFeastStatus?>(
@@ -2366,6 +2384,231 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
+  Widget _buildMessageFrame({
+    required ChatMessage message,
+    required bool isMe,
+    required String timeString,
+    required Widget bubble,
+  }) {
+    if (isMe) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Align(alignment: Alignment.centerRight, child: bubble),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, right: 8),
+              child: Text(
+                timeString,
+                style: const TextStyle(fontSize: 10, color: AppColors.bodyText),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: _buildSenderAvatar(message),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildSenderHeader(message),
+                Align(alignment: Alignment.centerLeft, child: bubble),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 6),
+                  child: Text(
+                    timeString,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: AppColors.bodyText,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSenderHeader(ChatMessage message) {
+    final badgeId = BadgeService.badgeIdFromValue(message.senderBadge);
+    final identity = ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * .68,
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 3,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * .34,
+            ),
+            child: Text(
+              message.senderName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.titleText,
+              ),
+            ),
+          ),
+          if (message.senderTitle != null && message.senderTitle!.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.primaryBlue.withOpacity(.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: AppColors.primaryBlue.withOpacity(.45),
+                ),
+              ),
+              child: Text(
+                message.senderTitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.primaryBlue,
+                ),
+              ),
+            ),
+          if (badgeId != null) _buildSenderBadge(badgeId),
+        ],
+      ),
+    );
+    return Padding(padding: const EdgeInsets.only(bottom: 6), child: identity);
+  }
+
+  Widget _buildSenderAvatar(ChatMessage message) {
+    return GestureDetector(
+      onTap: message.senderAvatar == null || message.senderAvatar!.isEmpty
+          ? null
+          : () => _summonAvatar(message.senderAvatar!),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: AppColors.primaryBlue.withOpacity(.2),
+              shape: BoxShape.circle,
+            ),
+            child: ClipOval(
+              child:
+                  message.senderImgUrl != null &&
+                      message.senderImgUrl!.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: message.senderImgUrl!,
+                      cacheManager: NearAvatarCacheManager.instance,
+                      fit: BoxFit.cover,
+                      width: 36,
+                      height: 36,
+                      fadeInDuration: const Duration(milliseconds: 150),
+                      placeholder: (_, _) => const Center(
+                        child: SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            color: AppColors.primaryBlue,
+                            strokeWidth: 1.5,
+                          ),
+                        ),
+                      ),
+                      errorWidget: (_, _, _) => const Icon(
+                        Icons.person,
+                        size: 22,
+                        color: AppColors.primaryBlue,
+                      ),
+                    )
+                  : const Icon(
+                      Icons.person,
+                      size: 22,
+                      color: AppColors.primaryBlue,
+                    ),
+            ),
+          ),
+          if (message.senderAvatar != null && message.senderAvatar!.isNotEmpty)
+            Positioned(
+              bottom: -2,
+              left: -2,
+              child: Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF161816),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: AvatarDictionary.get(
+                      message.senderAvatar!,
+                    ).color.withOpacity(.8),
+                    width: .5,
+                  ),
+                ),
+                child: Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 10,
+                  color: AvatarDictionary.get(message.senderAvatar!).color,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSenderBadge(String badgeId) {
+    return SizedBox(
+      width: 30,
+      height: 30,
+      child: FutureBuilder<String?>(
+        future: BadgeService.imageUrl(badgeId),
+        builder: (context, snapshot) {
+          final imageUrl = snapshot.data;
+          if (imageUrl == null || imageUrl.isEmpty) {
+            return const Icon(
+              Icons.military_tech_rounded,
+              color: Color(0xFFE5C477),
+              size: 27,
+            );
+          }
+          return CachedNetworkImage(
+            imageUrl: imageUrl,
+            cacheManager: BadgeImageCacheManager.instance,
+            fit: BoxFit.contain,
+            placeholder: (_, _) => const Icon(
+              Icons.military_tech_rounded,
+              color: Color(0xFFE5C477),
+              size: 27,
+            ),
+            errorWidget: (_, _, _) => const Icon(
+              Icons.military_tech_rounded,
+              color: Color(0xFFE5C477),
+              size: 27,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildMessageBubble(
     ChatMessage message, {
     ChatRoomFeastStatus? activeFeast,
@@ -2374,8 +2617,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final timeString =
         '${message.sentTime.hour.toString().padLeft(2, '0')}:${message.sentTime.minute.toString().padLeft(2, '0')}';
 
-    // 守護神祝福仍是聊天室訊息，只替換泡泡內容；
-    // 對齊、名字、頭像與時間都沿用一般訊息規則。
+    // 各種特殊訊息只提供自己的泡泡內容，外層排列統一由共用框架處理。
     if (message.isGuardianBlessing) {
       return _buildGuardianBlessingMessage(
         message,
@@ -2399,232 +2641,54 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       );
     }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: isMe
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.start,
-        children: [
-          if (!isMe)
-            Padding(
-              padding: const EdgeInsets.only(left: 12.0, bottom: 4.0),
-              // 🌟 將名稱與稱號包裝在一起
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message.senderName,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.bodyText, // 💡 改用內文灰色
-                    ),
-                  ),
-                  // 🌟 如果使用者有稱號，則顯示標籤
-                  if (message.senderTitle != null &&
-                      message.senderTitle!.isNotEmpty)
-                    Container(
-                      margin: const EdgeInsets.only(top: 2),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryBlue.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: AppColors.primaryBlue.withOpacity(0.5),
-                        ),
-                      ),
-                      child: Text(
-                        message.senderTitle!,
-                        style: const TextStyle(
-                          fontSize: 9, // 稍微縮小字體以配合聊天室比例
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primaryBlue,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-
-          Row(
-            mainAxisAlignment: isMe
-                ? MainAxisAlignment.end
-                : MainAxisAlignment.start,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (!isMe) ...[
-                // 🌟 加入手勢偵測
-                GestureDetector(
-                  onTap: () {
-                    if (message.senderAvatar != null &&
-                        message.senderAvatar!.isNotEmpty) {
-                      _summonAvatar(message.senderAvatar!);
-                    }
-                  },
-                  // 🌟 使用 Stack 來疊加小神靈 Icon
-                  child: Stack(
-                    clipBehavior: Clip.none, // 允許小徽章稍微突出邊界，更有立體感
-                    children: [
-                      // 1. 原本的圓形大頭貼
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryBlue.withOpacity(0.2),
-                          shape: BoxShape.circle,
-                        ),
-                        child: ClipOval(
-                          child:
-                              message.senderImgUrl != null &&
-                                  message.senderImgUrl!.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: message.senderImgUrl!,
-                                  cacheManager: NearAvatarCacheManager.instance,
-                                  fit: BoxFit.cover,
-                                  width: 32,
-                                  height: 32,
-                                  fadeInDuration: const Duration(
-                                    milliseconds: 150,
-                                  ),
-                                  placeholder: (_, __) => const Center(
-                                    child: SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: CircularProgressIndicator(
-                                        color: AppColors.primaryBlue,
-                                        strokeWidth: 1.5,
-                                      ),
-                                    ),
-                                  ),
-                                  errorWidget: (_, __, ___) => const Icon(
-                                    Icons.person,
-                                    size: 20,
-                                    color: AppColors.primaryBlue,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.person,
-                                  size: 20,
-                                  color: AppColors.primaryBlue,
-                                ),
-                        ),
-                      ),
-
-                      // 2. 判斷是否有英靈，有的話在左下角加上小神靈 icon
-                      if (message.senderAvatar != null &&
-                          message.senderAvatar!.isNotEmpty)
-                        Positioned(
-                          bottom: -2,
-                          left: -2,
-                          child: Container(
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF161816), // 給一個深色底色，讓圖示跳出來
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                // 讀取英靈字典中的專屬顏色作為邊框與圖示顏色
-                                color: AvatarDictionary.get(
-                                  message.senderAvatar!,
-                                ).color.withOpacity(0.8),
-                                width: 0.5,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AvatarDictionary.get(
-                                    message.senderAvatar!,
-                                  ).color.withOpacity(0.5),
-                                  blurRadius: 4,
-                                ),
-                              ],
-                            ),
-                            child: Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 10,
-                              color: AvatarDictionary.get(
-                                message.senderAvatar!,
-                              ).color,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              GestureDetector(
-                onLongPress: () {
-                  HapticFeedback.heavyImpact();
-                  _showMessageMenu(message, isMe);
-                },
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.of(context).size.width * 0.7,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isMe
-                        ? AppColors
-                              .primaryBlue // 💡 發送者泡泡：科技藍
-                        : AppColors.otherChatBubble, // 💡 其他人泡泡：柔和暗灰藍
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(16.0),
-                      topRight: const Radius.circular(16.0),
-                      bottomLeft: Radius.circular(isMe ? 16.0 : 4.0),
-                      bottomRight: Radius.circular(isMe ? 4.0 : 16.0),
-                    ),
-                    boxShadow: _hasMascotBuff
-                        ? [
-                            BoxShadow(
-                              color: Colors.purpleAccent.withOpacity(0.8),
-                              blurRadius: 10,
-                              offset: Offset.zero,
-                              spreadRadius: 1,
-                            ),
-                            BoxShadow(
-                              color: Colors.cyanAccent.withOpacity(0.6),
-                              blurRadius: 16,
-                              offset: Offset.zero,
-                              spreadRadius: 2,
-                            ),
-                          ]
-                        : [],
-                  ),
-                  child: Text(
-                    message.text,
-                    style: TextStyle(
-                      color: isMe
-                          ? Colors.white
-                          : AppColors.titleText, // 💡 文字對比優雅
-                      fontSize: 15,
-                      height: 1.3,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: GestureDetector(
+        onLongPress: () {
+          HapticFeedback.heavyImpact();
+          _showMessageMenu(message, isMe);
+        },
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.7,
           ),
-
-          Padding(
-            padding: EdgeInsets.only(
-              top: 4,
-              left: isMe ? 0 : 40,
-              right: isMe ? 8 : 0,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(isMe ? 16.0 : 4.0),
+              topRight: Radius.circular(isMe ? 4.0 : 16.0),
+              bottomLeft: const Radius.circular(16.0),
+              bottomRight: const Radius.circular(16.0),
             ),
-            child: Text(
-              timeString,
-              style: const TextStyle(
-                fontSize: 10,
-                color: AppColors.bodyText,
-              ), // 💡 採用內文灰
+            boxShadow: _hasMascotBuff
+                ? [
+                    BoxShadow(
+                      color: Colors.purpleAccent.withOpacity(0.8),
+                      blurRadius: 10,
+                      offset: Offset.zero,
+                      spreadRadius: 1,
+                    ),
+                    BoxShadow(
+                      color: Colors.cyanAccent.withOpacity(0.6),
+                      blurRadius: 16,
+                      offset: Offset.zero,
+                      spreadRadius: 2,
+                    ),
+                  ]
+                : [],
+          ),
+          child: Text(
+            message.text,
+            style: TextStyle(
+              color: isMe ? Colors.white : AppColors.titleText,
+              fontSize: 15,
+              height: 1.3,
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -2653,111 +2717,88 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final key = message.collectableKey ?? '';
     final artifact = _artifactFromMessage(message);
     final imagePath = CollectableCatalog.imagePathForKey(key);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: isMe
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.start,
-        children: [
-          if (!isMe) _buildSenderLabel(message),
-          Row(
-            mainAxisAlignment: isMe
-                ? MainAxisAlignment.end
-                : MainAxisAlignment.start,
-            children: [
-              Container(
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.sizeOf(context).width * .78,
-                ),
-                padding: const EdgeInsets.fromLTRB(10, 10, 5, 10),
-                decoration: BoxDecoration(
-                  color: isMe
-                      ? AppColors.primaryBlue
-                      : AppColors.otherChatBubble,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0x665DCBC5)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        color: AppColors.backgroundDark.withOpacity(.55),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: imagePath.isEmpty
-                          ? Icon(
-                              CollectableCatalog.iconForKey(key),
-                              color: AppColors.primaryBlue,
-                            )
-                          : Image.asset(
-                              imagePath,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => Icon(
-                                CollectableCatalog.iconForKey(key),
-                                color: AppColors.primaryBlue,
-                              ),
-                            ),
-                    ),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            message.text,
-                            style: TextStyle(
-                              color: isMe ? Colors.white : AppColors.titleText,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          if (artifact != null) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              artifact.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: isMe
-                                    ? Colors.white70
-                                    : AppColors.bodyText,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ],
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * .78,
+        ),
+        padding: const EdgeInsets.fromLTRB(10, 10, 5, 10),
+        decoration: BoxDecoration(
+          color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(isMe ? 18 : 4),
+            topRight: Radius.circular(isMe ? 4 : 18),
+            bottomLeft: const Radius.circular(18),
+            bottomRight: const Radius.circular(18),
+          ),
+          border: Border.all(color: const Color(0x665DCBC5)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: AppColors.backgroundDark.withOpacity(.55),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: imagePath.isEmpty
+                  ? Icon(
+                      CollectableCatalog.iconForKey(key),
+                      color: AppColors.primaryBlue,
+                    )
+                  : Image.asset(
+                      imagePath,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => Icon(
+                        CollectableCatalog.iconForKey(key),
+                        color: AppColors.primaryBlue,
                       ),
                     ),
-                    IconButton(
-                      tooltip: '收藏品資訊',
-                      onPressed: () => _openCollectableInfo(message),
-                      icon: Icon(
-                        Icons.info_outline_rounded,
-                        color: isMe ? Colors.white : AppColors.primaryBlue,
-                        size: 20,
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message.text,
+                    style: TextStyle(
+                      color: isMe ? Colors.white : AppColors.titleText,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  if (artifact != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      artifact.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isMe ? Colors.white70 : AppColors.bodyText,
+                        fontSize: 12,
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
-            ],
-          ),
-          Padding(
-            padding: EdgeInsets.only(
-              top: 4,
-              right: isMe ? 8 : 0,
-              left: isMe ? 0 : 12,
             ),
-            child: Text(
-              timeString,
-              style: const TextStyle(fontSize: 10, color: AppColors.bodyText),
+            IconButton(
+              tooltip: '收藏品資訊',
+              onPressed: () => _openCollectableInfo(message),
+              icon: Icon(
+                Icons.info_outline_rounded,
+                color: isMe ? Colors.white : AppColors.primaryBlue,
+                size: 20,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2779,144 +2820,126 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         ? activeFeast!.isCheeredBy(uid) ||
               _cheeringFeastIds.contains(message.messageId)
         : true;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: isMe
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.start,
-        children: [
-          if (!isMe) _buildSenderLabel(message),
-          Container(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.sizeOf(context).width * .82,
-            ),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [color.withOpacity(.82), color.withOpacity(.46)],
-              ),
-              borderRadius: BorderRadius.circular(19),
-              border: Border.all(color: color.withOpacity(.9)),
-              boxShadow: [
-                BoxShadow(color: color.withOpacity(.24), blurRadius: 12),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * .82,
+        ),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [color.withOpacity(.82), color.withOpacity(.46)],
+          ),
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(isMe ? 19 : 4),
+            topRight: Radius.circular(isMe ? 4 : 19),
+            bottomLeft: const Radius.circular(19),
+            bottomRight: const Radius.circular(19),
+          ),
+          border: Border.all(color: color.withOpacity(.9)),
+          boxShadow: [BoxShadow(color: color.withOpacity(.24), blurRadius: 12)],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 60,
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.black26,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Image.asset(
-                        CollectableCatalog.brewImagePath,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => const Icon(
-                          Icons.wine_bar_rounded,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            message.text,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          if (artifact != null)
-                            Text(
-                              artifact.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => _openCollectableInfo(message),
-                      tooltip: '佳釀資訊',
-                      icon: const Icon(
-                        Icons.info_outline_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
+                Container(
+                  width: 48,
+                  height: 60,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.black26,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Image.asset(
+                    CollectableCatalog.brewImagePath,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.wine_bar_rounded, color: Colors.white),
+                  ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.celebration_rounded,
-                      color: Colors.white.withOpacity(.85),
-                      size: 18,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      '歡愉度 $cheerCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (isActive)
-                      FilledButton.icon(
-                        onPressed: cheered ? null : () => _cheerFeast(message),
-                        icon: Icon(
-                          cheered
-                              ? Icons.check_rounded
-                              : Icons.local_bar_rounded,
-                          size: 17,
-                        ),
-                        label: Text(cheered ? '已乾杯' : '乾杯'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: color,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      )
-                    else
-                      const Text(
-                        '宴會已結束',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontWeight: FontWeight.w700,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        message.text,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
-                  ],
+                      if (artifact != null)
+                        Text(
+                          artifact.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => _openCollectableInfo(message),
+                  tooltip: '佳釀資訊',
+                  icon: const Icon(
+                    Icons.info_outline_rounded,
+                    color: Colors.white,
+                  ),
                 ),
               ],
             ),
-          ),
-          Padding(
-            padding: EdgeInsets.only(
-              top: 4,
-              right: isMe ? 8 : 0,
-              left: isMe ? 0 : 12,
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(
+                  Icons.celebration_rounded,
+                  color: Colors.white.withOpacity(.85),
+                  size: 18,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  '歡愉度 $cheerCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const Spacer(),
+                if (isActive)
+                  FilledButton.icon(
+                    onPressed: cheered ? null : () => _cheerFeast(message),
+                    icon: Icon(
+                      cheered ? Icons.check_rounded : Icons.local_bar_rounded,
+                      size: 17,
+                    ),
+                    label: Text(cheered ? '已乾杯' : '乾杯'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: color,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                else
+                  const Text(
+                    '宴會已結束',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+              ],
             ),
-            child: Text(
-              timeString,
-              style: const TextStyle(fontSize: 10, color: AppColors.bodyText),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2939,16 +2962,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     } finally {
       if (mounted) setState(() => _cheeringFeastIds.remove(messageId));
     }
-  }
-
-  Widget _buildSenderLabel(ChatMessage message) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 12, bottom: 4),
-      child: Text(
-        message.senderName,
-        style: const TextStyle(fontSize: 12, color: AppColors.bodyText),
-      ),
-    );
   }
 
   Widget _buildGuardianBlessingMessage(
@@ -2974,343 +2987,189 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
     final revealText = isMe || claimed;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: isMe
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.start,
-        children: [
-          // 與一般訊息一致：別人的祝福顯示暱稱與稱號。
-          if (!isMe)
-            Padding(
-              padding: const EdgeInsets.only(left: 12, bottom: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message.senderName,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.bodyText,
-                    ),
-                  ),
-                  if (message.senderTitle != null &&
-                      message.senderTitle!.isNotEmpty)
-                    Container(
-                      margin: const EdgeInsets.only(top: 2),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryBlue.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: AppColors.primaryBlue.withOpacity(0.5),
-                        ),
-                      ),
-                      child: Text(
-                        message.senderTitle!,
-                        style: const TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primaryBlue,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: GestureDetector(
+        onLongPress: () {
+          HapticFeedback.heavyImpact();
+          _showMessageMenu(message, isMe);
+        },
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * .72,
+          ),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(isMe ? 18 : 4),
+              topRight: Radius.circular(isMe ? 4 : 18),
+              bottomLeft: const Radius.circular(18),
+              bottomRight: const Radius.circular(18),
             ),
-          Row(
-            mainAxisAlignment: isMe
-                ? MainAxisAlignment.end
-                : MainAxisAlignment.start,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              // 與一般訊息一致：別人的祝福顯示頭像。
-              if (!isMe) ...[
-                GestureDetector(
-                  onTap: () {
-                    if (message.senderAvatar != null &&
-                        message.senderAvatar!.isNotEmpty) {
-                      _summonAvatar(message.senderAvatar!);
-                    }
-                  },
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryBlue.withOpacity(.2),
-                          shape: BoxShape.circle,
-                        ),
-                        child: ClipOval(
-                          child:
-                              message.senderImgUrl != null &&
-                                  message.senderImgUrl!.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: message.senderImgUrl!,
-                                  cacheManager: NearAvatarCacheManager.instance,
-                                  fit: BoxFit.cover,
-                                  width: 32,
-                                  height: 32,
-                                  fadeInDuration: const Duration(
-                                    milliseconds: 150,
-                                  ),
-                                  placeholder: (_, __) => const Center(
-                                    child: SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: CircularProgressIndicator(
-                                        color: AppColors.primaryBlue,
-                                        strokeWidth: 1.5,
-                                      ),
-                                    ),
-                                  ),
-                                  errorWidget: (_, __, ___) => const Icon(
-                                    Icons.person,
-                                    size: 20,
-                                    color: AppColors.primaryBlue,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.person,
-                                  size: 20,
-                                  color: AppColors.primaryBlue,
-                                ),
-                        ),
-                      ),
-                      if (message.senderAvatar != null &&
-                          message.senderAvatar!.isNotEmpty)
-                        Positioned(
-                          bottom: -2,
-                          left: -2,
-                          child: Container(
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF161816),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: AvatarDictionary.get(
-                                  message.senderAvatar!,
-                                ).color.withOpacity(.8),
-                                width: .5,
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 10,
-                              color: AvatarDictionary.get(
-                                message.senderAvatar!,
-                              ).color,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              GestureDetector(
-                onLongPress: () {
-                  HapticFeedback.heavyImpact();
-                  _showMessageMenu(message, isMe);
-                },
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.of(context).size.width * .72,
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(18),
-                      topRight: const Radius.circular(18),
-                      bottomLeft: Radius.circular(isMe ? 18 : 4),
-                      bottomRight: Radius.circular(isMe ? 4 : 18),
-                    ),
-                    border: Border.all(color: const Color(0x99D7B56D)),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF8E5A2C), Color(0xFF59452F)],
-                    ),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x33000000),
-                        blurRadius: 10,
-                        offset: Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 54,
-                              height: 54,
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: const Color(0x55201816),
-                                borderRadius: BorderRadius.circular(13),
-                                border: Border.all(color: Colors.white24),
-                              ),
-                              child: token.imagePath.isEmpty
-                                  ? const Icon(
-                                      Icons.redeem_rounded,
-                                      color: Color(0xFFFFDA82),
-                                    )
-                                  : Image.asset(
-                                      token.imagePath,
-                                      fit: BoxFit.contain,
-                                      errorBuilder: (_, __, ___) => const Icon(
-                                        Icons.redeem_rounded,
-                                        color: Color(0xFFFFDA82),
-                                      ),
-                                    ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '守護神${guardian?.nameZh ?? ''}的祝福',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 7),
-                                  Text(
-                                    revealText
-                                        ? (message.blessingText ?? '')
-                                        : '收下祝福後，才能聽見守護神留下的話。',
-                                    style: TextStyle(
-                                      color: revealText
-                                          ? const Color(0xFFFFF0C5)
-                                          : Colors.white70,
-                                      height: 1.45,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xDDE7DED0),
-                          borderRadius: BorderRadius.only(
-                            bottomLeft: Radius.circular(isMe ? 18 : 4),
-                            bottomRight: Radius.circular(isMe ? 4 : 18),
-                          ),
-                        ),
-                        child: isMe
-                            ? Text(
-                                message.isClaimed
-                                    ? '這份祝福已被其他過客收下'
-                                    : '等待其他過客收下這份祝福',
-                                style: const TextStyle(
-                                  color: Color(0xFF6E6255),
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              )
-                            : claimed
-                            ? const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.check_circle_rounded,
-                                    size: 18,
-                                    color: Color(0xFF46796F),
-                                  ),
-                                  SizedBox(width: 7),
-                                  Text(
-                                    '此祝福已被領取',
-                                    style: TextStyle(
-                                      color: Color(0xFF46796F),
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : claimedByOther
-                            ? const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.lock_rounded,
-                                    size: 18,
-                                    color: Color(0xFF776B5F),
-                                  ),
-                                  SizedBox(width: 7),
-                                  Text(
-                                    '已被其他過客收下',
-                                    style: TextStyle(
-                                      color: Color(0xFF776B5F),
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : SizedBox(
-                                height: 34,
-                                child: FilledButton.icon(
-                                  onPressed: claiming
-                                      ? null
-                                      : () => _claimGuardianBlessing(message),
-                                  icon: claiming
-                                      ? const SizedBox.square(
-                                          dimension: 15,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(
-                                          Icons.volunteer_activism_rounded,
-                                          size: 18,
-                                        ),
-                                  label: const Text('收下祝福'),
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF4F746E),
-                                    foregroundColor: Colors.white,
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                ),
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
+            border: Border.all(color: const Color(0x99D7B56D)),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF8E5A2C), Color(0xFF59452F)],
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 10,
+                offset: Offset(0, 4),
               ),
             ],
           ),
-          // 與一般訊息一致：自己的時間靠右，別人的時間避開頭像。
-          Padding(
-            padding: EdgeInsets.only(
-              top: 4,
-              left: isMe ? 0 : 40,
-              right: isMe ? 8 : 0,
-            ),
-            child: Text(
-              timeString,
-              style: const TextStyle(fontSize: 10, color: AppColors.bodyText),
-            ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 54,
+                      height: 54,
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0x55201816),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: token.imagePath.isEmpty
+                          ? const Icon(
+                              Icons.redeem_rounded,
+                              color: Color(0xFFFFDA82),
+                            )
+                          : Image.asset(
+                              token.imagePath,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const Icon(
+                                Icons.redeem_rounded,
+                                color: Color(0xFFFFDA82),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '守護神${guardian?.nameZh ?? ''}的祝福',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 7),
+                          Text(
+                            revealText
+                                ? (message.blessingText ?? '')
+                                : '收下祝福後，才能聽見守護神留下的話。',
+                            style: TextStyle(
+                              color: revealText
+                                  ? const Color(0xFFFFF0C5)
+                                  : Colors.white70,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xDDE7DED0),
+                  borderRadius: BorderRadius.only(
+                    bottomLeft: const Radius.circular(18),
+                    bottomRight: const Radius.circular(18),
+                  ),
+                ),
+                child: isMe
+                    ? Text(
+                        message.isClaimed ? '這份祝福已被其他過客收下' : '等待其他過客收下這份祝福',
+                        style: const TextStyle(
+                          color: Color(0xFF6E6255),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      )
+                    : claimed
+                    ? const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.check_circle_rounded,
+                            size: 18,
+                            color: Color(0xFF46796F),
+                          ),
+                          SizedBox(width: 7),
+                          Text(
+                            '此祝福已被領取',
+                            style: TextStyle(
+                              color: Color(0xFF46796F),
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      )
+                    : claimedByOther
+                    ? const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.lock_rounded,
+                            size: 18,
+                            color: Color(0xFF776B5F),
+                          ),
+                          SizedBox(width: 7),
+                          Text(
+                            '已被其他過客收下',
+                            style: TextStyle(
+                              color: Color(0xFF776B5F),
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      )
+                    : SizedBox(
+                        height: 34,
+                        child: FilledButton.icon(
+                          onPressed: claiming
+                              ? null
+                              : () => _claimGuardianBlessing(message),
+                          icon: claiming
+                              ? const SizedBox.square(
+                                  dimension: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.volunteer_activism_rounded,
+                                  size: 18,
+                                ),
+                          label: const Text('收下祝福'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF4F746E),
+                            foregroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -3353,8 +3212,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   ), // 💡 文字輸入採珍珠白
                   inputFormatters: [LengthLimitingTextInputFormatter(100)],
                   maxLines: null,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _sendMessage(),
+                  textInputAction: TextInputAction.newline,
                   decoration: InputDecoration(
                     hintText: isCountdownActive
                         ? 'Wait ${countdownSeconds}s...'

@@ -37,6 +37,7 @@ class ChatroomService {
     required String? senderImgUrl,
     String? senderTitle,
     String? senderAvatar,
+    String? senderBadge,
   }) async {
     final now = DateTime.now();
     final messageId = _timestampMessageId(now);
@@ -50,6 +51,7 @@ class ChatroomService {
       senderImgUrl: senderImgUrl,
       senderTitle: senderTitle,
       senderAvatar: senderAvatar,
+      senderBadge: senderBadge,
       sentTime: now,
     );
 
@@ -69,6 +71,7 @@ class ChatroomService {
     required String blessingText,
     String? senderTitle,
     String? senderAvatar,
+    String? senderBadge,
   }) async {
     final userRef = _firestore.collection('users').doc(senderId);
     final now = DateTime.now();
@@ -104,6 +107,7 @@ class ChatroomService {
         'senderImgUrl': senderImgUrl,
         'senderTitle': senderTitle,
         'senderAvatar': senderAvatar,
+        'senderBadge': senderBadge,
         'guardianId': guardianId,
         'tokenItemId': tokenItemId,
         'blessingText': blessingText,
@@ -121,6 +125,7 @@ class ChatroomService {
     required CraftedArtifact artifact,
     String? senderTitle,
     String? senderAvatar,
+    String? senderBadge,
   }) async {
     final userRef = _firestore.collection('users').doc(senderId);
     final now = DateTime.now();
@@ -146,6 +151,7 @@ class ChatroomService {
           senderImgUrl: senderImgUrl,
           senderTitle: senderTitle,
           senderAvatar: senderAvatar,
+          senderBadge: senderBadge,
           sentTime: now,
           collectableKey: collectableKey,
           collectableData: artifact.toCacheMap(),
@@ -163,6 +169,7 @@ class ChatroomService {
     required String collectableKey,
     String? senderTitle,
     String? senderAvatar,
+    String? senderBadge,
   }) async {
     final userRef = _firestore.collection('users').doc(senderId);
     final now = DateTime.now();
@@ -239,6 +246,7 @@ class ChatroomService {
           senderImgUrl: senderImgUrl,
           senderTitle: senderTitle,
           senderAvatar: senderAvatar,
+          senderBadge: senderBadge,
           sentTime: now,
           collectableKey: collectableKey,
           collectableData: artifact.toCacheMap(),

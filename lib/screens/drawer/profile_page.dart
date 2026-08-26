@@ -14,6 +14,7 @@ import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../services/auth_service.dart';
 import 'other_settings_page.dart';
+import 'badge_wall_page.dart';
 import '../../widgets/avatar_projection_widget.dart';
 import '../../materials/avatar_info.dart';
 
@@ -46,8 +47,21 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   final ScrollController _scrollController = ScrollController();
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? _profileStream;
   bool _isLoading = false;
   bool _isFocusMode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final uid = AppData.stationUser?.uid;
+    if (uid != null && uid.isNotEmpty) {
+      _profileStream = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .snapshots();
+    }
+  }
 
   @override
   void dispose() {
@@ -616,16 +630,15 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     final user = AppData.stationUser;
-    if (user == null)
+    final profileStream = _profileStream;
+    if (user == null || profileStream == null)
       return const Scaffold(body: Center(child: Text('無法取得使用者資料')));
 
-    return StreamBuilder<DocumentSnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .snapshots(),
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: profileStream,
       builder: (context, snapshot) {
         List<String> titles = [];
+        List<String> badges = [];
         String callSign = '0000';
         List<String> currentAvatars = [];
         String? selectedAvatar;
@@ -634,10 +647,15 @@ class _ProfilePageState extends State<ProfilePage> {
         int oldWorldGold = 0;
 
         if (snapshot.hasData && snapshot.data!.exists) {
-          final data = snapshot.data!.data() as Map<String, dynamic>?;
+          final data = snapshot.data!.data();
           if (data != null) {
             if (data.containsKey('titles'))
               titles = List<String>.from(data['titles'] ?? []);
+            if (data['badges'] is List) {
+              badges = (data['badges'] as List).whereType<String>().toList(
+                growable: false,
+              );
+            }
             if (data.containsKey('callSign'))
               callSign = data['callSign'].toString();
 
@@ -747,7 +765,12 @@ class _ProfilePageState extends State<ProfilePage> {
                         _buildWalletCard(user, oldWorldGold),
 
                         const SizedBox(height: 24),
-                        _buildSettingsList(context, titles, currentAvatars),
+                        _buildSettingsList(
+                          context,
+                          titles,
+                          currentAvatars,
+                          badges,
+                        ),
                         const SizedBox(height: 28),
                         TextButton(
                           onPressed: _isLoading ? null : _handleDeleteAccount,
@@ -896,12 +919,42 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
         const SizedBox(height: 16),
-        Text(
-          user.userName,
-          style: const TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-            color: AppColors.titleText, // 💡 採用珍珠白[cite: 27]
+        SizedBox(
+          width: double.infinity,
+          height: 48,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // 左側保留與右側按鈕等寬的空間，讓暱稱本身仍位於頁面正中央。
+              const SizedBox(width: 52),
+              Flexible(
+                child: Text(
+                  user.userName,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.titleText,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: IconButton(
+                  tooltip: '修改暱稱',
+                  onPressed: _isLoading ? null : _handleEditName,
+                  icon: const Icon(
+                    Icons.edit_rounded,
+                    size: 19,
+                    color: AppColors.primaryBlue,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 8),
@@ -1065,6 +1118,7 @@ class _ProfilePageState extends State<ProfilePage> {
     BuildContext context,
     List<String> titles,
     List<String> currentAvatars,
+    List<String> badges,
   ) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(
@@ -1076,9 +1130,16 @@ class _ProfilePageState extends State<ProfilePage> {
         child: Column(
           children: [
             _buildListTile(
-              icon: Icons.edit_rounded,
-              title: '編輯個人暱稱',
-              onTap: _handleEditName,
+              icon: Icons.military_tech_rounded,
+              title: '徽章牆',
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => BadgeWallPage(badges: badges),
+                  ),
+                );
+              },
             ),
             const Divider(
               height: 1,
@@ -1086,7 +1147,7 @@ class _ProfilePageState extends State<ProfilePage> {
               color: Colors.white10,
             ), // 💡 採用極致暗邊界分割線
             _buildListTile(
-              icon: Icons.military_tech_rounded,
+              icon: Icons.workspace_premium_rounded,
               title: '選擇稱號',
               onTap: () => _handleSelectTitle(titles),
             ),

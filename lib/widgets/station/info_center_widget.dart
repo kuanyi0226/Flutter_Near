@@ -5,7 +5,17 @@ import '../station_events_widget.dart';
 
 class InfoCenterWidget extends StatefulWidget {
   final String stationId;
-  const InfoCenterWidget({super.key, required this.stationId});
+  final String? senderTitle;
+  final String? senderAvatar;
+  final String? senderBadge;
+
+  const InfoCenterWidget({
+    super.key,
+    required this.stationId,
+    this.senderTitle,
+    this.senderAvatar,
+    this.senderBadge,
+  });
 
   @override
   State<InfoCenterWidget> createState() => _InfoCenterWidgetState();
@@ -30,7 +40,12 @@ class _InfoCenterWidgetState extends State<InfoCenterWidget> {
         // 內容區塊
         Expanded(
           child: _currentIndex == 0
-              ? StationEventsWidget(stationId: widget.stationId)
+              ? StationEventsWidget(
+                  stationId: widget.stationId,
+                  senderTitle: widget.senderTitle,
+                  senderAvatar: widget.senderAvatar,
+                  senderBadge: widget.senderBadge,
+                )
               : const Center(
                   child: Text(
                     '資源共享中心建置中...\n敬請期待',

@@ -1,6 +1,7 @@
 // lib/screens/init_page.dart
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' show FontFeature;
@@ -95,6 +96,8 @@ class _InitPageState extends State<InitPage> {
             InitContentVersions.defaultRemoteConfigJson,
         _beginnerTutorialRemoteConfigKey:
             '{"schemaVersion":1,"worldview":[],"features":[]}',
+        'badge_info':
+            '{"schemaVersion":1,"badges":[{"id":"2026_first_light","nameZh":"創始之光","nameEn":"First Light","description":"參與封測，是NEAR的第一批倖存者"}]}',
       });
 
       _setProgress(0.05, '正在同步資料版本');
@@ -123,6 +126,12 @@ class _InitPageState extends State<InitPage> {
       );
 
       _setProgress(0.10, '限時活動設定已就緒');
+
+      await _initializeBadgeInfo(
+        remoteConfig: remoteConfig,
+        contentVersion: versions.badgeInfo,
+        remoteDataAvailable: remoteDataAvailable,
+      );
 
       await _initializeInterestQuestionBank(
         remoteConfig: remoteConfig,
@@ -391,6 +400,55 @@ class _InitPageState extends State<InitPage> {
     // Keep the embedded fallback so an invalid remote payload never blocks
     // the rest of the app initialization.
     InterestBank.resetToFallback();
+  }
+
+  Future<void> _initializeBadgeInfo({
+    required FirebaseRemoteConfig remoteConfig,
+    required String? contentVersion,
+    required bool remoteDataAvailable,
+  }) async {
+    if (remoteDataAvailable && contentVersion != null) {
+      final matchingCache = await InitContentCacheService.readExact(
+        dataset: InitContentCacheService.badgeInfoDataset,
+        version: contentVersion,
+      );
+      if (_isValidBadgeInfo(matchingCache)) return;
+    } else {
+      final lastSuccess = await InitContentCacheService.readLatest(
+        InitContentCacheService.badgeInfoDataset,
+      );
+      if (_isValidBadgeInfo(lastSuccess)) return;
+    }
+
+    final remoteJson = remoteConfig.getString('badge_info').trim();
+    if (!_isValidBadgeInfo(remoteJson)) return;
+
+    try {
+      await InitContentCacheService.write(
+        dataset: InitContentCacheService.badgeInfoDataset,
+        version: contentVersion,
+        payload: remoteJson,
+      );
+    } catch (error, stackTrace) {
+      debugPrint('Badge info cache write skipped: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  bool _isValidBadgeInfo(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+
+    try {
+      final decoded = jsonDecode(raw);
+      final dynamic entries = decoded is List
+          ? decoded
+          : decoded is Map
+          ? decoded['badges']
+          : null;
+      return entries is List;
+    } catch (_) {
+      return false;
+    }
   }
 
   bool _tryInitializeInterestQuestionBank(String? raw) {

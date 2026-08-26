@@ -148,7 +148,7 @@ final _privacySections = <_LegalSectionData>[
   _LegalSectionData(
     '04',
     '資料分享',
-    '我們不會出售你的個人資料。僅會在提供服務所需、取得你的同意、配合法律要求、保障使用者安全，或與受保密義務約束的服務供應商合作時分享必要資料。',
+    '我們不會出售你的個人資料。僅會在提供服務所需、取得你的同意、配合法律要求、保障使用者安全時分享必要資料。',
   ),
   _LegalSectionData(
     '05',
@@ -163,7 +163,7 @@ final _privacySections = <_LegalSectionData>[
   _LegalSectionData(
     '07',
     '資料安全',
-    '我們採取合理的技術與管理措施保護資料，例如身分驗證、權限控管、加密傳輸與存取紀錄。但任何網路服務都無法保證百分之百安全，請同時妥善保護帳號與裝置。',
+    '我們採取合理的技術與管理措施保護資料，例如身分驗證、權限控管、存取紀錄。但任何網路服務都無法保證百分之百安全，請同時妥善保護帳號與裝置。',
   ),
   _LegalSectionData(
     '08',
@@ -227,7 +227,7 @@ class _LegalHeader extends StatelessWidget {
                 ),
                 SizedBox(height: 8),
                 Text(
-                  'LAST UPDATED  ·  2026/07/27',
+                  'LAST UPDATED  ·  2026/08/26',
                   style: TextStyle(
                     color: AppColors.primaryBlue,
                     fontFamily: 'monospace',
