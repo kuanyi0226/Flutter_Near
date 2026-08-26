@@ -9,7 +9,17 @@ import '../materials/app_data.dart';
 
 class StationEventsWidget extends StatefulWidget {
   final String stationId;
-  const StationEventsWidget({super.key, required this.stationId});
+  final String? senderTitle;
+  final String? senderAvatar;
+  final String? senderBadge;
+
+  const StationEventsWidget({
+    super.key,
+    required this.stationId,
+    this.senderTitle,
+    this.senderAvatar,
+    this.senderBadge,
+  });
 
   @override
   State<StationEventsWidget> createState() => _StationEventsWidgetState();
@@ -271,6 +281,9 @@ class _StationEventsWidgetState extends State<StationEventsWidget> {
                               text: msg,
                               senderName: AppData.stationUser!.userName,
                               senderImgUrl: AppData.stationUser!.imgUrl,
+                              senderTitle: widget.senderTitle,
+                              senderAvatar: widget.senderAvatar,
+                              senderBadge: widget.senderBadge,
                             );
                           }
                         },
