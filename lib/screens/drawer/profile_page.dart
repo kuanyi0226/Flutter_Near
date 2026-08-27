@@ -15,6 +15,7 @@ import '../../materials/app_data.dart';
 import '../../services/auth_service.dart';
 import 'other_settings_page.dart';
 import 'badge_wall_page.dart';
+import 'making_profile_page.dart';
 import '../../widgets/avatar_projection_widget.dart';
 import '../../materials/avatar_info.dart';
 
@@ -640,6 +641,7 @@ class _ProfilePageState extends State<ProfilePage> {
         List<String> titles = [];
         List<String> badges = [];
         String callSign = '0000';
+        Map<String, dynamic> profileData = <String, dynamic>{};
         List<String> currentAvatars = [];
         String? selectedAvatar;
 
@@ -649,6 +651,7 @@ class _ProfilePageState extends State<ProfilePage> {
         if (snapshot.hasData && snapshot.data!.exists) {
           final data = snapshot.data!.data();
           if (data != null) {
+            profileData = Map<String, dynamic>.from(data);
             if (data.containsKey('titles'))
               titles = List<String>.from(data['titles'] ?? []);
             if (data['badges'] is List) {
@@ -702,6 +705,23 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                   iconTheme: const IconThemeData(color: AppColors.titleText),
                   actions: [
+                    IconButton(
+                      icon: const Icon(
+                        Icons.account_box_rounded,
+                        color: AppColors.primaryBlue,
+                      ),
+                      tooltip: '製作個人檔案',
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => MakingProfilePage(
+                              user: user,
+                              profileData: profileData,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     if (currentAvatarDef != null)
                       IconButton(
                         icon: const Icon(

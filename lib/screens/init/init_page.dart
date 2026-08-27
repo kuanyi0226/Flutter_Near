@@ -98,6 +98,9 @@ class _InitPageState extends State<InitPage> {
             '{"schemaVersion":1,"worldview":[],"features":[]}',
         'badge_info':
             '{"schemaVersion":1,"badges":[{"id":"2026_first_light","nameZh":"創始之光","nameEn":"First Light","description":"參與封測，是NEAR的第一批倖存者"}]}',
+        'profile_card_styles': '{"schemaVersion":1,"styles":[]}',
+        'profile_store_links':
+            '{"schemaVersion":1,"redirectUrl":"https://near-6dcb3.web.app/download","androidStoreUrl":"https://play.google.com/store/apps/details?id=tw.near.app","iosStoreUrl":"https://apps.apple.com/tw/search?term=NEAR"}',
       });
 
       _setProgress(0.05, '正在同步資料版本');
