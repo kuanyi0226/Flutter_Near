@@ -123,6 +123,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   String? _selectedLimitedTimeEventStationToolId;
   bool _isBottom = true;
   int _messageLimit = 20;
+  bool _isLoadingMoreMessages = false;
+  bool _hasMoreMessages = true;
+  bool _scrollToBottomAfterMessage = false;
+  double? _messageScrollOffsetBeforeLoadMore;
 
   // Chat message sending & cooldown states
   bool _isSending = false;
@@ -733,19 +737,35 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (Navigator.canPop(context)) unawaited(_leaveAndPop());
   }
 
-  void _loadStream() {
+  void _loadStream({bool isLoadingMore = false}) {
     final previousSubscription = _messageSubscription;
     _messageSubscription = null;
     if (previousSubscription != null) {
       unawaited(previousSubscription.cancel());
     }
-    _messagesLoading = true;
-    _messagesError = null;
+    if (!isLoadingMore) {
+      _messagesLoading = true;
+      _messagesError = null;
+    }
     _messageSubscription = _chatroomService
         .readMessages(_messageLimit)
         .listen(
           (messages) {
             if (!mounted) return;
+            final hadMessages = _cachedMessages.isNotEmpty;
+            final previousFirstMessageId = hadMessages
+                ? _cachedMessages.first.messageId
+                : null;
+            final hasNewerMessage =
+                hadMessages &&
+                messages.isNotEmpty &&
+                messages.first.messageId != previousFirstMessageId;
+            final previousScrollOffset = _scrollController.hasClients
+                ? _scrollController.position.pixels
+                : null;
+            final previousMaxScrollExtent = _scrollController.hasClients
+                ? _scrollController.position.maxScrollExtent
+                : null;
             _seenTopicAnnouncementIds.addAll(
               messages
                   .where(_isStationTopicAnnouncement)
@@ -754,8 +774,63 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             setState(() {
               _cachedMessages = messages;
               _messagesLoading = false;
+              _isLoadingMoreMessages = false;
+              _hasMoreMessages = messages.length >= _messageLimit;
               _messagesError = null;
             });
+
+            final scrollToBottom = _scrollToBottomAfterMessage;
+            _scrollToBottomAfterMessage = false;
+            if (scrollToBottom) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || !_scrollController.hasClients) return;
+                final position = _scrollController.position;
+                if (position.pixels > 0) {
+                  _scrollController.animateTo(
+                    0,
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOut,
+                  );
+                }
+              });
+            } else if (isLoadingMore) {
+              // reverse list 載入舊訊息時，保留載入前的 offset。
+              // 不能直接跳到新的 maxScrollExtent，否則目前看到的訊息
+              // 會瞬間往下移，使用者也會被直接帶到新增訊息的最上方。
+              final offsetBeforeLoadMore = _messageScrollOffsetBeforeLoadMore;
+              _messageScrollOffsetBeforeLoadMore = null;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || !_scrollController.hasClients) return;
+                final position = _scrollController.position;
+                if (offsetBeforeLoadMore == null) return;
+                final targetOffset = offsetBeforeLoadMore.clamp(
+                  0.0,
+                  position.maxScrollExtent,
+                );
+                if ((position.pixels - targetOffset).abs() > 0.5) {
+                  _scrollController.jumpTo(targetOffset);
+                }
+              });
+            } else if (hasNewerMessage &&
+                previousScrollOffset != null &&
+                previousMaxScrollExtent != null) {
+              // 新訊息會插入 reverse list 的底部。補償新增內容的高度，
+              // 讓目前畫面上的訊息維持原位，不因即時更新而被推動。
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || !_scrollController.hasClients) return;
+                final position = _scrollController.position;
+                final addedExtent =
+                    position.maxScrollExtent - previousMaxScrollExtent;
+                if (addedExtent <= 0) return;
+                final targetOffset = (previousScrollOffset + addedExtent).clamp(
+                  0.0,
+                  position.maxScrollExtent,
+                );
+                if ((position.pixels - targetOffset).abs() > 0.5) {
+                  _scrollController.jumpTo(targetOffset);
+                }
+              });
+            }
             // 話題與投票數由公開摘要 listener 即時提供；聊天室訊息仍沿用
             // 既有 message stream，不另外呼叫 matching summary。
           },
@@ -763,6 +838,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             if (!mounted) return;
             setState(() {
               _messagesLoading = false;
+              _isLoadingMoreMessages = false;
               _messagesError = error;
             });
           },
@@ -826,12 +902,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   void _loadMoreMessages() {
-    setState(() {
-      _messageLimit += 20;
-      _messagesLoading = true;
-      _messagesError = null;
-      _loadStream();
-    });
+    if (_isLoadingMoreMessages || !_hasMoreMessages) return;
+    if (_scrollController.hasClients) {
+      _messageScrollOffsetBeforeLoadMore = _scrollController.position.pixels;
+    }
+    _isLoadingMoreMessages = true;
+    _messageLimit += 20;
+    _loadStream(isLoadingMore: true);
   }
 
   void _startDimensionalTimer() {
@@ -1057,6 +1134,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       final currentAvatar = _selectedAvatar(_chatUserData);
       final currentBadge = _selectedBadge(_chatUserData);
 
+      _scrollToBottomAfterMessage = true;
       await _chatroomService.createMessage(
         senderId: user.uid,
         text: text,
@@ -1068,15 +1146,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       );
 
       AchievementService.trackProgress(achievementId: 'chat_count', count: 1);
-
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          0.0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
     } catch (e) {
+      _scrollToBottomAfterMessage = false;
       debugPrint("Error sending message: $e");
       ScaffoldMessenger.of(
         context,
@@ -1251,6 +1322,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
     setState(() => _isSending = true);
     try {
+      _scrollToBottomAfterMessage = true;
       await _chatroomService.createCollectableMessage(
         senderId: user.uid,
         senderName: user.userName,
@@ -1262,6 +1334,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         artifact: artifact,
       );
     } catch (error) {
+      _scrollToBottomAfterMessage = false;
       if (mounted)
         _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -1276,6 +1349,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (ref.craftType != 'brew') return;
     setState(() => _isSending = true);
     try {
+      _scrollToBottomAfterMessage = true;
       final artifact = await _chatroomService.createFeast(
         senderId: user.uid,
         senderName: user.userName,
@@ -1297,6 +1371,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         );
       }
     } catch (error) {
+      _scrollToBottomAfterMessage = false;
       if (mounted)
         _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -1337,6 +1412,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
     try {
       // 守護神祝福也是聊天室訊息，因此一併保存發送當下裝備的稱號與英靈。
+      _scrollToBottomAfterMessage = true;
       await _chatroomService.createGuardianBlessing(
         senderId: user.uid,
         senderName: user.userName,
@@ -1355,14 +1431,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _invalidateChatInventoryCache();
 
       if (!mounted) return;
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
     } catch (error) {
+      _scrollToBottomAfterMessage = false;
       if (!mounted) return;
       _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -2249,11 +2319,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                               onNotification:
                                   (ScrollNotification notification) {
                                     final metrics = notification.metrics;
+                                    final isAtBottom = metrics.pixels <= 1.0;
                                     WidgetsBinding.instance
                                         .addPostFrameCallback((_) {
-                                          if (mounted) {
+                                          if (mounted &&
+                                              _isBottom != isAtBottom) {
                                             setState(() {
-                                              _isBottom = metrics.pixels <= 200;
+                                              _isBottom = isAtBottom;
                                             });
                                           }
                                         });
@@ -2275,9 +2347,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                                 itemCount: messages.length,
                                 itemBuilder: (context, index) {
                                   final message = messages[index];
-                                  return _buildMessageBubble(
-                                    message,
-                                    activeFeast: feast,
+                                  return KeyedSubtree(
+                                    key: ValueKey(message.messageId),
+                                    child: _buildMessageBubble(
+                                      message,
+                                      activeFeast: feast,
+                                    ),
                                   );
                                 },
                               ),
