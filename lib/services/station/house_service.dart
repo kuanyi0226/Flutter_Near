@@ -6,8 +6,8 @@ import '../../materials/app_data.dart';
 class HouseService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// 在指定站點置產 (花費 100 站緣幣)，並回傳剩餘的站緣幣
-  static Future<int> buyHouse(
+  /// 在指定站點置產 (消耗 1 個星火屋種)
+  static Future<void> buyHouse(
     String stationId,
     String nameZh,
     String nameEn,
@@ -16,22 +16,24 @@ class HouseService {
     if (user == null) throw Exception('使用者未登入');
 
     final userRef = _firestore.collection('users').doc(user.uid);
-    int newCoinBalance = 0;
 
     await _firestore.runTransaction((transaction) async {
       final snapshot = await transaction.get(userRef);
       if (!snapshot.exists) throw Exception('找不到使用者資料');
 
-      final currentCoin = snapshot.data()?['coin'] ?? 0;
-      if (currentCoin < 100) {
-        throw Exception('站緣幣不足！需要 100 枚站緣幣才能銘刻座標');
+      final data = snapshot.data() ?? <String, dynamic>{};
+      final inventory = Map<String, dynamic>.from(
+        data['inventory'] as Map? ?? const {},
+      );
+      const seedId = '[item]starfire_home_seed';
+      final currentSeeds = (inventory[seedId] as num?)?.toInt() ?? 0;
+      if (currentSeeds < 1) {
+        throw Exception('星火屋種不足！請先在個人工作坊製作');
       }
+      inventory[seedId] = currentSeeds - 1;
 
-      newCoinBalance = currentCoin - 100;
-
-      // ✅ houses 存 map，包含 stationId、nameZh、nameEn
       transaction.update(userRef, {
-        'coin': FieldValue.increment(-100),
+        'inventory': inventory,
         'houses': FieldValue.arrayUnion([
           {'stationId': stationId, 'nameZh': nameZh, 'nameEn': nameEn},
         ]),
@@ -49,10 +51,6 @@ class HouseService {
         'purchaseDate': FieldValue.serverTimestamp(),
       });
     });
-
-    AppData.stationUser = user.copyWith(coin: newCoinBalance);
-
-    return newCoinBalance;
   }
 
   /// 監聽該站點所有的駐靈地房主

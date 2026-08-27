@@ -64,7 +64,7 @@ class MyHousesPage extends StatelessWidget {
           if (validHouses.isEmpty) {
             return Center(
               child: Text(
-                '你目前還沒有任何${AppData.house_name}...\n去站點花費 100 站緣幣銘刻座標吧！',
+                '你目前還沒有任何${AppData.house_name}...\n去站點「星火小屋」使用 1 個星火屋種銘刻座標吧！',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   color: AppColors.bodyText,

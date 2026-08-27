@@ -142,21 +142,29 @@ class InventoryDictionary {
       nameZh: '共鳴議案',
       nameEn: 'Resonance Proposal',
       imagePath: 'assets/img/collections/items/resonance_proposal.png',
-      description: '將居民共同的願望凝聚成可被整個站點感知的議案。唯有獲得足夠共鳴，它才能化為現實。',
+      description: '將居民共同的願望凝聚成可被整個站點感知的議案。唯有獲得足夠共鳴，它才能化為現實。可於站點「共識殿堂」提案',
+    ),
+    '[item]starfire_home_seed': InventoryItemDef(
+      id: '[item]starfire_home_seed',
+      nameZh: '星火屋種',
+      nameEn: 'Starfire Home Seed',
+      imagePath: 'assets/img/collections/items/starfire_home_seed.png',
+      description:
+          '封存著星火小屋的雛形，使用後星火將循著既定輪廓凝聚成一處棲身之所。可以在站點「星火小屋」建築小屋，即使不在該站點附近，也能透過「次元連結」使用站點功能。',
     ),
     '[item]paint_bottle': InventoryItemDef(
       id: '[item]paint_bottle',
       nameZh: '顏料瓶',
       nameEn: 'Paint Bottle',
       imagePath: 'assets/img/collections/items/paint_bottle.png',
-      description: '裝有七彩顏料的密封瓶，可在站點圖騰用於添加顏料。',
+      description: '裝有七彩顏料的密封瓶，可在站點「圖騰」用於添加顏料。',
     ),
     '[item]plain_envelope': InventoryItemDef(
       id: '[item]plain_envelope',
       nameZh: '普通信封',
       nameEn: 'Plain Envelope',
       imagePath: 'assets/img/collections/items/plain_envelope.png',
-      description: '平平無奇的白色普通信封，可在站點荒野通訊局寄送一般信件。',
+      description: '平平無奇的白色普通信封，可在站點「荒野通訊局」寄送一般信件。',
     ),
 
     '[item]heart_envelope': InventoryItemDef(
@@ -164,7 +172,7 @@ class InventoryDictionary {
       nameZh: '愛心信封',
       nameEn: 'Heart Envelope',
       imagePath: 'assets/img/collections/items/heart_envelope.png',
-      description: '印有紅色愛心圖案的粉色信封，適合在站點荒野通訊局寄送較為親密或特別的信件。',
+      description: '印有紅色愛心圖案的粉色信封，適合在站點「荒野通訊局」寄送較為親密或特別的信件。',
     ),
     '[item]key_of_reheritage': InventoryItemDef(
       id: '[item]key_of_reheritage',

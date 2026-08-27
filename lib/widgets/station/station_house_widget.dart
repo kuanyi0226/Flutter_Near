@@ -27,17 +27,6 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
   bool _isBuying = false;
 
   Future<void> _handleBuyHouse() async {
-    final currentCoins = AppData.stationUser?.coin ?? 0;
-    if (currentCoins < 100) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('站緣幣不足！快去餵食光精靈獲取吧'),
-          backgroundColor: AppColors.accentPink,
-        ),
-      );
-      return;
-    }
-
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) {
@@ -46,7 +35,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
             '銘刻${AppData.house_name}',
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
-          content: const Text('確定要花費 100 枚站緣幣，在此地建立專屬${AppData.house_name}嗎？'),
+          content: const Text('確定要使用 1 個星火屋種，在此地建立專屬${AppData.house_name}嗎？'),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
@@ -74,7 +63,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
 
     setState(() => _isBuying = true);
     try {
-      final remainingCoins = await HouseService.buyHouse(
+      await HouseService.buyHouse(
         widget.stationId,
         widget.stationNameZh,
         widget.stationNameEn,
@@ -86,7 +75,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
         );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('置產成功！你已將靈魂銘刻於此 (剩餘站緣幣: $remainingCoins)'),
+            content: const Text('置產成功！已消耗 1 個星火屋種在此地建立星火小屋'),
             backgroundColor: Colors.green,
           ),
         );
@@ -390,7 +379,7 @@ class _StationHouseWidgetState extends State<StationHouseWidget> {
                         ),
                       )
                     : const Text(
-                        '銘刻此地 (-100 站緣幣)',
+                        '銘刻此地 (-1 星火屋種)',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,

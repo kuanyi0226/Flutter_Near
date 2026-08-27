@@ -1101,32 +1101,41 @@ class _CostStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _CostCell(
-            icon: Icons.bolt_rounded,
-            label: '精力',
-            value: '$energy',
-          ),
-        ),
-        const SizedBox(width: 7),
-        Expanded(
-          child: _CostCell(
-            icon: Icons.schedule_rounded,
-            label: '時間',
-            value: '${hours}h',
-          ),
-        ),
-        const SizedBox(width: 7),
-        Expanded(
-          child: _CostCell(
-            icon: Icons.monetization_on_rounded,
-            label: '租用',
-            value: '$coin',
-          ),
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cellWidth = (constraints.maxWidth - 14) / 3;
+        final compact = cellWidth < 110;
+        return Row(
+          children: [
+            Expanded(
+              child: _CostCell(
+                icon: Icons.bolt_rounded,
+                label: '精力',
+                value: '$energy',
+                compact: compact,
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: _CostCell(
+                icon: Icons.schedule_rounded,
+                label: '時間',
+                value: '${hours}h',
+                compact: compact,
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: _CostCell(
+                icon: Icons.monetization_on_rounded,
+                label: '費用',
+                value: '$coin',
+                compact: compact,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1135,41 +1144,70 @@ class _CostCell extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
+  final bool compact;
 
   const _CostCell({
     required this.icon,
     required this.label,
     required this.value,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 2 : 8, vertical: 8),
       decoration: BoxDecoration(
         color: AppColors.backgroundDark.withValues(alpha: .62),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Row(
         children: [
-          Icon(icon, size: 15, color: AppColors.primaryBlue),
-          const SizedBox(width: 5),
+          Icon(icon, size: compact ? 13 : 15, color: AppColors.primaryBlue),
+          SizedBox(width: compact ? 2 : 5),
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(color: AppColors.bodyText, fontSize: 10),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.clip,
+              style: TextStyle(
+                color: AppColors.bodyText,
+                fontSize: compact ? 9 : 10,
+              ),
             ),
           ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppColors.titleText,
-              fontFamily: 'monospace',
-              fontWeight: FontWeight.w700,
-              fontSize: 11,
-            ),
-          ),
+          _CostValue(value: value, width: compact ? 28 : 46),
         ],
+      ),
+    );
+  }
+}
+
+class _CostValue extends StatelessWidget {
+  final String value;
+  final double width;
+
+  const _CostValue({required this.value, required this.width});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: Text(
+          value,
+          maxLines: 1,
+          softWrap: false,
+          style: const TextStyle(
+            color: AppColors.titleText,
+            fontFamily: 'monospace',
+            fontWeight: FontWeight.w700,
+            fontSize: 11,
+          ),
+        ),
       ),
     );
   }
