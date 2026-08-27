@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../materials/app_data.dart';
 import '../../materials/guardian_info.dart';
+import '../old_world_gold_transaction_service.dart';
 
 enum GuardianPrayerCurrency { prayerTalisman, oldWorldGold }
 
@@ -217,6 +218,20 @@ class GuardianGachaService {
 
     final userRef = _db.collection('users').doc(uid);
 
+    final oldWorldGoldSpend =
+        banner.currency == GuardianPrayerCurrency.oldWorldGold
+        ? OldWorldGoldTransactionService.createSpendRecord(
+            category: 'guardian_gacha',
+            uid: uid,
+            amount: AppData.guardianSacredGoldCost * pulls,
+            metadata: <String, dynamic>{
+              'banner_id': banner.id,
+              'banner_name': banner.name,
+              'pulls': pulls,
+            },
+          )
+        : null;
+
     // 與英靈殿相同：history 以卡池 ID 區分。
     final historyRef = userRef.collection('guardian').doc(banner.id);
 
@@ -283,6 +298,14 @@ class GuardianGachaService {
       }
 
       transaction.set(userRef, userUpdate, SetOptions(merge: true));
+
+      if (oldWorldGoldSpend != null) {
+        OldWorldGoldTransactionService.appendRecordInTransaction(
+          firestore: _db,
+          transaction: transaction,
+          record: oldWorldGoldSpend,
+        );
+      }
 
       // 不保存無限成長的 pull_logs，只保存最近一批（最多 10 筆）。
       transaction.set(historyRef, {

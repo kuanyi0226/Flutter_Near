@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../materials/app_data.dart';
 import '../classes/station.dart';
 import 'station_service.dart';
+import 'old_world_gold_transaction_service.dart';
 import 'dart:math';
 
 class FirmamentService {
@@ -141,6 +142,16 @@ class ValhallaService {
     // This targets the specific banner document to prevent 1MB size limit issues.
     final historyRef = userRef.collection('valhalla_record').doc(banner.id);
     final int totalCost = pulls * 5;
+    final oldWorldGoldSpend = OldWorldGoldTransactionService.createSpendRecord(
+      category: 'valhalla_gacha',
+      uid: uid,
+      amount: totalCost,
+      metadata: <String, dynamic>{
+        'banner_id': banner.id,
+        'banner_name': banner.name,
+        'pulls': pulls,
+      },
+    );
 
     return await _db.runTransaction((transaction) async {
       final userSnap = await transaction.get(userRef);
@@ -271,6 +282,12 @@ class ValhallaService {
         'old_world_gold': FieldValue.increment(-totalCost),
         'inventory': updatedInventory,
       }, SetOptions(merge: true));
+
+      OldWorldGoldTransactionService.appendRecordInTransaction(
+        firestore: _db,
+        transaction: transaction,
+        record: oldWorldGoldSpend,
+      );
 
       // Save pull logs directly to the isolated banner document
       transaction.set(historyRef, {
