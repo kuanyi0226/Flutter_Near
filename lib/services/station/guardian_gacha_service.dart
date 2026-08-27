@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../materials/app_data.dart';
 import '../../materials/guardian_info.dart';
-import '../old_world_gold_transaction_service.dart';
+import '../transaction_service.dart';
 
 enum GuardianPrayerCurrency { prayerTalisman, oldWorldGold }
 

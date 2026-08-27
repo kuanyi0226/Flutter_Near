@@ -747,7 +747,7 @@ class InterestBank {
     _InterestQuestionSeed('你是因為「{left}」還是「{right}」開始喜歡它？'),
     _InterestQuestionSeed('你的預算會留給「{left}」還是「{right}」？'),
     _InterestQuestionSeed('你比較想看「{left}」還是「{right}」的真實分享？'),
-    _InterestQuestionSeed('你的期待比較偏向「{left}」還是「{right}」？'),
+    _InterestQuestionSeed('你比較偏好「{left}」還是「{right}」？'),
     _InterestQuestionSeed('第一次嘗試，你會選「{left}」還是「{right}」？'),
     _InterestQuestionSeed('你希望朋友記得你喜歡「{left}」還是「{right}」？'),
     _InterestQuestionSeed('要長期維持，你會選「{left}」還是「{right}」？'),

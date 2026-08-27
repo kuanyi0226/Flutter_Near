@@ -380,36 +380,57 @@ function createTopic(
   const topCategories = topCategoryIds(categoryCounts);
   const totalInterest = Object.values(categoryCounts).reduce((sum, value) => sum + value, 0);
   const seedInput = `${stationId}|${topicBucket}|${topCategories.join(",")}`;
-  const scored = bank.topics
-    .filter((topic) => topic.enabled && topic.id !== previousTopicId)
-    .map((topic) => {
-      const relevance = topic.categoryIds.reduce(
-        (sum, categoryId) => sum + (categoryCounts[categoryId] ?? 0),
-        0,
-      );
-      const normalizedRelevance = totalInterest > 0 ? relevance / totalInterest : 0;
-      const categoryCoverage = topic.categoryIds.filter((categoryId) =>
-        topCategories.includes(categoryId),
-      ).length;
-      // 主要依照目前站點興趣排序，最後保留小比例的 deterministic jitter，
-      // 讓同一個人反覆進入無人站點也不會永遠得到同一題。
-      const jitter = stableUnit(`${seedInput}|${topic.id}`);
-      const score = normalizedRelevance * 100 + categoryCoverage * 8 + jitter * 12;
-      return {topic, score};
-    })
-    .sort((left, right) => right.score - left.score)
-    .slice(0, 24);
-  const candidates = scored.length > 0 ? scored : bank.topics.slice(0, 1).map((topic) => ({topic, score: 1}));
-  const totalWeight = candidates.reduce((sum, item) => sum + Math.max(1, item.score), 0);
-  let cursor = stableUnit(`${seedInput}|pick`) * totalWeight;
-  let selected = candidates[candidates.length - 1].topic;
-  for (const candidate of candidates) {
-    cursor -= Math.max(1, candidate.score);
-    if (cursor <= 0) {
-      selected = candidate.topic;
+  const enabledTopics = bank.topics.filter((topic) => topic.enabled);
+  const previousTopic = enabledTopics.find((topic) =>
+    previousTopicId === topic.id || previousTopicId.endsWith(`_${topic.id}`),
+  );
+  const previousCategoryId = previousTopic?.categoryIds[0] ?? "";
+  const topicsByCategory = new Map<string, TopicBankItem[]>();
+  for (const topic of enabledTopics) {
+    const categoryId = topic.categoryIds[0] ?? "__uncategorized__";
+    const topics = topicsByCategory.get(categoryId) ?? [];
+    topics.push(topic);
+    topicsByCategory.set(categoryId, topics);
+  }
+
+  const categoryCandidates = [...topicsByCategory.entries()].map(([categoryId, topics]) => {
+    const count = categoryCounts[categoryId] ?? 0;
+    const share = totalInterest > 0 ? count / totalInterest : 0;
+    // 興趣類別是主要權重；沒有共同興趣的類別保留小幅探索權重，
+    // 讓站點話題不會長時間鎖在同一種類型。
+    const interestWeight = count > 0 ? 1 + share * 8 : 0.08;
+    const previousPenalty = categoryId === previousCategoryId && topics.length > 1 ? 0.18 : 1;
+    const jitter = 0.9 + stableUnit(`${seedInput}|category|${categoryId}`) * 0.2;
+    return {categoryId, topics, weight: interestWeight * previousPenalty * jitter};
+  }).filter((candidate) => candidate.weight > 0);
+
+  const categoryWeightTotal = categoryCandidates.reduce(
+    (sum, candidate) => sum + candidate.weight,
+    0,
+  );
+  let categoryCursor = stableUnit(`${seedInput}|category-pick`) * categoryWeightTotal;
+  const fallbackTopics = enabledTopics.length > 0 ? enabledTopics : bank.topics;
+  let selectedCategory = categoryCandidates[categoryCandidates.length - 1] ?? {
+    categoryId: "__fallback__",
+    topics: fallbackTopics,
+    weight: 1,
+  };
+  for (const candidate of categoryCandidates) {
+    categoryCursor -= candidate.weight;
+    if (categoryCursor <= 0) {
+      selectedCategory = candidate;
       break;
     }
   }
+
+  const topicCandidates = selectedCategory.topics.filter((topic) =>
+    !(previousTopic && topic.id === previousTopic.id),
+  );
+  const selectableTopics = topicCandidates.length > 0 ? topicCandidates : selectedCategory.topics;
+  const topicIndex = Math.floor(
+    stableUnit(`${seedInput}|topic-pick|${selectedCategory.categoryId}`) * selectableTopics.length,
+  );
+  const selected = selectableTopics[Math.min(topicIndex, selectableTopics.length - 1)];
   const topicId = `interest_${stationId}_${topicBucket}_${selected.id}`;
   return {
     topicId,
