@@ -117,6 +117,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   MatchResult? _queuedMatchResult;
   Future<void>? _presenceLeaveFuture;
   bool _routeExitInProgress = false;
+  bool _stationResourcesStopped = false;
 
   // UI State Control
   StationViewMode _currentView = StationViewMode.chat;
@@ -246,7 +247,20 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         matchingEnabled: _matchingEnabled,
         lastMatchAttemptMs: await _interestService.getLastMatchAttemptMs(uid),
       );
-      if (!mounted || entry == null) return;
+      if (entry == null) return;
+      if (_routeExitInProgress) {
+        // 進站 callable 可能在離站流程開始後才回來；不可把新建的
+        // presence 留在站內，直接用同一組 session 資訊補做清除。
+        unawaited(
+          _interestService.leavePresence(
+            stationId: widget.station.id,
+            presenceId: entry.presenceId,
+            sessionId: sessionId,
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
       _presenceLoadFailed = false;
       _presenceId = entry.presenceId;
       _presenceSessionId = sessionId;
@@ -478,7 +492,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   Future<void> _handleMatchResult(MatchResult result) async {
-    if (!mounted || result.matchId == null || result.status == 'none') return;
+    if (!mounted ||
+        _routeExitInProgress ||
+        result.matchId == null ||
+        result.status == 'none') {
+      return;
+    }
 
     final matchId = result.matchId!;
     if (result.status == 'rejected') {
@@ -500,7 +519,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           // SQLite 暫時失敗時仍顯示本次卡片；記憶體集合可避免同頁重複。
         }
       }
-      if (mounted) _showResonanceCard(result.cardData);
+      if (mounted && !_routeExitInProgress) _showResonanceCard(result.cardData);
       return;
     }
     if (result.status != 'pending' || _shownMatchPromptIds.contains(matchId)) {
@@ -516,7 +535,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (uid != null && uid.isNotEmpty) {
       await _interestService.markMatchAttempt(uid);
     }
-    if (!mounted) return;
+    if (!mounted || _routeExitInProgress) return;
 
     final sharedCategories = _matchCategoryLabels(result.sharedCategoryIds);
     final commonTopics = _matchTopicPreviewLabels(result);
@@ -624,7 +643,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           matchId: matchId,
           accept: accepted,
         );
-        if (mounted) await _handleMatchResult(response);
+        if (mounted && !_routeExitInProgress) {
+          await _handleMatchResult(response);
+        }
       } catch (_) {
         _shownMatchPromptIds.remove(matchId);
         if (mounted) {
@@ -668,6 +689,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _isAppActive = state == AppLifecycleState.resumed;
+    if (_routeExitInProgress) return;
 
     if (_isAppActive) {
       if (!widget.isDimensionalConnection) {
@@ -721,12 +743,46 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
+  void _stopStationResources() {
+    if (_stationResourcesStopped) return;
+    _stationResourcesStopped = true;
+    _isAppActive = false;
+    _revalidateAfterCurrentLocation = false;
+    _locationCheckTimer?.cancel();
+    _locationCheckTimer = null;
+    _outOfRangeTimer?.cancel();
+    _outOfRangeTimer = null;
+    _presenceRefreshTimer?.cancel();
+    _presenceRefreshTimer = null;
+    _matchingTriggerTimer?.cancel();
+    _matchingTriggerTimer = null;
+    _matchingSummarySubscription?.cancel();
+    _matchingSummarySubscription = null;
+    _matchInboxSubscription?.cancel();
+    _matchInboxSubscription = null;
+    countdownTimer?.cancel();
+    countdownTimer = null;
+    _dimensionalTimer?.cancel();
+    _dimensionalTimer = null;
+    _summonTimer?.cancel();
+    _summonTimer = null;
+    _feastTicker?.cancel();
+    _feastTicker = null;
+    unawaited(_messageSubscription?.cancel());
+    _messageSubscription = null;
+    unawaited(_mascotSubscription?.cancel());
+    _mascotSubscription = null;
+    unawaited(_radioService.disposeStudioAudio());
+  }
+
   Future<void> _leaveAndPop([Object? result]) async {
     if (_routeExitInProgress) return;
     _routeExitInProgress = true;
+    _stopStationResources();
+    if (mounted) setState(() {});
     await _leaveInterestPresenceOnce();
     if (!mounted) return;
-    Navigator.of(context).pop(result);
+    if (Navigator.canPop(context)) Navigator.of(context).pop(result);
   }
 
   // 安全退出方法
@@ -734,7 +790,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (!mounted) return;
     // 先關閉 ChatRoomPage 上方的 Dialog / BottomSheet，再由同一條離站流程退出。
     Navigator.of(context).popUntil((route) => route == _currentRoute);
-    if (Navigator.canPop(context)) unawaited(_leaveAndPop());
+    unawaited(_leaveAndPop());
   }
 
   void _loadStream({bool isLoadingMore = false}) {
@@ -1988,23 +2044,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
+    _routeExitInProgress = true;
     unawaited(_leaveInterestPresenceOnce());
+    _stopStationResources();
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.dispose();
     _textController.dispose();
-    countdownTimer?.cancel();
-    _locationCheckTimer?.cancel();
-    _outOfRangeTimer?.cancel();
-    _dimensionalTimer?.cancel();
-    _summonTimer?.cancel();
-    _presenceRefreshTimer?.cancel();
-    _matchingTriggerTimer?.cancel();
-    _matchingSummarySubscription?.cancel();
-    _matchInboxSubscription?.cancel();
-    _messageSubscription?.cancel();
-    _mascotSubscription?.cancel();
-    _feastTicker?.cancel();
-    unawaited(_radioService.disposeStudioAudio());
     super.dispose();
   }
 
@@ -2022,7 +2067,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         backgroundColor: AppColors.backgroundDark, // 💡 套用高質感深色背景
         appBar: AppBar(
           leading: Navigator.canPop(context)
-              ? BackButton(onPressed: () => unawaited(_leaveAndPop()))
+              ? BackButton(
+                  onPressed: _routeExitInProgress
+                      ? null
+                      : () => unawaited(_leaveAndPop()),
+                )
               : null,
           backgroundColor: AppColors.backgroundDark, // 💡 套用符合規範的深色背景
           elevation: 0,
@@ -2104,19 +2153,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 Icons.account_balance_rounded,
                 color: AppColors.primaryBlue,
               ),
-              onPressed: () => setState(() {
-                if (_currentView == StationViewMode.law)
-                  _currentView = StationViewMode.chat;
-                else
-                  _currentView = StationViewMode.law;
-              }),
+              onPressed: _routeExitInProgress
+                  ? null
+                  : () => setState(() {
+                      if (_currentView == StationViewMode.law)
+                        _currentView = StationViewMode.chat;
+                      else
+                        _currentView = StationViewMode.law;
+                    }),
             ),
             IconButton(
               icon: const Icon(
                 Icons.apps_rounded,
                 color: AppColors.primaryBlue,
               ),
-              onPressed: _showToolList,
+              onPressed: _routeExitInProgress ? null : _showToolList,
             ),
           ],
         ),
@@ -2183,6 +2234,43 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 ),
               ),
             ),
+
+            if (_routeExitInProgress)
+              Positioned.fill(
+                child: AbsorbPointer(
+                  child: ColoredBox(
+                    color: Colors.black54,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 20,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.cardBackground,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircularProgressIndicator(
+                              color: AppColors.primaryBlue,
+                            ),
+                            SizedBox(height: 14),
+                            Text(
+                              '正在準備離開站點…',
+                              style: TextStyle(
+                                color: AppColors.titleText,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
         floatingActionButton: Visibility(
