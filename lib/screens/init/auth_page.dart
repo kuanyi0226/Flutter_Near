@@ -1,6 +1,9 @@
 // lib/screens/auth_page.dart
 
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/material.dart';
 
 import '../../materials/app_colors.dart';
@@ -75,35 +78,59 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
        * 玩家仍在第一次建立 users 資料的流程，因此必須顯示 tutorial。
        */
       if (AppData.stationUser == null) {
-        final loadedUser = await AuthService.loadCurrentUserInfo();
+        // 這個 flag 只代表本次註冊尚未完成，不能把一般登入時的缺少
+        // users/{uid} 文件誤判成新手註冊競態。
+        final isNewUserFlow =
+            _showTutorial || AuthService.consumeNewUserTutorialFlag();
 
-        if (loadedUser == null) {
-          _showTutorial = true;
+        try {
+          final loadedUser = await AuthService.loadCurrentUserInfo();
 
-          /*
-           * 互動式 Google / Email 註冊的 AuthService Future 仍會繼續完成
-           * users/{uid} 建立並寫入 AppData。這裡只等待本地 AppData，
-           * 不重複輪詢 Firestore，避免增加 reads。
-           */
-          final deadline = DateTime.now().add(const Duration(seconds: 6));
-          while (AppData.stationUser == null &&
-              DateTime.now().isBefore(deadline)) {
-            await Future<void>.delayed(const Duration(milliseconds: 80));
+          if (loadedUser == null) {
+            if (!isNewUserFlow) {
+              // Firebase Auth 仍有登入狀態，但後端使用者資料已不存在。
+              await _clearInvalidAuthSession();
+              return;
+            }
+
+            _showTutorial = true;
+
+            /*
+             * 互動式 Google / Email 註冊的 AuthService Future 仍會繼續完成
+             * users/{uid} 建立並寫入 AppData。這裡只等待本地 AppData，
+             * 不重複輪詢 Firestore，避免增加 reads。
+             */
+            final deadline = DateTime.now().add(const Duration(seconds: 6));
+            while (AppData.stationUser == null &&
+                DateTime.now().isBefore(deadline)) {
+              await Future<void>.delayed(const Duration(milliseconds: 80));
+            }
+
+            if (AppData.stationUser == null) {
+              // 最後只補一次讀取，處理剛好在等待期間完成的 Firestore 寫入。
+              final retryUser = await AuthService.loadCurrentUserInfo();
+              if (retryUser == null && AppData.stationUser == null) {
+                await _clearInvalidAuthSession();
+                return;
+              }
+            }
+
+            // 清除 AuthService 內同一輪註冊留下的新手 flag，避免重複播放。
+            AuthService.consumeNewUserTutorialFlag();
+          } else {
+            _showTutorial = isNewUserFlow;
+          }
+        } catch (error, stackTrace) {
+          if (_isNetworkFailure(error)) {
+            rethrow;
           }
 
-          if (AppData.stationUser == null) {
-            // 最後只補一次讀取，處理剛好在等待期間完成的 Firestore 寫入。
-            await AuthService.loadCurrentUserInfo();
-          }
-
-          if (AppData.stationUser == null) {
-            throw StateError('使用者資料尚未建立完成');
-          }
-
-          // 清除 AuthService 內同一輪註冊可能留下的新手 flag，避免重複播放。
-          AuthService.consumeNewUserTutorialFlag();
-        } else {
-          _showTutorial = AuthService.consumeNewUserTutorialFlag();
+          // 非網路錯誤不能顯示「無法初始化頁面」；目前登入狀態已無法
+          // 建立可靠的本地使用者資料，因此清除後回到登入頁。
+          debugPrint('Invalid authenticated session: $error');
+          debugPrintStack(stackTrace: stackTrace);
+          await _clearInvalidAuthSession();
+          return;
         }
       } else {
         // signIn / signUp 已先完成 user 建立時，直接使用 AuthService 的一次性 flag。
@@ -119,7 +146,13 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
      * precacheImage 完成不只是讀到檔案，而是代表圖片已經可以交給
      * Flutter 的 Image widget 使用。
      */
-    await precacheImage(const AssetImage(InitPage.backgroundAsset), context);
+    try {
+      await precacheImage(const AssetImage(InitPage.backgroundAsset), context);
+    } catch (error, stackTrace) {
+      // 這是本機資源預熱，不屬於網路連線判斷；失敗時仍進入 InitPage。
+      debugPrint('Init background precache skipped: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
 
     if (!mounted) return;
 
@@ -128,6 +161,33 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
      * 完成後 FutureBuilder 才會改為建立 InitPage。
      */
     await WidgetsBinding.instance.endOfFrame;
+  }
+
+  bool _isNetworkFailure(Object error) {
+    if (error is FirebaseException) {
+      return <String>{
+        'deadline-exceeded',
+        'network-request-failed',
+        'timeout',
+        'unavailable',
+      }.contains(error.code);
+    }
+
+    return error is TimeoutException;
+  }
+
+  Future<void> _clearInvalidAuthSession() async {
+    AppData.stationUser = null;
+    AuthService.consumeNewUserTutorialFlag();
+
+    try {
+      await GoogleSignIn().signOut();
+    } catch (error, stackTrace) {
+      debugPrint('Google session cleanup skipped: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+
+    await FirebaseAuth.instance.signOut();
   }
 
   void _retry() {
@@ -143,6 +203,11 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const _AuthLoadingPage();
+        }
+
+        // 清除失效 Auth session 後，避免在 authStateChanges 更新前短暫建立 InitPage。
+        if (FirebaseAuth.instance.currentUser == null) {
+          return const LoginOrRegisterPage();
         }
 
         if (snapshot.hasError) {

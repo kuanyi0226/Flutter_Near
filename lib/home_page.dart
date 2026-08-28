@@ -13,7 +13,9 @@ import './screens/home_drawer_page.dart';
 import 'screens/workshop_page.dart'; // 引入你的 Drawer 頁面
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  final Future<void>? initialInterestSurveyReady;
+
+  const HomePage({super.key, this.initialInterestSurveyReady});
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -26,6 +28,17 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+
+    final initialInterestSurveyReady = widget.initialInterestSurveyReady;
+    if (initialInterestSurveyReady != null) {
+      unawaited(
+        initialInterestSurveyReady.then((_) {
+          if (mounted) unawaited(_maybeShowInterestSurvey());
+        }),
+      );
+      return;
+    }
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_maybeShowInterestSurvey());
     });

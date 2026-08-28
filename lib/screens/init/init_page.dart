@@ -52,6 +52,8 @@ class _InitPageState extends State<InitPage> {
   BeginnerTutorialData? _tutorialData;
   Map<String, Uint8List> _tutorialImagesByPageId = const <String, Uint8List>{};
 
+  final Completer<void> _homeReadyCompleter = Completer<void>();
+
   int _runToken = 0;
 
   @override
@@ -226,6 +228,14 @@ class _InitPageState extends State<InitPage> {
         _isLoading = false;
         _showOverlay = false;
       });
+
+      if (!widget.showTutorial) {
+        // 等待初始化遮罩淡出完成後，才允許 HomePage 顯示興趣面板。
+        await Future<void>.delayed(const Duration(milliseconds: 760));
+        if (!_isCurrent(token)) return;
+        await WidgetsBinding.instance.endOfFrame;
+        _completeHomeReady();
+      }
     } catch (error, stackTrace) {
       debugPrint('InitPage initialization failed: $error');
       debugPrintStack(stackTrace: stackTrace);
@@ -329,6 +339,15 @@ class _InitPageState extends State<InitPage> {
       _tutorialData = null;
       _tutorialImagesByPageId = const <String, Uint8List>{};
     });
+
+    await WidgetsBinding.instance.endOfFrame;
+    _completeHomeReady();
+  }
+
+  void _completeHomeReady() {
+    if (!_homeReadyCompleter.isCompleted) {
+      _homeReadyCompleter.complete();
+    }
   }
 
   bool _isCurrent(int token) {
@@ -584,7 +603,9 @@ class _InitPageState extends State<InitPage> {
           children: [
             IgnorePointer(
               ignoring: _showOverlay || _showTutorialLayer,
-              child: const HomePage(),
+              child: HomePage(
+                initialInterestSurveyReady: _homeReadyCompleter.future,
+              ),
             ),
 
             if (_showTutorialLayer &&
