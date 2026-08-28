@@ -19,8 +19,15 @@ import './drawer/profile_page.dart';
 import './drawer/my_houses_page.dart';
 import 'drawer/inventory_page.dart';
 
-class HomeDrawerPage extends StatelessWidget {
+class HomeDrawerPage extends StatefulWidget {
   const HomeDrawerPage({super.key});
+
+  @override
+  State<HomeDrawerPage> createState() => _HomeDrawerPageState();
+}
+
+class _HomeDrawerPageState extends State<HomeDrawerPage> {
+  bool _isSigningOut = false;
 
   @override
   Widget build(BuildContext context) {
@@ -235,8 +242,7 @@ class HomeDrawerPage extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      icon: const Icon(Icons.logout_rounded),
-                      label: const Text('登出'),
+                      label: Text(_isSigningOut ? '登出中…' : '登出'),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.redAccent,
                         side: BorderSide(
@@ -247,18 +253,50 @@ class HomeDrawerPage extends StatelessWidget {
                         ),
                         padding: const EdgeInsets.symmetric(vertical: 14.0),
                       ),
-                      onPressed: () async {
-                        Navigator.of(context).pop();
+                      icon: _isSigningOut
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  Colors.redAccent,
+                                ),
+                              ),
+                            )
+                          : const Icon(Icons.logout_rounded),
+                      onPressed: _isSigningOut
+                          ? null
+                          : () async {
+                              setState(() {
+                                _isSigningOut = true;
+                              });
 
-                        await AuthService.signOut();
+                              try {
+                                await AuthService.signOut();
 
-                        if (!context.mounted) return;
+                                if (!context.mounted) return;
 
-                        Navigator.of(context).pushAndRemoveUntil(
-                          MaterialPageRoute(builder: (_) => const AuthPage()),
-                          (route) => false,
-                        );
-                      },
+                                Navigator.of(context).pop();
+                                Navigator.of(context).pushAndRemoveUntil(
+                                  MaterialPageRoute(
+                                    builder: (_) => const AuthPage(),
+                                  ),
+                                  (route) => false,
+                                );
+                              } catch (error, stackTrace) {
+                                debugPrint('登出失敗：$error');
+                                debugPrintStack(stackTrace: stackTrace);
+
+                                if (!mounted) return;
+                                setState(() {
+                                  _isSigningOut = false;
+                                });
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('登出失敗，請稍後再試。')),
+                                );
+                              }
+                            },
                     ),
                   ),
                 ],
