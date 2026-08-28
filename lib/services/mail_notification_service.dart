@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../materials/app_data.dart';
+import 'official_mail_eligibility.dart';
 
 /// 統一處理：
 /// 1. FCM token 與官方信件 topic。
@@ -202,7 +203,6 @@ class MailNotificationService {
             debugPrint('監聽官方信件失敗：$error');
           },
         );
-
   }
 
   /// 進入 MailboxPage 時呼叫，避免 service 與頁面同時監聽相同資料。
@@ -242,10 +242,14 @@ class MailNotificationService {
     _officialActivationTimer = null;
 
     final now = DateTime.now();
-    final registeredAt = FirebaseAuth.instance.currentUser?.metadata.creationTime;
+    final currentUser = FirebaseAuth.instance.currentUser;
+    final registeredAt = currentUser?.metadata.creationTime;
+    final currentEmail = currentUser?.email;
     DateTime? nextActivationAt;
 
-    final hasOfficialUnread = _officialMailList.reversed.take(100).any((rawMail) {
+    final hasOfficialUnread = _officialMailList.reversed.take(100).any((
+      rawMail,
+    ) {
       if (rawMail is! Map) return false;
 
       final id = rawMail['id'];
@@ -262,15 +266,24 @@ class MailNotificationService {
         return false;
       }
 
-      if (registeredAt != null && registeredAt.isAfter(sendAt)) {
+      final mail = Map<String, dynamic>.from(rawMail);
+      if (!OfficialMailEligibility.isAvailable(
+        mail: mail,
+        uid: uid,
+        email: currentEmail,
+        registeredAt: registeredAt,
+        now: now,
+      )) {
         return false;
       }
 
       final readBy = <String>{
-        ...((rawMail['readBy'] as List?) ?? const <dynamic>[]).whereType<String>(),
+        ...((rawMail['readBy'] as List?) ?? const <dynamic>[])
+            .whereType<String>(),
       };
       final deletedBy = <String>{
-        ...((rawMail['deletedBy'] as List?) ?? const <dynamic>[]).whereType<String>(),
+        ...((rawMail['deletedBy'] as List?) ?? const <dynamic>[])
+            .whereType<String>(),
       };
 
       return !readBy.contains(uid) && !deletedBy.contains(uid);
@@ -279,7 +292,9 @@ class MailNotificationService {
     if (nextActivationAt != null) {
       final delay = nextActivationAt!.difference(DateTime.now());
       _officialActivationTimer = Timer(
-        delay.isNegative ? Duration.zero : delay + const Duration(milliseconds: 80),
+        delay.isNegative
+            ? Duration.zero
+            : delay + const Duration(milliseconds: 80),
         () => _recomputeUnreadFromWatcher(uid),
       );
     }

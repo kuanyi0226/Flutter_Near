@@ -14,11 +14,15 @@ class OfficialMailClaimResult {
   final int coins;
   final int oldWorldGold;
   final Map<String, int> items;
+  final String? title;
+  final String? badge;
 
   const OfficialMailClaimResult({
     required this.coins,
     required this.oldWorldGold,
     required this.items,
+    required this.title,
+    required this.badge,
   });
 }
 
@@ -301,7 +305,7 @@ class MailService {
   /// 透過 Cloud Function 安全領取官方信件附件。
   ///
   /// 後端 transaction 會同時驗證官方信件、永久領取 receipt，並更新
-  /// coin、old_world_gold 與 inventory，客戶端不負責安全判斷。
+  /// coin、old_world_gold、inventory、titles 與 badges，客戶端不負責安全判斷。
   static Future<OfficialMailClaimResult> claimOfficialMailReward(
     String mailId,
   ) async {
@@ -344,7 +348,14 @@ class MailService {
       coins: (rewards['coin'] as num?)?.toInt() ?? 0,
       oldWorldGold: (rewards['old_world_gold'] as num?)?.toInt() ?? 0,
       items: Map<String, int>.unmodifiable(items),
+      title: _optionalRewardString(rewards['title']),
+      badge: _optionalRewardString(rewards['badge']),
     );
+  }
+
+  static String? _optionalRewardString(dynamic value) {
+    final normalized = value is String ? value.trim() : '';
+    return normalized.isEmpty ? null : normalized;
   }
 
   static Map<String, int> _parseUnsoldItems(Map<String, dynamic> mailData) {

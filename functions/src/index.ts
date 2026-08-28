@@ -36,13 +36,14 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
-const officialMailTopic = "official_mail";
 const mailNotificationChannelId = "near_mail";
 
 type OfficialMailReward = {
   coin: number;
   oldWorldGold: number;
   inventory: Record<string, number>;
+  title: string | null;
+  badge: string | null;
 };
 
 function objectValue(value: unknown): Record<string, unknown> {
@@ -107,7 +108,43 @@ function parseOfficialMailReward(value: unknown): OfficialMailReward {
       100000,
     ),
     inventory,
+    title: optionalOfficialRewardString(reward.title, "稱號", 100),
+    badge: optionalOfficialBadge(reward.badge),
   };
+}
+
+function optionalOfficialRewardString(
+  value: unknown,
+  fieldName: string,
+  maximumLength: number,
+): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") {
+    throw new HttpsError(
+      "failed-precondition",
+      `官方信件${fieldName}必須是字串。`,
+    );
+  }
+  const normalized = value.trim();
+  if (normalized.length === 0 || normalized.length > maximumLength) {
+    throw new HttpsError(
+      "failed-precondition",
+      `官方信件${fieldName}長度必須是 1 到 ${maximumLength} 字。`,
+    );
+  }
+  return normalized;
+}
+
+function optionalOfficialBadge(value: unknown): string | null {
+  const badge = optionalOfficialRewardString(value, "徽章", 140);
+  if (badge === null) return null;
+  if (!/^[a-z0-9_]{1,120}_\d{8}$/.test(badge)) {
+    throw new HttpsError(
+      "failed-precondition",
+      "官方信件徽章格式必須是 badge_id_YYYYMMDD。",
+    );
+  }
+  return badge;
 }
 
 function notificationTokens(userData: Record<string, unknown>): string[] {
@@ -1055,6 +1092,47 @@ function officialMailSendAt(
   return value instanceof admin.firestore.Timestamp ? value : null;
 }
 
+function officialMailRegisteredBefore(
+  mail: OfficialMailElement,
+): admin.firestore.Timestamp | null {
+  const value = mail.registeredBefore;
+  return value instanceof admin.firestore.Timestamp
+    ? value
+    : officialMailSendAt(mail);
+}
+
+function officialMailIdentityHash(type: "uid" | "email", value: string): string {
+  const normalized = type === "email"
+    ? value.trim().toLowerCase()
+    : value.trim();
+  return createHash("sha256").update(`${type}:${normalized}`).digest("hex");
+}
+
+function officialMailRecipientHashes(mail: OfficialMailElement): Set<string> {
+  return new Set(
+    stringArray(mail.recipientHashes)
+      .filter((value) => /^[a-f0-9]{64}$/.test(value)),
+  );
+}
+
+type OfficialMailAuthIdentity = {
+  uid: string;
+  email: string | null;
+  createdAtMs: number;
+};
+
+function isSpecifiedOfficialMailRecipient(
+  mail: OfficialMailElement,
+  identity: OfficialMailAuthIdentity,
+): boolean {
+  if (mail.deliveryMode !== "specified") return true;
+
+  const hashes = officialMailRecipientHashes(mail);
+  if (hashes.has(officialMailIdentityHash("uid", identity.uid))) return true;
+  return identity.email !== null &&
+    hashes.has(officialMailIdentityHash("email", identity.email));
+}
+
 function stringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -1077,7 +1155,7 @@ function requireOfficialMailId(value: unknown): string {
 
 function requireAvailableOfficialMail(
   mail: OfficialMailElement,
-  authCreatedAtMs: number,
+  identity: OfficialMailAuthIdentity,
   now: admin.firestore.Timestamp,
 ): admin.firestore.Timestamp {
   const sendAt = officialMailSendAt(mail);
@@ -1092,25 +1170,45 @@ function requireAvailableOfficialMail(
     throw new HttpsError("failed-precondition", "此官方信件尚未寄送。");
   }
 
-  // 不需要在 users/{uid} 新增 createdAt 欄位。
-  // 直接使用 Firebase Authentication 的帳號建立時間判斷收件資格。
-  if (authCreatedAtMs > sendAt.toMillis()) {
+  const registeredBefore = officialMailRegisteredBefore(mail);
+  if (!registeredBefore) {
+    throw new HttpsError(
+      "failed-precondition",
+      "官方信件缺少有效的註冊截止時間。",
+    );
+  }
+
+  // 不需要在 users/{uid} 新增 createdAt 欄位；帳號建立時間以 Auth 為準。
+  if (identity.createdAtMs > registeredBefore.toMillis()) {
     throw new HttpsError(
       "permission-denied",
-      "此帳號建立於信件寄送之後，沒有這封官方信的收件資格。",
+      "此帳號不符合官方信件的註冊時間條件。",
+    );
+  }
+
+  if (!isSpecifiedOfficialMailRecipient(mail, identity)) {
+    throw new HttpsError(
+      "permission-denied",
+      "此帳號不在官方信件的指定收件名單中。",
     );
   }
 
   return sendAt;
 }
 
-async function authCreationTimeMs(uid: string): Promise<number> {
+async function officialMailAuthIdentity(
+  uid: string,
+): Promise<OfficialMailAuthIdentity> {
   const userRecord = await admin.auth().getUser(uid);
   const createdAtMs = Date.parse(userRecord.metadata.creationTime);
   if (!Number.isFinite(createdAtMs)) {
     throw new HttpsError("internal", "無法取得帳號建立時間。");
   }
-  return createdAtMs;
+  return {
+    uid,
+    email: userRecord.email?.trim().toLowerCase() ?? null,
+    createdAtMs,
+  };
 }
 
 /**
@@ -1131,6 +1229,9 @@ type OfficialMailTaskPayload = {
   title: string;
   body: string;
   createAtMs: number;
+  registeredBeforeMs: number;
+  deliveryMode: "global" | "specified";
+  recipientHashes: string[];
 };
 
 function officialMailTaskPayload(
@@ -1138,11 +1239,18 @@ function officialMailTaskPayload(
 ): OfficialMailTaskPayload | null {
   const id = typeof mail.id === "string" ? mail.id : "";
   const createAt = mail.createAt;
+  const registeredBefore = officialMailRegisteredBefore(mail);
+  const deliveryMode = mail.deliveryMode === "specified"
+    ? "specified"
+    : "global";
+  const recipientHashes = [...officialMailRecipientHashes(mail)].sort();
 
   // 新版排程只認 createAt，避免舊 createdAt 信件在部署後被重新排程。
   if (
     id.length === 0 ||
     !(createAt instanceof admin.firestore.Timestamp) ||
+    registeredBefore === null ||
+    (deliveryMode === "specified" && recipientHashes.length === 0) ||
     mail.sendNotification === false
   ) {
     return null;
@@ -1161,6 +1269,9 @@ function officialMailTaskPayload(
         ? mail.notificationBody
         : "SHELTER 官方傳來了一則新訊號。",
     createAtMs: createAt.toMillis(),
+    registeredBeforeMs: registeredBefore.toMillis(),
+    deliveryMode,
+    recipientHashes,
   };
 }
 
@@ -1279,7 +1390,7 @@ async function enqueueOfficialMailTask(
       {
         id: taskId,
         scheduleTime,
-        dispatchDeadlineSeconds: 60,
+        dispatchDeadlineSeconds: 300,
       },
     );
 
@@ -1370,17 +1481,182 @@ export const scheduleOfficialMailNotification = onDocumentWritten(
   },
 );
 
+function chunkValues<T>(values: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let index = 0; index < values.length; index += size) {
+    result.push(values.slice(index, index + size));
+  }
+  return result;
+}
+
+async function specifiedOfficialMailUsers(
+  mailId: string,
+): Promise<admin.auth.UserRecord[]> {
+  const targetSnap = await db.collection("official")
+    .doc("official_mail")
+    .collection("targets")
+    .doc(mailId)
+    .get();
+  if (!targetSnap.exists) {
+    throw new Error(`指定發送名單不存在：mailId=${mailId}`);
+  }
+
+  const recipients = [...new Set(stringArray(targetSnap.data()?.recipients)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0))];
+  if (recipients.length === 0 || recipients.length > 500) {
+    throw new Error(`指定發送名單數量不合法：mailId=${mailId}`);
+  }
+
+  const identifiers = recipients.map((value) =>
+    value.includes("@") ? {email: value.toLowerCase()} : {uid: value}
+  );
+  const users: admin.auth.UserRecord[] = [];
+  for (const batch of chunkValues(identifiers, 100)) {
+    const result = await admin.auth().getUsers(batch);
+    users.push(...result.users);
+  }
+  return users;
+}
+
+async function allOfficialMailUsers(): Promise<admin.auth.UserRecord[]> {
+  const users: admin.auth.UserRecord[] = [];
+  let pageToken: string | undefined;
+  do {
+    const page = await admin.auth().listUsers(1000, pageToken);
+    users.push(...page.users);
+    pageToken = page.pageToken;
+  } while (pageToken);
+  return users;
+}
+
+function authUserCreatedAtMs(user: admin.auth.UserRecord): number | null {
+  const createdAtMs = Date.parse(user.metadata.creationTime);
+  return Number.isFinite(createdAtMs) ? createdAtMs : null;
+}
+
+function authUserMatchesHashes(
+  user: admin.auth.UserRecord,
+  hashes: Set<string>,
+): boolean {
+  if (hashes.has(officialMailIdentityHash("uid", user.uid))) return true;
+  return typeof user.email === "string" &&
+    hashes.has(officialMailIdentityHash("email", user.email));
+}
+
+async function sendOfficialMailDirectly(
+  payload: OfficialMailTaskPayload,
+): Promise<number> {
+  const authUsers = payload.deliveryMode === "specified"
+    ? await specifiedOfficialMailUsers(payload.mailId)
+    : await allOfficialMailUsers();
+  const hashes = new Set(payload.recipientHashes);
+  const latestEligibleCreationMs = Math.min(
+    payload.createAtMs,
+    payload.registeredBeforeMs,
+  );
+  const eligibleUsers = authUsers.filter((user) => {
+    const createdAtMs = authUserCreatedAtMs(user);
+    if (createdAtMs === null || createdAtMs > latestEligibleCreationMs) {
+      return false;
+    }
+    return payload.deliveryMode !== "specified" ||
+      authUserMatchesHashes(user, hashes);
+  });
+
+  const userSnapshots: admin.firestore.DocumentSnapshot[] = [];
+  for (const batch of chunkValues(eligibleUsers, 100)) {
+    const snapshots = await db.getAll(
+      ...batch.map((user) => db.collection("users").doc(user.uid)),
+    );
+    userSnapshots.push(...snapshots);
+  }
+
+  const tokenOwners = new Map<
+    string,
+    {uid: string; data: Record<string, unknown>}
+  >();
+  for (const snapshot of userSnapshots) {
+    if (!snapshot.exists) continue;
+    const data = snapshot.data() ?? {};
+    if (!wantsMailNotification(data)) continue;
+    for (const token of notificationTokens(data)) {
+      tokenOwners.set(token, {uid: snapshot.id, data});
+    }
+  }
+
+  const tokens = [...tokenOwners.keys()];
+  const invalidByUid = new Map<string, Set<string>>();
+  let successCount = 0;
+  for (const batch of chunkValues(tokens, 500)) {
+    const response = await admin.messaging().sendEachForMulticast({
+      notification: {title: payload.title, body: payload.body},
+      data: {
+        kind: "mail",
+        mailId: payload.mailId,
+        mailType: payload.mailType,
+      },
+      android: {
+        priority: "high",
+        notification: {
+          channelId: mailNotificationChannelId,
+          sound: "default",
+        },
+      },
+      apns: {
+        headers: {"apns-priority": "10"},
+        payload: {aps: {sound: "default"}},
+      },
+      tokens: batch,
+    });
+    successCount += response.successCount;
+
+    response.responses.forEach((result, index) => {
+      if (
+        result.error?.code !== "messaging/registration-token-not-registered" &&
+        result.error?.code !== "messaging/invalid-registration-token"
+      ) {
+        return;
+      }
+      const token = batch[index];
+      const owner = tokenOwners.get(token);
+      if (!owner) return;
+      const invalid = invalidByUid.get(owner.uid) ?? new Set<string>();
+      invalid.add(token);
+      invalidByUid.set(owner.uid, invalid);
+    });
+  }
+
+  await Promise.all([...invalidByUid.entries()].map(async ([uid, invalid]) => {
+    const invalidTokens = [...invalid];
+    const ownerData = tokenOwners.get(invalidTokens[0])?.data ?? {};
+    const update: Record<string, admin.firestore.FieldValue> = {
+      fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens),
+    };
+    if (
+      typeof ownerData.fcmToken === "string" &&
+      invalid.has(ownerData.fcmToken)
+    ) {
+      update.fcmToken = admin.firestore.FieldValue.delete();
+    }
+    await db.collection("users").doc(uid).update(update);
+  }));
+
+  return successCount;
+}
+
 /**
  * Cloud Tasks 到 createAt 時只執行這個 function。
  *
- * 這裡完全不讀 Firestore，也不寫 Firestore：
- * Cloud Task payload 已經包含推播所需資料。
+ * 所有官方信都精準篩選 Firebase Auth 建立時間與
+ * users/{uid}.settings.mailNotification；指定信再加上 UID／email 名單。
  *
  * 成功 return 後 Cloud Tasks 會移除 task。
  * FCM send 失敗則丟出例外，由 Cloud Tasks 依 retryConfig 自動重試。
  */
 export const deliverOfficialMailNotification = onTaskDispatched(
   {
+    timeoutSeconds: 300,
     retryConfig: {
       maxAttempts: 5,
       minBackoffSeconds: 30,
@@ -1409,11 +1685,23 @@ export const deliverOfficialMailNotification = onTaskDispatched(
       Number.isFinite(payload.createAtMs)
         ? payload.createAtMs
         : 0;
+    const registeredBeforeMs =
+      typeof payload.registeredBeforeMs === "number" &&
+      Number.isFinite(payload.registeredBeforeMs)
+        ? payload.registeredBeforeMs
+        : 0;
+    const deliveryMode = payload.deliveryMode === "specified"
+      ? "specified"
+      : "global";
+    const recipientHashes = stringArray(payload.recipientHashes)
+      .filter((value) => /^[a-f0-9]{64}$/.test(value));
 
     if (
       mailId.length === 0 ||
       !/^[A-Za-z0-9_-]{1,100}$/.test(mailId) ||
-      createAtMs <= 0
+      createAtMs <= 0 ||
+      registeredBeforeMs <= 0 ||
+      (deliveryMode === "specified" && recipientHashes.length === 0)
     ) {
       // 無效 payload 不重試。
       console.error("[OfficialMail] Cloud Task payload 不合法", request.data);
@@ -1428,39 +1716,22 @@ export const deliverOfficialMailNotification = onTaskDispatched(
       );
     }
 
-    await admin.messaging().send({
-      topic: officialMailTopic,
-      notification: {
-        title,
-        body,
-      },
-      data: {
-        kind: "mail",
-        mailId,
-        mailType,
-      },
-      android: {
-        priority: "high",
-        notification: {
-          channelId: mailNotificationChannelId,
-          sound: "default",
-        },
-      },
-      apns: {
-        headers: {
-          "apns-priority": "10",
-        },
-        payload: {
-          aps: {
-            sound: "default",
-          },
-        },
-      },
-    });
+    const normalizedPayload: OfficialMailTaskPayload = {
+      mailId,
+      mailType,
+      title,
+      body,
+      createAtMs,
+      registeredBeforeMs,
+      deliveryMode,
+      recipientHashes,
+    };
+    const successCount = await sendOfficialMailDirectly(normalizedPayload);
 
     console.log(
       `[OfficialMail] Cloud Task 推播完成 mailId=${mailId}, ` +
-      `createAt=${new Date(createAtMs).toISOString()}`,
+      `createAt=${new Date(createAtMs).toISOString()}, ` +
+      `mode=精準發送 ${successCount} 個裝置`,
     );
   },
 );
@@ -1471,7 +1742,7 @@ export const markOfficialMailRead = onCall(async (request) => {
   if (!uid) throw new HttpsError("unauthenticated", "請先登入。");
 
   const mailId = requireOfficialMailId(request.data?.mailId);
-  const createdAtMs = await authCreationTimeMs(uid);
+  const identity = await officialMailAuthIdentity(uid);
   const officialRef = db.collection("official").doc("official_mail");
 
   await db.runTransaction(async (transaction) => {
@@ -1494,7 +1765,7 @@ export const markOfficialMailRead = onCall(async (request) => {
 
     const now = admin.firestore.Timestamp.now();
     const mail = objectValue(rawList[index]);
-    requireAvailableOfficialMail(mail, createdAtMs, now);
+    requireAvailableOfficialMail(mail, identity, now);
 
     if (stringArray(mail.deletedBy).includes(uid)) {
       throw new HttpsError("failed-precondition", "此信件已刪除。");
@@ -1521,7 +1792,7 @@ export const claimOfficialMailReward = onCall(async (request) => {
   if (!uid) throw new HttpsError("unauthenticated", "請先登入。");
 
   const mailId = requireOfficialMailId(request.data?.mailId);
-  const createdAtMs = await authCreationTimeMs(uid);
+  const identity = await officialMailAuthIdentity(uid);
   const officialRef = db.collection("official").doc("official_mail");
   const userRef = db.collection("users").doc(uid);
 
@@ -1552,7 +1823,7 @@ export const claimOfficialMailReward = onCall(async (request) => {
 
     const now = admin.firestore.Timestamp.now();
     const targetMail = objectValue(rawList[index]);
-    requireAvailableOfficialMail(targetMail, createdAtMs, now);
+    requireAvailableOfficialMail(targetMail, identity, now);
 
     if (stringArray(targetMail.deletedBy).includes(uid)) {
       throw new HttpsError("failed-precondition", "此信件已刪除。");
@@ -1568,7 +1839,9 @@ export const claimOfficialMailReward = onCall(async (request) => {
     if (
       reward.coin === 0 &&
       reward.oldWorldGold === 0 &&
-      Object.keys(reward.inventory).length === 0
+      Object.keys(reward.inventory).length === 0 &&
+      reward.title === null &&
+      reward.badge === null
     ) {
       throw new HttpsError("failed-precondition", "這封信的獎勵內容為空。");
     }
@@ -1594,12 +1867,30 @@ export const claimOfficialMailReward = onCall(async (request) => {
 
     const nextCoin = currentCoin + reward.coin;
     const nextOldWorldGold = currentOldWorldGold + reward.oldWorldGold;
+    const currentTitles = stringArray(userData.titles);
+    const currentBadges = stringArray(userData.badges);
+    const nextTitles = reward.title !== null &&
+      !currentTitles.some((value) =>
+        value.replace(/^\[selected\]/, "") === reward.title
+      )
+      ? [...currentTitles, reward.title]
+      : currentTitles;
+    const nextBadges = reward.badge !== null &&
+      !currentBadges.some((value) =>
+        value.replace(/^\[selected\]/, "") === reward.badge
+      )
+      ? [...currentBadges, reward.badge]
+      : currentBadges;
 
-    transaction.set(userRef, {
+    const userUpdates: Record<string, unknown> = {
       coin: nextCoin,
       old_world_gold: nextOldWorldGold,
       inventory: updatedInventory,
-    }, {merge: true});
+    };
+    if (reward.title !== null) userUpdates.titles = nextTitles;
+    if (reward.badge !== null) userUpdates.badges = nextBadges;
+    // 完整替換 inventory；禁止使用 merge，避免已不存在的 key 被保留。
+    transaction.update(userRef, userUpdates);
 
     const nextList = [...rawList];
     nextList[index] = {
@@ -1614,6 +1905,8 @@ export const claimOfficialMailReward = onCall(async (request) => {
         coin: reward.coin,
         old_world_gold: reward.oldWorldGold,
         inventory: reward.inventory,
+        title: reward.title,
+        badge: reward.badge,
       },
       balances: {
         coin: nextCoin,
@@ -1630,7 +1923,7 @@ export const deleteOfficialMail = onCall(async (request) => {
   if (!uid) throw new HttpsError("unauthenticated", "請先登入。");
 
   const mailId = requireOfficialMailId(request.data?.mailId);
-  const createdAtMs = await authCreationTimeMs(uid);
+  const identity = await officialMailAuthIdentity(uid);
   const officialRef = db.collection("official").doc("official_mail");
 
   await db.runTransaction(async (transaction) => {
@@ -1653,7 +1946,7 @@ export const deleteOfficialMail = onCall(async (request) => {
 
     const now = admin.firestore.Timestamp.now();
     const targetMail = objectValue(rawList[index]);
-    requireAvailableOfficialMail(targetMail, createdAtMs, now);
+    requireAvailableOfficialMail(targetMail, identity, now);
 
     const readBy = stringArray(targetMail.readBy);
     const claimedBy = stringArray(targetMail.claimedBy);

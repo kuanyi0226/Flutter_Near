@@ -3,6 +3,7 @@ import 'dart:async';
 // lib/screens/mailbox_page.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_remote_config/firebase_remote_config.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -14,6 +15,9 @@ import '../../classes/artifact.dart';
 import '../../services/mail_service.dart';
 import '../../services/mail_notification_service.dart';
 import '../../services/local_database_service.dart';
+import '../../services/badge_service.dart';
+import '../../services/init_content_cache_service.dart';
+import '../../services/official_mail_eligibility.dart';
 
 /// 統合私人信件與全服信件的顯示模型。
 class MailItem {
@@ -32,6 +36,9 @@ class MailItem {
   final int attachedOldWorldGold;
   final Map<String, int> unsoldItems;
   final Map<String, int> rewardItems;
+  final String? rewardTitle;
+  final String? rewardBadge;
+  final String? rewardBadgeNameZh;
   final bool isClaimed;
 
   const MailItem({
@@ -48,6 +55,9 @@ class MailItem {
     this.attachedOldWorldGold = 0,
     this.unsoldItems = const <String, int>{},
     this.rewardItems = const <String, int>{},
+    this.rewardTitle,
+    this.rewardBadge,
+    this.rewardBadgeNameZh,
     this.isClaimed = true,
   });
 
@@ -175,11 +185,26 @@ class MailboxPage extends StatefulWidget {
 
 class _MailboxPageState extends State<MailboxPage> {
   Timer? _officialActivationTimer;
+  Map<String, BadgeInfo> _badgeInfoById = const <String, BadgeInfo>{};
 
   @override
   void initState() {
     super.initState();
     unawaited(MailNotificationService.pauseUnreadWatcherForMailbox());
+    unawaited(_loadBadgeInfo());
+  }
+
+  Future<void> _loadBadgeInfo() async {
+    final cached = await InitContentCacheService.readLatest(
+      InitContentCacheService.badgeInfoDataset,
+    );
+    final raw =
+        (cached ?? FirebaseRemoteConfig.instance.getString('badge_info')).trim();
+    final infos = BadgeInfo.fromRemoteConfig(raw);
+    if (!mounted) return;
+    setState(() {
+      _badgeInfoById = <String, BadgeInfo>{for (final info in infos) info.id: info};
+    });
   }
 
   @override
@@ -326,6 +351,8 @@ class _MailboxPageState extends State<MailboxPage> {
 
                   final registeredAt =
                       FirebaseAuth.instance.currentUser?.metadata.creationTime;
+                  final currentUser = FirebaseAuth.instance.currentUser;
+                  final currentEmail = currentUser?.email;
                   final now = DateTime.now();
                   DateTime? nextOfficialActivationAt;
 
@@ -356,8 +383,13 @@ class _MailboxPageState extends State<MailboxPage> {
                       continue;
                     }
 
-                    // 只有寄送時間以前已建立的 Firebase Auth 帳號能看到此信。
-                    if (registeredAt != null && registeredAt.isAfter(sendAt)) {
+                    if (!OfficialMailEligibility.isAvailable(
+                      mail: data,
+                      uid: uid,
+                      email: currentEmail,
+                      registeredAt: registeredAt,
+                      now: now,
+                    )) {
                       continue;
                     }
 
@@ -395,6 +427,9 @@ class _MailboxPageState extends State<MailboxPage> {
                         attachedOldWorldGold:
                             (reward['old_world_gold'] as num?)?.toInt() ?? 0,
                         rewardItems: _parseInventoryReward(reward),
+                        rewardTitle: _parseOptionalString(reward['title']),
+                        rewardBadge: _parseOptionalString(reward['badge']),
+                        rewardBadgeNameZh: _badgeNameZh(reward['badge']),
                         isClaimed: type == MailType.reward.name
                             ? claimedBy.contains(uid)
                             : true,
@@ -569,7 +604,7 @@ class _MailboxPageState extends State<MailboxPage> {
                                   ] else if (mail.isOfficialReward) ...[
                                     const SizedBox(height: 5),
                                     Text(
-                                      '站緣幣 ${mail.attachedCoin}｜舊世金 ${mail.attachedOldWorldGold}｜道具 ${mail.rewardItemCount} 件',
+                                      _officialRewardSummary(mail),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -667,6 +702,30 @@ class _MailboxPageState extends State<MailboxPage> {
     }
     return result;
   }
+
+  String? _badgeNameZh(dynamic rawBadge) {
+    final badge = _parseOptionalString(rawBadge);
+    final badgeId = BadgeService.badgeIdFromValue(badge);
+    if (badgeId == null) return null;
+    final nameZh = _badgeInfoById[badgeId]?.nameZh.trim() ?? '';
+    return nameZh.isEmpty ? badgeId : nameZh;
+  }
+
+  static String? _parseOptionalString(dynamic value) {
+    final normalized = value is String ? value.trim() : '';
+    return normalized.isEmpty ? null : normalized;
+  }
+
+  static String _officialRewardSummary(MailItem mail) {
+    final parts = <String>[
+      if (mail.attachedCoin > 0) '站緣幣 ${mail.attachedCoin}',
+      if (mail.attachedOldWorldGold > 0) '舊世金 ${mail.attachedOldWorldGold}',
+      if (mail.rewardItemCount > 0) '道具 ${mail.rewardItemCount} 件',
+      if (mail.rewardTitle != null) '稱號',
+      if (mail.rewardBadge != null) '徽章',
+    ];
+    return parts.join('｜');
+  }
 }
 
 class _AttachmentStatusBadge extends StatelessWidget {
@@ -712,6 +771,7 @@ class MailDetailPage extends StatefulWidget {
 
 class _MailDetailPageState extends State<MailDetailPage> {
   late bool _isClaimed;
+  String? _rewardBadgeNameZh;
   bool _isClaiming = false;
   bool _isDeleting = false;
   final LocalDatabaseService _localDatabase = LocalDatabaseService.instance;
@@ -725,6 +785,23 @@ class _MailDetailPageState extends State<MailDetailPage> {
   void initState() {
     super.initState();
     _isClaimed = mail.isClaimed;
+    _rewardBadgeNameZh = mail.rewardBadgeNameZh;
+    if (mail.rewardBadge != null) unawaited(_loadRewardBadgeName());
+  }
+
+  Future<void> _loadRewardBadgeName() async {
+    final badgeId = BadgeService.badgeIdFromValue(mail.rewardBadge);
+    if (badgeId == null) return;
+    final cached = await InitContentCacheService.readLatest(
+      InitContentCacheService.badgeInfoDataset,
+    );
+    final raw =
+        (cached ?? FirebaseRemoteConfig.instance.getString('badge_info')).trim();
+    final infos = BadgeInfo.fromRemoteConfig(raw);
+    final matched = infos.where((info) => info.id == badgeId).firstOrNull;
+    final nameZh = matched?.nameZh.trim() ?? '';
+    if (!mounted || nameZh.isEmpty) return;
+    setState(() => _rewardBadgeNameZh = nameZh);
   }
 
   void _queueCollectableArtifactLoad(Iterable<String> inventoryKeys) {
@@ -830,6 +907,8 @@ class _MailDetailPageState extends State<MailDetailPage> {
         if (result.coins > 0) '${result.coins} 站緣幣',
         if (result.oldWorldGold > 0) '${result.oldWorldGold} 舊世金',
         if (itemCount > 0) '$itemCount 件素材／道具',
+        if (result.title != null) '稱號「${result.title}」',
+        if (result.badge != null) '徽章',
       ];
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1195,6 +1274,69 @@ class _MailDetailPageState extends State<MailDetailPage> {
             const SizedBox(height: 8),
             ...mail.rewardItems.entries.map(_buildReturnedItemRow),
           ],
+          if (mail.rewardTitle != null) ...[
+            const SizedBox(height: 14),
+            _buildTextRewardAttachment(
+              icon: Icons.military_tech_rounded,
+              label: '稱號',
+              value: mail.rewardTitle!,
+              color: const Color(0xFFE0B36A),
+            ),
+          ],
+          if (mail.rewardBadge != null) ...[
+            const SizedBox(height: 10),
+            _buildTextRewardAttachment(
+              icon: Icons.workspace_premium_rounded,
+              label: '徽章',
+              value: _rewardBadgeNameZh ?? mail.rewardBadge!,
+              color: const Color(0xFF75D5FF),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTextRewardAttachment({
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.07),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withOpacity(0.18)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 24),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '可領取$label',
+                  style: const TextStyle(
+                    color: AppColors.bodyText,
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.titleText,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
