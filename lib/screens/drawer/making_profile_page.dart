@@ -926,6 +926,8 @@ class _ProfileShareCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _buildBranding(activeStyle),
+                const SizedBox(height: 12),
                 _buildIdentity(activeStyle),
                 const SizedBox(height: 8),
                 if (customText.isNotEmpty) ...[
@@ -1026,6 +1028,59 @@ class _ProfileShareCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildBranding(ProfileCardStyle style) {
+    return Row(
+      children: [
+        Container(
+          width: 24,
+          height: 24,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: style.textColor.withOpacity(.12),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: style.accentColor.withOpacity(.72)),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Image.asset('assets/img/app_icon.png', fit: BoxFit.cover),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'NEAR',
+                    style: TextStyle(
+                      color: style.textColor,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  TextSpan(
+                    text: ' / SURVIVOR ARCHIVE',
+                    style: TextStyle(
+                      color: style.mutedTextColor,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.05,
+                    ),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
