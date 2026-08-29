@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../classes/artifact.dart';
 import '../../classes/chat_message.dart';
+import '../transaction_service.dart';
 
 class ChatroomService {
   final String stationId;
@@ -73,48 +74,19 @@ class ChatroomService {
     String? senderAvatar,
     String? senderBadge,
   }) async {
-    final userRef = _firestore.collection('users').doc(senderId);
-    final now = DateTime.now();
-    final messageId = _timestampMessageId(now);
-    final messageRef = _messagesRef.doc(messageId);
-
-    await _firestore.runTransaction((transaction) async {
-      final userSnapshot = await transaction.get(userRef);
-      if (!userSnapshot.exists) {
-        throw StateError('找不到使用者資料。');
-      }
-
-      final inventory = Map<String, dynamic>.from(
-        userSnapshot.data()?['inventory'] as Map? ?? const <String, dynamic>{},
-      );
-      final tokenCount = (inventory[tokenItemId] as num?)?.toInt() ?? 0;
-      if (tokenCount <= 0) {
-        throw StateError('守護神信物不足。');
-      }
-
-      if (tokenCount == 1) {
-        inventory.remove(tokenItemId);
-      } else {
-        inventory[tokenItemId] = tokenCount - 1;
-      }
-
-      transaction.update(userRef, {'inventory': inventory});
-      transaction.set(messageRef, {
-        'messageType': ChatMessage.guardianBlessingType,
-        'text': '守護神祝福',
-        'senderId': senderId,
-        'senderName': senderName,
-        'senderImgUrl': senderImgUrl,
-        'senderTitle': senderTitle,
-        'senderAvatar': senderAvatar,
-        'senderBadge': senderBadge,
+    if (senderId.isEmpty) throw StateError('尚未登入。');
+    await EconomyTransactionService.execute(
+      operation: 'create_guardian_blessing',
+      payload: <String, dynamic>{
+        'stationId': stationId,
         'guardianId': guardianId,
         'tokenItemId': tokenItemId,
         'blessingText': blessingText,
-        'claimedBy': null,
-        'sentTime': Timestamp.fromDate(now),
-      });
-    });
+        'senderTitle': senderTitle,
+        'senderAvatar': senderAvatar,
+        'senderBadge': senderBadge,
+      },
+    );
   }
 
   Future<void> createCollectableMessage({
@@ -171,91 +143,20 @@ class ChatroomService {
     String? senderAvatar,
     String? senderBadge,
   }) async {
-    final userRef = _firestore.collection('users').doc(senderId);
-    final now = DateTime.now();
-    final messageRef = _messagesRef.doc(_timestampMessageId(now));
-    late CraftedArtifact artifact;
-
-    await _firestore.runTransaction((transaction) async {
-      final statusSnapshot = await transaction.get(_stationStatusRef);
-      final rawFeast = statusSnapshot.data()?['chat_room_feast'];
-      final currentFeast = rawFeast is Map
-          ? ChatRoomFeastStatus.tryParse(Map<String, dynamic>.from(rawFeast))
-          : null;
-      if (currentFeast != null && currentFeast.endTime.isAfter(now)) {
-        throw StateError('等待目前的宴會結束才能舉辦');
-      }
-
-      final userSnapshot = await transaction.get(userRef);
-      final collectableRef = CollectableRef.parse(collectableKey);
-      if (collectableRef.craftType != 'brew' ||
-          collectableRef.artifactId == null) {
-        throw StateError('只有釀造酒可以舉行星釀宴會。');
-      }
-
-      final artifactRef = _firestore
-          .collection('artifacts')
-          .doc(collectableRef.artifactId);
-      final artifactSnapshot = await transaction.get(artifactRef);
-      if (!artifactSnapshot.exists) {
-        throw StateError('找不到這件釀造酒的製品資料。');
-      }
-
-      artifact = CraftedArtifact.fromFirestore(artifactSnapshot);
-      if (artifact.craftType != 'brew') {
-        throw StateError('這件收藏品不是釀造酒。');
-      }
-
-      final inventory = Map<String, dynamic>.from(
-        userSnapshot.data()?['inventory'] as Map? ?? const <String, dynamic>{},
-      );
-      final count = (inventory[collectableKey] as num?)?.toInt() ?? 0;
-      if (count <= 0) throw StateError('這件釀造酒已不在你的收藏中。');
-      if (count == 1) {
-        inventory.remove(collectableKey);
-      } else {
-        inventory[collectableKey] = count - 1;
-      }
-
-      final feastEndsAt = now.add(const Duration(hours: 2));
-      transaction.delete(artifactRef);
-      // 使用完整 inventory update，確保最後一件收藏品真的被移除，不使用 merge。
-      transaction.update(userRef, {'inventory': inventory});
-      final brewColorHex = artifact.craftData['colorHex']?.toString();
-      transaction.set(_stationStatusRef, {
-        'chat_room_feast': ChatRoomFeastStatus(
-          messageId: messageRef.id,
-          senderId: senderId,
-          senderName: senderName,
-          collectableKey: collectableKey,
-          brewColorHex: brewColorHex,
-          startedAt: now,
-          endTime: feastEndsAt,
-          cheerCount: 0,
-          cheeredBy: const <String>[],
-        ).toMap(),
-      }, SetOptions(merge: true));
-      transaction.set(
-        messageRef,
-        ChatMessage(
-          messageId: messageRef.id,
-          messageType: ChatMessage.feastType,
-          text: '$senderName\n在此站點舉行了星釀宴會',
-          senderId: senderId,
-          senderName: senderName,
-          senderImgUrl: senderImgUrl,
-          senderTitle: senderTitle,
-          senderAvatar: senderAvatar,
-          senderBadge: senderBadge,
-          sentTime: now,
-          collectableKey: collectableKey,
-          collectableData: artifact.toCacheMap(),
-          feastEndsAt: feastEndsAt,
-        ).toJson(),
-      );
-    });
-
-    return artifact;
+    if (senderId.isEmpty) throw StateError('尚未登入。');
+    final response = await EconomyTransactionService.execute(
+      operation: 'create_chat_feast',
+      payload: <String, dynamic>{
+        'stationId': stationId,
+        'collectableKey': collectableKey,
+        'senderTitle': senderTitle,
+        'senderAvatar': senderAvatar,
+        'senderBadge': senderBadge,
+      },
+    );
+    final rawArtifact = response['artifact'];
+    if (rawArtifact is! Map) throw StateError('釀造酒資料格式錯誤。');
+    return CraftedArtifact.fromMap(Map<String, dynamic>.from(rawArtifact));
   }
 
   Future<void> cheerFeast({

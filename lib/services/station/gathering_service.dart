@@ -1,11 +1,8 @@
 // lib/services/gathering_service.dart
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart';
-import '../game_core_service.dart';
+import '../transaction_service.dart';
 
 class GatheringService {
-  static final FirebaseFirestore _db = FirebaseFirestore.instance;
-
   // Constants for game balance
   static const int collectorCost = 15;
   static const int energyPerUnit = 5;
@@ -20,30 +17,21 @@ class GatheringService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('User not logged in.');
 
-    final int totalEnergyCost = quantity * energyPerUnit;
-
-    // 1. 扣除資源
-    await GameCoreService.consumeResources(
-      energyCost: totalEnergyCost,
-      coinCost: collectorCost,
-    );
-
-    final docRef = _db
-        .collection('stations')
-        .doc(stationId)
-        .collection('gatherings')
-        .doc('shared_field');
-
-    await docRef.set({
-      'slots': {
-        slotIndex.toString(): {
-          'state': 'gathering',
-          'qty': quantity,
-          'startTime': FieldValue.serverTimestamp(),
-          'ownerId': user.uid, // 🌟 標記這台機器是誰的
-        },
+    final result = await EconomyTransactionService.execute(
+      operation: 'start_gathering',
+      payload: <String, dynamic>{
+        'stationId': stationId,
+        'slotIndex': slotIndex,
+        'quantity': quantity,
       },
-    }, SetOptions(merge: true));
+    );
+    final coin = (result['coin'] as num?)?.toInt() ?? user.coin;
+    final energy = (result['energy'] as num?)?.toInt() ?? 0;
+    final dateKey = result['dateKey']?.toString() ?? '';
+    AppData.stationUser = user.copyWith(
+      coin: coin,
+      energy: <String, dynamic>{'current': energy, 'lastUpdated': dateKey},
+    );
   }
 
   // Harvest or clear an expired slot
@@ -55,43 +43,16 @@ class GatheringService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('User not logged in.');
 
-    final Timestamp startTs = slotData['startTime'];
-    final int qty = slotData['qty'] ?? 0;
-
-    final DateTime startTime = startTs.toDate();
-    final DateTime now = DateTime.now();
-
-    final int requiredHours = qty * hoursPerUnit;
-    final DateTime finishTime = startTime.add(Duration(hours: requiredHours));
-    final DateTime expireTime = finishTime.add(
-      const Duration(hours: expireHours),
+    if (slotData.isEmpty) throw Exception('找不到採集資料');
+    final result = await EconomyTransactionService.execute(
+      operation: 'harvest_gathering',
+      payload: <String, dynamic>{
+        'stationId': stationId,
+        'slotIndex': slotIndex,
+      },
     );
-
-    final docRef = _db
-        .collection('stations')
-        .doc(stationId)
-        .collection('gatherings')
-        .doc('shared_field');
-
-    if (now.isAfter(expireTime)) {
-      // Expired: Just clear the slot, no items rewarded
-      await docRef.update({
-        'slots.${slotIndex.toString()}': {'state': 'empty'},
-      });
+    if (result['expired'] == true) {
       throw Exception('The lumen sand has dissipated into the wasteland.');
-    } else if (now.isAfter(finishTime)) {
-      // Success: Add items and clear the slot
-      await GameCoreService.addToInventory(
-        itemCategory: 'material',
-        itemId: 'lumen_sand',
-        amount: qty,
-      );
-
-      await docRef.update({
-        'slots.${slotIndex.toString()}': {'state': 'empty'},
-      });
-    } else {
-      throw Exception('採集尚未結束');
     }
   }
 }

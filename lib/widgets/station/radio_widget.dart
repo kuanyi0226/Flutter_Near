@@ -9,7 +9,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import '../../services/station/radio_service.dart';
 import '../../materials/app_data.dart';
-import '../../services/avatar_service.dart';
 import '../../materials/avatar_info.dart';
 import '../../materials/app_colors.dart';
 import 'studio_widget.dart';
@@ -363,9 +362,6 @@ class _OriginalRadioWidgetState extends State<_OriginalRadioWidget>
         final parts = resultUrlOrMemory.substring(8).split(':');
         final avatarId = parts[0];
         final fragIndex = int.parse(parts[1]);
-
-        // 寫入背包 (自動防呆防重複，不浪費 Firebase 讀取次數)
-        await AvatarService.saveMemoryFragment(userId, avatarId, fragIndex);
 
         // 跳出展示視窗
         if (mounted) _showMemoryDialog(avatarId, fragIndex);

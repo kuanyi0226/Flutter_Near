@@ -1,11 +1,8 @@
 // lib/services/avatar_service.dart
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../materials/avatar_info.dart';
 
 class AvatarService {
-  static final FirebaseFirestore _db = FirebaseFirestore.instance;
-
   /// 透過 avatarId 獲取完整的英靈資訊 (包含名稱、圖片路徑、顏色等)
   static AvatarInfoDef getAvatarInfo(String avatarId) {
     return AvatarDictionary.get(avatarId);
@@ -17,19 +14,6 @@ class AvatarService {
     String avatarId,
     int fragmentIndex,
   ) async {
-    final docRef = _db.collection('users').doc(userId);
-
-    try {
-      await docRef.update({
-        FieldPath(['inventory', '[avatar_memory]$avatarId']):
-            FieldValue.arrayUnion([fragmentIndex]),
-      });
-    } catch (e) {
-      await docRef.set({
-        'inventory': {
-          '[avatar_memory]$avatarId': FieldValue.arrayUnion([fragmentIndex]),
-        },
-      }, SetOptions(merge: true));
-    }
+    throw UnsupportedError('記憶殘片已由收音機後端交易 API 在轉台時直接發放。');
   }
 }

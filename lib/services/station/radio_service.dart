@@ -9,13 +9,12 @@ import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:near/classes/artifact.dart';
-import 'package:near/materials/app_data.dart';
 import 'package:near/materials/inventory_dictionary.dart';
 import 'package:near/services/crash_reporting_service.dart';
 import 'package:near/services/local_database_service.dart';
 import 'package:near/services/station_service.dart';
+import 'package:near/services/transaction_service.dart';
 
 /// 單一可演奏音高的定義。
 class StudioNoteDefinition {
@@ -359,6 +358,7 @@ class RadioService {
   final FirebaseStorage _storage = FirebaseStorage.instance;
   final LocalDatabaseService _localDb = LocalDatabaseService.instance;
   final Random _random = Random();
+  Map<String, dynamic>? _pendingTuneResult;
 
   /// flutter_soloud 是整個 App 共用的 native 音訊引擎。
   ///
@@ -492,53 +492,28 @@ class RadioService {
 
   /// 檢查並更新每日轉台次數 (每個站點獨立計算)
   Future<bool> canTuneRadio(String userId) async {
-    final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
-
-    final tuneRef = _firestore
-        .collection('users')
-        .doc(userId)
-        .collection('radio_tunes')
-        .doc(stationId);
-
-    return _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(tuneRef);
-
-      String? lastTuneDate;
-      int tuneCount = 0;
-
-      if (snapshot.exists) {
-        final data = snapshot.data()!;
-        lastTuneDate = data['lastTuneDate'] as String?;
-        tuneCount = data['tuneCount'] ?? 0;
-      }
-
-      if (lastTuneDate != todayStr) {
-        transaction.set(tuneRef, {'lastTuneDate': todayStr, 'tuneCount': 1});
-        return true;
-      } else if (tuneCount < AppData.RadioUseLimit) {
-        transaction.update(tuneRef, {'tuneCount': tuneCount + 1});
-        return true;
-      }
-      return false;
-    });
+    if (userId.isEmpty || stationId.isEmpty) return false;
+    final result = await EconomyTransactionService.execute(
+      operation: 'tune_radio',
+      payload: <String, dynamic>{'stationId': stationId},
+    );
+    _pendingTuneResult = result;
+    return result['canTune'] == true;
   }
 
   /// 記憶殘片 / 系統音 / 全世界錄音
   Future<String> getTunedAudioUrl() async {
-    final roll = _random.nextInt(100);
-
-    if (roll < 25) {
-      final fragIndex = _random.nextInt(50) + 1;
-      const memoryCharacters = <String>[
-        'basketball_boy',
-        'ballerina',
-        'dame',
-        'supreme_empress',
-      ];
-      final selectedCharacter =
-          memoryCharacters[_random.nextInt(memoryCharacters.length)];
-      return '[MEMORY]$selectedCharacter:$fragIndex';
-    } else if (roll < 40) {
+    final result = _pendingTuneResult;
+    _pendingTuneResult = null;
+    final signalType = result?['signalType'] as String?;
+    if (signalType == 'memory') {
+      final avatarId = result?['avatarId'] as String? ?? '';
+      final fragmentIndex = (result?['fragmentIndex'] as num?)?.toInt() ?? 0;
+      if (avatarId.isEmpty || fragmentIndex < 1 || fragmentIndex > 50) {
+        throw StateError('收音機記憶殘片資料錯誤。');
+      }
+      return '[MEMORY]$avatarId:$fragmentIndex';
+    } else if (signalType == 'official') {
       return _getRandomAudioFromFolder('radio/official');
     } else {
       final globalUrl = await _getRandomAudioFromFolder('radio/stations');
@@ -1456,14 +1431,6 @@ class RadioService {
   }) async {
     if (tracks.isEmpty) throw StateError('至少錄下一個音，才能壓製黑膠。');
 
-    final artifactRef = _firestore.collection('artifacts').doc();
-    final userRef = _firestore.collection('users').doc(userId);
-    final artifactId = artifactRef.id;
-    final collectableKey = CollectableRef.inventoryKeyForArtifact(
-      craftType: 'vinyl',
-      artifactId: artifactId,
-    );
-
     // StationService 在 App 初始化後通常已是記憶體 cache；ensureLoaded() 在已載入
     // 狀態不會重新讀 Remote Config / Storage。這裡只保證 artifact 一定盡量寫入中文站名。
     await StationService.ensureLoaded();
@@ -1475,54 +1442,27 @@ class RadioService {
         ? station.nameZh.trim()
         : station.id;
 
-    final artifact = CraftedArtifact(
-      id: artifactId,
-      craftType: 'vinyl',
-      name: name.trim().isEmpty ? '未命名黑膠' : name.trim(),
-      creatorId: userId,
-      creatorName: creatorName,
-      stationId: stationId,
-      stationName: stationName,
-      createdAt: DateTime.now(),
-      craftData: buildVinylCraftData(tracks),
+    if (userId.isEmpty || creatorName.isEmpty) throw StateError('尚未登入');
+    final response = await EconomyTransactionService.execute(
+      operation: 'finalize_vinyl',
+      payload: <String, dynamic>{
+        'stationId': stationId,
+        'stationName': stationName,
+        'name': name.trim().isEmpty ? '未命名黑膠' : name.trim(),
+        'craftData': buildVinylCraftData(tracks),
+      },
     );
-
-    var updatedInventory = <String, dynamic>{};
-    var remainingMiniVinyl = 0;
-
-    await _firestore.runTransaction((transaction) async {
-      final userSnapshot = await transaction.get(userRef);
-      if (!userSnapshot.exists) throw StateError('找不到使用者資料');
-
-      final inventory = Map<String, dynamic>.from(
-        userSnapshot.data()?['inventory'] as Map? ?? const <String, dynamic>{},
-      );
-
-      final miniVinylCount =
-          (inventory[miniVinylInventoryKey] as num?)?.toInt() ?? 0;
-      if (miniVinylCount <= 0) {
-        throw StateError(
-          '${getInventoryItemNameZh(miniVinylInventoryKey)}數量不足',
-        );
-      }
-
-      remainingMiniVinyl = miniVinylCount - 1;
-      if (remainingMiniVinyl == 0) {
-        inventory.remove(miniVinylInventoryKey);
-      } else {
-        inventory[miniVinylInventoryKey] = remainingMiniVinyl;
-      }
-      inventory[collectableKey] = 1;
-      updatedInventory = Map<String, dynamic>.from(inventory);
-
-      transaction.set(
-        artifactRef,
-        artifact.toFirestoreMap(createdAtValue: FieldValue.serverTimestamp()),
-      );
-      transaction.set(userRef, <String, dynamic>{
-        'inventory': inventory,
-      }, SetOptions(merge: true));
-    });
+    final rawArtifact = response['artifact'];
+    if (rawArtifact is! Map) throw StateError('黑膠製品資料格式錯誤');
+    final artifact = CraftedArtifact.fromMap(
+      Map<String, dynamic>.from(rawArtifact),
+    );
+    final updatedInventory = Map<String, dynamic>.from(
+      response['inventory'] as Map? ?? const <String, dynamic>{},
+    );
+    final collectableKey = response['collectableKey'] as String? ?? '';
+    final remainingMiniVinyl =
+        (response['remainingMiniVinyl'] as num?)?.toInt() ?? 0;
 
     // 新作品本機已有完整資料，直接 cache，之後背包不用再讀 artifact。
     await _localDb.cacheArtifact(artifact);

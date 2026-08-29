@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../screens/guardian_prayer_page.dart';
 import '../../services/achievement_service.dart';
-import '../../services/auth_service.dart';
+import '../../services/transaction_service.dart';
 import '../../services/station/mascot_service.dart';
 import '../../materials/app_data.dart';
 import '../../limited_time_events/core/limited_time_event_manager.dart';
@@ -487,13 +487,23 @@ class _MascotWidgetState extends State<MascotWidget>
     setState(() => _isFeeding = true);
     try {
       await _mascotService.feedMascot(currentUserId, emotions);
-      final newBalance = await AuthService.incrementUserCoin(amount: 1);
-      final limitedRewards =
-          await LimitedTimeEventManager.instance.handleStationFacilityUse(
-        userId: currentUserId,
-        stationId: widget.stationId,
-        facilityId: LimitedTimeEventStationFacility.mascotFeed,
+      final economyResult = await EconomyTransactionService.execute(
+        operation: 'reward_mascot_feed_coin',
+        payload: <String, dynamic>{'stationId': widget.stationId},
       );
+      final newBalance =
+          (economyResult['coin'] as num?)?.toInt() ??
+          (AppData.stationUser?.coin ?? 0);
+      final currentUser = AppData.stationUser;
+      if (currentUser != null) {
+        AppData.stationUser = currentUser.copyWith(coin: newBalance);
+      }
+      final limitedRewards = await LimitedTimeEventManager.instance
+          .handleStationFacilityUse(
+            userId: currentUserId,
+            stationId: widget.stationId,
+            facilityId: LimitedTimeEventStationFacility.mascotFeed,
+          );
 
       if (mounted) {
         AchievementService.trackProgress(

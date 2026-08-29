@@ -13,6 +13,7 @@ import '../../widgets/collectable/collectable_info_widget.dart';
 import '../../services/station/radio_service.dart';
 import '../../widgets/turntable_widget.dart';
 import '../../widgets/stamp_book_widget.dart';
+import '../../services/transaction_service.dart';
 
 class _InventoryImageFallback extends StatelessWidget {
   final IconData icon;
@@ -343,57 +344,14 @@ class _InventoryPageState extends State<InventoryPage> {
 
     setState(() => _isSummoningGuardian = true);
 
-    final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
-    final guardianListRef = userRef.collection('guardian').doc('guardian_list');
-
     try {
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final userSnapshot = await transaction.get(userRef);
-        final guardianSnapshot = await transaction.get(guardianListRef);
-
-        if (!userSnapshot.exists) {
-          throw Exception('找不到使用者資料');
-        }
-
-        final inventory = Map<String, dynamic>.from(
-          userSnapshot.data()?['inventory'] as Map? ??
-              const <String, dynamic>{},
-        );
-        final currentAmount = (inventory[summonItemId] as num?)?.toInt() ?? 0;
-
-        if (currentAmount <= 0) {
-          throw Exception('迎神契數量不足');
-        }
-
-        final guardianIds = List<String>.from(
-          guardianSnapshot.data()?['guardian_ids'] as List? ?? const <String>[],
-        );
-
-        final alreadyOwned = guardianIds
-            .map(_normalizeGuardianId)
-            .any((id) => id == normalizedGuardianId);
-
-        if (alreadyOwned) {
-          throw Exception('已經擁有此守護神');
-        }
-
-        if (currentAmount == 1) {
-          inventory.remove(summonItemId);
-        } else {
-          inventory[summonItemId] = currentAmount - 1;
-        }
-
-        guardianIds.add(normalizedGuardianId);
-
-        // inventory 是巢狀 map；使用 merge 會保留被 remove 的舊 key。
-        // 這裡已確認 userRef 存在，使用 update 才能確實移除最後一個迎神契。
-        transaction.update(userRef, {'inventory': inventory});
-
-        transaction.set(guardianListRef, {
-          'guardian_ids': guardianIds,
-          'updated_at': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      });
+      await EconomyTransactionService.execute(
+        operation: 'summon_guardian',
+        payload: <String, dynamic>{
+          'summonItemId': summonItemId,
+          'guardianId': normalizedGuardianId,
+        },
+      );
 
       if (!mounted) return;
 

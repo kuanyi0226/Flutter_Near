@@ -572,7 +572,7 @@ export const completeRegionalEvent = onCall(async (request) => {
       awardedCoins: identity.template.coinReward,
       receivedDrop,
     };
-    transaction.set(userRef, {coin: newCoins, inventory}, {merge: true});
+    transaction.update(userRef, {coin: newCoins, inventory});
     transaction.set(
       dailyRef,
       dailyDocument(identity.dateKey, states, now),
@@ -679,7 +679,7 @@ export const completeRegionalExploration = onCall(async (request) => {
         completedAt: now,
       },
     };
-    transaction.set(userRef, {inventory}, {merge: true});
+    transaction.update(userRef, {inventory});
     transaction.set(
       dailyRef,
       {
@@ -725,7 +725,7 @@ export const exchangeRegionalEventShopItem = onCall(async (request) => {
     inventory[shopItem.costItemId] -= shopItem.costAmount;
     inventory[shopItem.rewardItemId] =
       (inventory[shopItem.rewardItemId] ?? 0) + shopItem.rewardAmount;
-    transaction.set(userRef, {inventory}, {merge: true});
+    transaction.update(userRef, {inventory});
     return {
       brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
       ownsBastetContract: (inventory[bastetContractItemId] ?? 0) > 0,

@@ -1,11 +1,9 @@
 // lib/services/game_core_service.dart
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../materials/app_data.dart';
+import 'transaction_service.dart';
 
 class GameCoreService {
-  static final FirebaseFirestore _db = FirebaseFirestore.instance;
-
   // Maximum daily energy
   static const int maxEnergy = 100;
 
@@ -30,37 +28,19 @@ class GameCoreService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('User not logged in.');
 
-    final docRef = _db.collection('users').doc(user.uid);
-    String today = DateFormat('yyyyMMdd').format(DateTime.now());
-
-    int newEnergy = 0;
-    int newCoin = 0;
-
-    await _db.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception('User data not found.');
-
-      final data = snapshot.data()!;
-      final currentCoin = data['coin'] ?? 0;
-      final energyData = data['energy'] as Map<String, dynamic>?;
-
-      int currentEnergy = getCurrentEnergy(energyData);
-
-      if (currentCoin < coinCost) {
-        throw Exception('站緣幣不足。');
-      }
-      if (currentEnergy < energyCost) {
-        throw Exception('精力不足。');
-      }
-
-      newEnergy = currentEnergy - energyCost;
-      newCoin = currentCoin - coinCost;
-
-      transaction.update(docRef, {
-        'coin': FieldValue.increment(-coinCost),
-        'energy': {'current': newEnergy, 'lastUpdated': today},
-      });
-    });
+    final response = await EconomyTransactionService.execute(
+      operation: 'consume_game_resources',
+      payload: <String, dynamic>{
+        'energyCost': energyCost,
+        'coinCost': coinCost,
+        'requiredItems': const <String, int>{},
+      },
+    );
+    final newEnergy = (response['energy'] as num?)?.toInt() ?? 0;
+    final newCoin = (response['coin'] as num?)?.toInt() ?? 0;
+    final today =
+        response['dateKey'] as String? ??
+        DateFormat('yyyyMMdd').format(DateTime.now());
 
     // 🌟 在 Transaction 成功後，同步更新本地 AppData 狀態
     AppData.stationUser = user.copyWith(
@@ -75,16 +55,7 @@ class GameCoreService {
     required String itemId,
     required int amount,
   }) async {
-    final user = AppData.stationUser;
-    if (user == null) return;
-
-    // 🌟 關鍵修復：使用 FieldPath 來包裝帶有特殊符號 '[' 和 ']' 的 key
-    // 這樣 Firestore 就不會誤判字串路徑
-    final fieldPath = FieldPath(['inventory', '[$itemCategory]$itemId']);
-
-    await _db.collection('users').doc(user.uid).update({
-      fieldPath: FieldValue.increment(amount),
-    });
+    throw UnsupportedError('addToInventory 不可直接發放道具，請使用會驗證來源的專用後端交易 API。');
   }
 
   // 專為工作坊打造的安全扣除機制 (同時扣幣、精力與多種材料)
@@ -96,52 +67,19 @@ class GameCoreService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
-    final docRef = _db.collection('users').doc(user.uid);
-    String today = DateFormat('yyyyMMdd').format(DateTime.now());
-
-    int newEnergy = 0;
-    int newCoin = 0;
-
-    await _db.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception('找不到使用者資料');
-
-      final data = snapshot.data()!;
-      final currentCoin = data['coin'] ?? 0;
-      final energyData = data['energy'] as Map<String, dynamic>?;
-      int currentEnergy = getCurrentEnergy(energyData);
-
-      if (currentCoin < coinCost) throw Exception('站緣幣不足。');
-      if (currentEnergy < energyCost) throw Exception('防護服能源不足。');
-
-      // 🌟 1. 取得最新的背包資料，並複製一份到本地 Map 進行操作
-      final invMap = Map<String, dynamic>.from(
-        data['inventory'] as Map<String, dynamic>? ?? {},
-      );
-
-      // 🌟 2. 檢查原料並在本地直接計算扣除後的數量
-      requiredItems.forEach((key, requiredQty) {
-        int currentQty = (invMap[key] as num?)?.toInt() ?? 0;
-        if (currentQty < requiredQty) throw Exception('原料不足，無法啟動共鳴爐。');
-
-        // 直接在記憶體中扣除數量
-        invMap[key] = currentQty - requiredQty;
-      });
-
-      newEnergy = currentEnergy - energyCost;
-      newCoin = currentCoin - coinCost;
-
-      // 🌟 3. 準備更新資料 (恢復為 Map<String, dynamic>)
-      Map<String, dynamic> updates = {
-        'coin': FieldValue.increment(-coinCost),
-        'energy': {'current': newEnergy, 'lastUpdated': today},
-        // 將更新後的背包 Map 完整覆蓋回去
-        // 因為在 Transaction 內，這操作是 100% 安全且不會被覆蓋的
-        'inventory': invMap,
-      };
-
-      transaction.update(docRef, updates);
-    });
+    final response = await EconomyTransactionService.execute(
+      operation: 'consume_game_resources',
+      payload: <String, dynamic>{
+        'energyCost': energyCost,
+        'coinCost': coinCost,
+        'requiredItems': requiredItems,
+      },
+    );
+    final newEnergy = (response['energy'] as num?)?.toInt() ?? 0;
+    final newCoin = (response['coin'] as num?)?.toInt() ?? 0;
+    final today =
+        response['dateKey'] as String? ??
+        DateFormat('yyyyMMdd').format(DateTime.now());
 
     // 更新本地狀態
     AppData.stationUser = user.copyWith(

@@ -2,6 +2,7 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../materials/app_data.dart'; // 🌟 新增引用
+import '../transaction_service.dart';
 
 // ==========================================
 // 📜 菜單與定價系統
@@ -36,26 +37,12 @@ class CoffeeShopService {
 
   /// 2. 🌟 嚴謹購買扣款邏輯 (使用 Transaction 防止超扣)
   Future<int> deductCoin(String userId, int price) async {
-    final docRef = _firestore.collection('users').doc(userId);
-    int newCoinBalance = 0;
-
-    // 啟動資料庫交易
-    await _firestore.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception('找不到使用者資料');
-
-      final currentCoin = snapshot.data()?['coin'] ?? 0;
-
-      // 在後端再次嚴格確認餘額
-      if (currentCoin < price) {
-        throw Exception('站緣幣不足！快去餵食光精靈吧');
-      }
-
-      newCoinBalance = currentCoin - price;
-
-      // 原子化更新扣款
-      transaction.update(docRef, {'coin': FieldValue.increment(-price)});
-    });
+    if (userId.trim().isEmpty) throw Exception('找不到使用者資料');
+    final result = await EconomyTransactionService.execute(
+      operation: 'deduct_coffee_coin',
+      payload: <String, dynamic>{'stationId': stationId, 'price': price},
+    );
+    final newCoinBalance = (result['coin'] as num?)?.toInt() ?? 0;
 
     // 🌟 更新本地 AppData 快取，確保所有頁面同步
     final user = AppData.stationUser;

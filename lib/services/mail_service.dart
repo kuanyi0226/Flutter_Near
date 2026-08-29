@@ -3,9 +3,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
 import '../materials/app_data.dart';
-import '../materials/inventory_dictionary.dart';
 import 'achievement_service.dart';
 import 'crash_reporting_service.dart';
+import 'transaction_service.dart';
 
 /// 定義信件類型
 enum MailType { system, reward, coffeeThank, userMsg, marketReward }
@@ -196,45 +196,17 @@ class MailService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
-    final userRef = _db.collection('users').doc(user.uid);
-    final mailRef = _myMailboxRef(targetUserId).doc();
-    final envelope = InventoryDictionary.get(envelopeItemId);
-    var remainingAmount = 0;
-
-    final transactionFuture = _db.runTransaction((transaction) async {
-      final snapshot = await transaction.get(userRef);
-      if (!snapshot.exists) throw Exception('找不到您的使用者資料');
-
-      final data = snapshot.data()!;
-      final inventory = Map<String, dynamic>.from(
-        data['inventory'] as Map? ?? const {},
-      );
-      final currentAmount = (inventory[envelopeItemId] as num?)?.toInt() ?? 0;
-      if (currentAmount < 1) {
-        throw Exception('${envelope.nameZh}不足，請先至個人工作坊製作');
-      }
-      remainingAmount = currentAmount - 1;
-      inventory[envelopeItemId] = remainingAmount;
-      transaction.update(userRef, {'inventory': inventory});
-      transaction.set(mailRef, {
-        'type': MailType.userMsg.name,
-        'senderId': user.uid,
-        'senderName': user.userName,
+    final result = await EconomyTransactionService.execute(
+      operation: 'send_private_mail',
+      payload: <String, dynamic>{
+        'targetUserId': targetUserId,
         'title': title,
         'content': content,
-        'envelopeType': envelopeType,
         'envelopeItemId': envelopeItemId,
-        'isRead': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    });
-    await CrashReportingService.trackBoundaryFuture(
-      feature: 'mail',
-      operation: 'send_private_mail_transaction',
-      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
-      future: transactionFuture,
+        'envelopeType': envelopeType,
+      },
     );
-    return remainingAmount;
+    return (result['remainingAmount'] as num?)?.toInt() ?? 0;
   }
 
   /// 安全領取交易所附件。
@@ -248,74 +220,20 @@ class MailService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
-    final userRef = _db.collection('users').doc(user.uid);
-    final mailRef = _myMailboxRef(user.uid).doc(mailId);
-
-    int newCoinBalance = user.coin;
-    int claimedCoins = 0;
-    Map<String, int> claimedItems = <String, int>{};
-
-    final transactionFuture = _db.runTransaction((transaction) async {
-      final mailSnap = await transaction.get(mailRef);
-      final userSnap = await transaction.get(userRef);
-
-      if (!mailSnap.exists || mailSnap.data() == null) {
-        throw Exception('信件不存在');
-      }
-      if (!userSnap.exists || userSnap.data() == null) {
-        throw Exception('找不到使用者資料');
-      }
-
-      final mailData = mailSnap.data()!;
-      final mailType = mailData['type'] as String?;
-
-      if (mailType != MailType.marketReward.name) {
-        throw Exception('這不是交易所結算信件');
-      }
-      if (mailData['isClaimed'] == true) {
-        throw Exception('此附件已經領取過了！');
-      }
-
-      claimedCoins = (mailData['attachedCoin'] as num?)?.toInt() ?? 0;
-      if (claimedCoins < 0) claimedCoins = 0;
-
-      claimedItems = _parseUnsoldItems(mailData);
-
-      final userData = userSnap.data()!;
-      final currentCoin = (userData['coin'] as num?)?.toInt() ?? 0;
-      newCoinBalance = currentCoin + claimedCoins;
-
-      final updatedInventory = Map<String, dynamic>.from(
-        userData['inventory'] as Map? ?? <String, dynamic>{},
-      );
-
-      for (final entry in claimedItems.entries) {
-        if (entry.value <= 0) continue;
-
-        final currentAmount =
-            (updatedInventory[entry.key] as num?)?.toInt() ?? 0;
-        updatedInventory[entry.key] = currentAmount + entry.value;
-      }
-
-      // 使用完整 inventory map 寫回，避免 itemId 內含特殊字元時，
-      // inventory.xxx 的點路徑更新造成解析錯誤。
-      transaction.set(userRef, {
-        'coin': newCoinBalance,
-        'inventory': updatedInventory,
-      }, SetOptions(merge: true));
-
-      transaction.update(mailRef, {
-        'isClaimed': true,
-        'isRead': true,
-        'claimedAt': FieldValue.serverTimestamp(),
-      });
-    });
-    await CrashReportingService.trackBoundaryFuture(
-      feature: 'mail',
-      operation: 'claim_market_reward_transaction',
-      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
-      future: transactionFuture,
+    final result = await EconomyTransactionService.execute(
+      operation: 'claim_market_reward',
+      payload: <String, dynamic>{'mailId': mailId},
     );
+    final newCoinBalance = (result['coin'] as num?)?.toInt() ?? user.coin;
+    final claimedCoins = (result['claimedCoins'] as num?)?.toInt() ?? 0;
+    final claimedItems = <String, int>{};
+    final rawItems = result['returnedItems'];
+    if (rawItems is Map) {
+      for (final entry in rawItems.entries) {
+        final amount = (entry.value as num?)?.toInt() ?? 0;
+        if (amount > 0) claimedItems[entry.key.toString()] = amount;
+      }
+    }
 
     // 讓依賴 AppData 的頁面立即取得新的幣值。
     AppData.stationUser = user.copyWith(coin: newCoinBalance);
@@ -384,29 +302,5 @@ class MailService {
   static String? _optionalRewardString(dynamic value) {
     final normalized = value is String ? value.trim() : '';
     return normalized.isEmpty ? null : normalized;
-  }
-
-  static Map<String, int> _parseUnsoldItems(Map<String, dynamic> mailData) {
-    final result = <String, int>{};
-    final rawUnsoldItems = mailData['unsoldItems'];
-
-    if (rawUnsoldItems is Map) {
-      for (final entry in rawUnsoldItems.entries) {
-        final itemId = entry.key.toString();
-        final amount = (entry.value as num?)?.toInt() ?? 0;
-        if (itemId.isNotEmpty && amount > 0) {
-          result[itemId] = amount;
-        }
-      }
-    }
-
-    // 舊版單品結構相容。
-    final oldItemId = mailData['unsoldItemId'] as String?;
-    final oldAmount = (mailData['unsoldAmount'] as num?)?.toInt() ?? 0;
-    if (oldItemId != null && oldItemId.isNotEmpty && oldAmount > 0) {
-      result[oldItemId] = (result[oldItemId] ?? 0) + oldAmount;
-    }
-
-    return result;
   }
 }

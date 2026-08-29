@@ -11,6 +11,7 @@ import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../materials/guardian_info.dart';
 import '../../materials/inventory_dictionary.dart';
+import '../../services/transaction_service.dart';
 
 class GuardianPage extends StatefulWidget {
   const GuardianPage({super.key});
@@ -240,69 +241,22 @@ class _GuardianPageState extends State<GuardianPage> {
 
     if (uid == null || guardianId == null || guardianRef == null) return;
 
-    final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
-    final tokenItemId = '[item]guardian_token_$guardianId';
-    final nextTokenAt = DateTime.now().add(_tokenInterval);
-
     setState(() => _isClaiming = true);
 
     try {
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final userSnapshot = await transaction.get(userRef);
-        final guardianSnapshot = await transaction.get(guardianRef);
-
-        if (!userSnapshot.exists || !guardianSnapshot.exists) {
-          throw Exception('守護神資料不存在');
-        }
-
-        final guardianData =
-            guardianSnapshot.data() ?? const <String, dynamic>{};
-        final storedIds = List<String>.from(
-          guardianData['guardian_ids'] as List? ?? const <String>[],
-        );
-        final storedSelected = storedIds
-            .where((id) => id.startsWith(_selectedPrefix))
-            .map((id) => id.substring(_selectedPrefix.length))
-            .cast<String?>()
-            .firstWhere(
-              (id) => id != null && id.isNotEmpty,
-              orElse: () => null,
-            );
-
-        if (storedSelected != guardianId) {
-          throw Exception('目前陪伴的守護神已變更');
-        }
-
-        final storedNextAt = (guardianData['next_token_at'] as Timestamp?)
-            ?.toDate();
-
-        // next_token_at 尚未建立時，允許立即領取第一次信物。
-        if (storedNextAt != null && DateTime.now().isBefore(storedNextAt)) {
-          throw Exception('信物尚未生成');
-        }
-
-        final inventory = Map<String, dynamic>.from(
-          userSnapshot.data()?['inventory'] as Map? ??
-              const <String, dynamic>{},
-        );
-        inventory[tokenItemId] =
-            ((inventory[tokenItemId] as num?)?.toInt() ?? 0) + 1;
-
-        transaction.set(userRef, {
-          'inventory': inventory,
-        }, SetOptions(merge: true));
-
-        transaction.set(guardianRef, {
-          'next_token_at': Timestamp.fromDate(nextTokenAt),
-          'token_guardian_id': guardianId,
-          'last_token_claimed_at': FieldValue.serverTimestamp(),
-          'updated_at': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      });
+      final result = await EconomyTransactionService.execute(
+        operation: 'claim_guardian_token',
+        payload: <String, dynamic>{'guardianId': guardianId},
+      );
+      final nextTokenAtMillis = (result['nextTokenAt'] as num?)?.toInt();
+      final nextTokenAt = nextTokenAtMillis == null
+          ? DateTime.now().add(_tokenInterval)
+          : DateTime.fromMillisecondsSinceEpoch(nextTokenAtMillis);
 
       if (!mounted) return;
       setState(() => _nextTokenAt = nextTokenAt);
 
+      final tokenItemId = '[item]guardian_token_$guardianId';
       final tokenDef = InventoryDictionary.get(tokenItemId);
       _showMessage('已領取 ${tokenDef.nameZh}');
     } catch (error) {

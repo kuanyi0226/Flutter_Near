@@ -7,7 +7,6 @@ import '../classes/station.dart';
 import 'crash_reporting_service.dart';
 import 'station_service.dart';
 import 'transaction_service.dart';
-import 'dart:math';
 
 class FirmamentService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -134,171 +133,23 @@ class ValhallaService {
     ValhallaBanner banner,
     int pulls,
   ) async {
-    final uid = AppData.stationUser?.uid;
-    if (uid == null) throw Exception("User not logged in");
-
-    final userRef = _db.collection('users').doc(uid);
-
-    // Treat valhalla_record as a collection directly under the user document.
-    // This targets the specific banner document to prevent 1MB size limit issues.
-    final historyRef = userRef.collection('valhalla_record').doc(banner.id);
-    final int totalCost = pulls * 5;
-    final oldWorldGoldSpend = OldWorldGoldTransactionService.createSpendRecord(
-      category: 'valhalla_gacha',
-      uid: uid,
-      amount: totalCost,
-      metadata: <String, dynamic>{
-        'banner_id': banner.id,
-        'banner_name': banner.name,
-        'pulls': pulls,
-      },
+    if (AppData.stationUser?.uid == null) {
+      throw Exception("User not logged in");
+    }
+    final response = await EconomyTransactionService.execute(
+      operation: 'perform_valhalla_gacha',
+      payload: <String, dynamic>{'bannerId': banner.id, 'pulls': pulls},
     );
-
-    return await _db.runTransaction((transaction) async {
-      final userSnap = await transaction.get(userRef);
-      final historySnap = await transaction.get(historyRef);
-
-      // Check Old World Gold balance
-      int currentGold = userSnap.data()?['old_world_gold'] ?? 0;
-      if (currentGold < totalCost) {
-        throw Exception("Insufficient Old World Gold!");
-      }
-
-      // Read pity counter from the specific banner document
-      int pityCounter = historySnap.data()?['pity_counter'] ?? 0;
-
-      // Dynamically calculate owned fragment IDs directly from the inventory.
-      // This Set updates in real-time within the loop to handle consecutive pities.
-      final Map<String, dynamic> rawInventory = Map<String, dynamic>.from(
-        userSnap.data()?['inventory'] ?? {},
-      );
-      final Map<String, Set<int>> ownedFragments = {};
-      for (final avatarId in [...banner.limitedIds, ...banner.standardIds]) {
-        final key = '[avatar_memory]$avatarId';
-        final List<dynamic> owned = List<dynamic>.from(rawInventory[key] ?? []);
-        ownedFragments[avatarId] = owned.map((e) => (e as num).toInt()).toSet();
-      }
-
-      List<Map<String, dynamic>> results = [];
-
-      // 直接在 transaction 內維護完整背包：
-      // - 新殘片加入對應 [avatar_memory] 陣列
-      // - 重複殘片轉換成 [material]valhalla_echo
-      final updatedInventory = Map<String, dynamic>.from(rawInventory);
-      const valhallaEchoItemId = '[material]valhalla_echo';
-      int echoAmount =
-          (updatedInventory[valhallaEchoItemId] as num?)?.toInt() ?? 0;
-
-      final random = Random();
-
-      for (int i = 0; i < pulls; i++) {
-        pityCounter++;
-        String pulledAvatarId;
-        int fragmentIndex;
-        bool isEpic = false;
-        bool isPity = false;
-
-        // Pity mechanism logic
-        final List<String> pityPool = banner.isLimited
-            ? banner.limitedIds
-            : banner.standardIds;
-
-        if (pityCounter >= 5 && pityPool.isNotEmpty) {
-          isPity = true;
-          // Only limited banner pity is considered Epic
-          isEpic = banner.isLimited;
-
-          // Filter candidates that have not yet reached 50 fragments
-          final candidates = pityPool.where((id) {
-            final owned = ownedFragments[id] ?? <int>{};
-            return owned.length < 50;
-          }).toList();
-
-          if (candidates.isNotEmpty) {
-            pulledAvatarId = candidates[random.nextInt(candidates.length)];
-            final owned = ownedFragments[pulledAvatarId]!;
-
-            // Find missing fragment indexes to guarantee a new fragment
-            final missing = [
-              for (int n = 1; n <= 50; n++)
-                if (!owned.contains(n)) n,
-            ];
-            fragmentIndex = missing[random.nextInt(missing.length)];
-          } else {
-            // Fallback if all avatars in the pity pool are fully collected
-            pulledAvatarId = pityPool[random.nextInt(pityPool.length)];
-            fragmentIndex = random.nextInt(50) + 1;
-          }
-
-          pityCounter = 0; // Reset pity counter
-        } else {
-          double roll = random.nextDouble();
-
-          if (banner.isLimited && roll < 0.5 && banner.limitedIds.isNotEmpty) {
-            pulledAvatarId =
-                banner.limitedIds[random.nextInt(banner.limitedIds.length)];
-            isEpic = true;
-          } else {
-            pulledAvatarId =
-                banner.standardIds[random.nextInt(banner.standardIds.length)];
-            isEpic = false;
-          }
-          fragmentIndex = random.nextInt(50) + 1;
-        }
-
-        final invKey = '[avatar_memory]$pulledAvatarId';
-        final ownedSet = ownedFragments.putIfAbsent(
-          pulledAvatarId,
-          () => <int>{},
-        );
-        final isDuplicate = ownedSet.contains(fragmentIndex);
-
-        results.add({
-          'avatarId': pulledAvatarId,
-          'fragmentId': fragmentIndex,
-          'isEpic': isEpic,
-          'isPity': isPity,
-          'isDuplicate': isDuplicate,
-          'convertedItemId': isDuplicate ? valhallaEchoItemId : null,
-          'timestamp': DateTime.now().toIso8601String(),
-        });
-
-        if (isDuplicate) {
-          // 重複殘片不再寫回英靈記憶陣列，改為一份英靈殘響。
-          echoAmount += 1;
-          updatedInventory[valhallaEchoItemId] = echoAmount;
-        } else {
-          ownedSet.add(fragmentIndex);
-
-          final currentFragments = List<dynamic>.from(
-            updatedInventory[invKey] as List? ?? const <dynamic>[],
-          );
-          currentFragments.add(fragmentIndex);
-          updatedInventory[invKey] = currentFragments;
-        }
-      }
-
-      // 一次寫回完整背包，避免同時混用 arrayUnion 與數值累加。
-      transaction.set(userRef, {
-        'old_world_gold': FieldValue.increment(-totalCost),
-        'inventory': updatedInventory,
-      }, SetOptions(merge: true));
-
-      OldWorldGoldTransactionService.appendRecordInTransaction(
-        firestore: _db,
-        transaction: transaction,
-        record: oldWorldGoldSpend,
-      );
-
-      // Save pull logs directly to the isolated banner document
-      transaction.set(historyRef, {
-        'pity_counter': pityCounter,
-        'last_pull_time': FieldValue.serverTimestamp(),
-        'pull_logs': FieldValue.arrayUnion(results),
-      }, SetOptions(merge: true));
-
-      return results;
-    });
+    final results = (response['results'] as List? ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((value) => Map<String, dynamic>.from(value))
+        .toList(growable: false);
+    final user = AppData.stationUser;
+    final oldWorldGold = (response['old_world_gold'] as num?)?.toInt();
+    if (user != null && oldWorldGold != null) {
+      AppData.stationUser = user.copyWith(oldWorldGold: oldWorldGold);
+    }
+    return results;
   }
 }
 
@@ -500,88 +351,21 @@ class MarketService {
       }
     }
 
-    final userRef = _db.collection('users').doc(uid);
-    final stallRef = _db.collection('marketplace').doc(stallId);
-    // 每次上架建立獨立結算批次，避免重用攤位時沿用舊結算信件。
-    final settlementId = _db.collection('marketplace').doc().id;
-
-    await _db.runTransaction((transaction) async {
-      final userSnap = await transaction.get(userRef);
-      final stallSnap = await transaction.get(stallRef);
-
-      if (!userSnap.exists) {
-        throw Exception("找不到使用者資料");
-      }
-
-      if (!stallSnap.exists || stallSnap.data()?['sellerId'] != uid) {
-        throw Exception("您失去了此攤位的控制權");
-      }
-
-      final stallData = stallSnap.data()!;
-      final stallStatus = stallData['status'] as String? ?? 'empty';
-
-      if (stallStatus != 'preparing') {
-        throw Exception("此攤位目前無法開始營業");
-      }
-
-      final prepLockedUntil = stallData['prepLockedUntil'] as Timestamp?;
-
-      if (prepLockedUntil != null &&
-          !prepLockedUntil.toDate().isAfter(DateTime.now())) {
-        throw Exception("攤位準備時間已經到期");
-      }
-
-      final inventory = Map<String, dynamic>.from(
-        userSnap.data()?['inventory'] ?? {},
-      );
-
-      // transaction 已讀取完整使用者文件，因此直接建立扣除後的完整背包。
-      final updatedInventory = Map<String, dynamic>.from(inventory);
-
-      final Map<String, dynamic> stallItems = {};
-
-      for (final listing in listingItems) {
-        final currentAmount = (inventory[listing.itemId] as num?)?.toInt() ?? 0;
-
-        if (currentAmount < listing.amount) {
-          throw Exception("${listing.itemId} 數量不足，目前只有 $currentAmount 個");
-        }
-
-        final remainingAmount = currentAmount - listing.amount;
-        if (remainingAmount == 0) {
-          updatedInventory.remove(listing.itemId);
-        } else {
-          updatedInventory[listing.itemId] = remainingAmount;
-        }
-
-        stallItems[listing.itemId] = {
-          'stock': listing.amount,
-          'price': listing.price,
-          'soldAmount': 0,
-        };
-      }
-
-      // 一次寫入完整背包，transaction 會處理同時寫入的衝突。
-      transaction.update(userRef, {'inventory': updatedInventory});
-
-      transaction.set(stallRef, {
-        'status': 'selling',
-        'items': stallItems,
-        'earnedCoins': 0,
-        'settlementId': settlementId,
-        'sellerName': AppData.stationUser?.userName,
-        'prepLockedUntil': null,
-        'expiresAt': Timestamp.fromDate(
-          DateTime.now().add(const Duration(hours: 24)),
-        ),
-
-        // 移除舊版單品欄位
-        'itemId': FieldValue.delete(),
-        'stock': FieldValue.delete(),
-        'price': FieldValue.delete(),
-        'soldAmount': FieldValue.delete(),
-      }, SetOptions(merge: true));
-    });
+    await EconomyTransactionService.execute(
+      operation: 'start_market_selling',
+      payload: <String, dynamic>{
+        'stallId': stallId,
+        'items': listingItems
+            .map(
+              (item) => <String, dynamic>{
+                'itemId': item.itemId,
+                'amount': item.amount,
+                'price': item.price,
+              },
+            )
+            .toList(growable: false),
+      },
+    );
   }
 
   /// 買家購買攤位中的指定品項
@@ -599,98 +383,18 @@ class MarketService {
       throw Exception("購買數量必須大於 0");
     }
 
-    final buyerRef = _db.collection('users').doc(uid);
-    final stallRef = _db.collection('marketplace').doc(stallId);
-
-    await _db.runTransaction((transaction) async {
-      final buyerSnap = await transaction.get(buyerRef);
-      final stallSnap = await transaction.get(stallRef);
-
-      if (!buyerSnap.exists) {
-        throw Exception("找不到買家資料");
-      }
-
-      if (!stallSnap.exists || stallSnap.data() == null) {
-        throw Exception("找不到此攤位");
-      }
-
-      final stall = stallSnap.data()!;
-
-      if (stall['status'] != 'selling') {
-        throw Exception("該攤位已打烊");
-      }
-
-      if (stall['sellerId'] == uid) {
-        throw Exception("不能購買自己的商品！");
-      }
-
-      final expiresAt = stall['expiresAt'] as Timestamp?;
-
-      if (expiresAt == null || !expiresAt.toDate().isAfter(DateTime.now())) {
-        throw Exception("該攤位已經到期");
-      }
-
-      final rawItems = stall['items'];
-
-      if (rawItems is! Map) {
-        throw Exception("攤位商品資料格式錯誤");
-      }
-
-      final items = Map<String, dynamic>.from(rawItems);
-
-      if (!items.containsKey(itemId)) {
-        throw Exception("該商品不存在或已經下架");
-      }
-
-      final itemData = Map<String, dynamic>.from(items[itemId] as Map);
-
-      final currentStock = (itemData['stock'] as num?)?.toInt() ?? 0;
-
-      final unitPrice = (itemData['price'] as num?)?.toInt() ?? 0;
-
-      final soldAmount = (itemData['soldAmount'] as num?)?.toInt() ?? 0;
-
-      if (currentStock < buyAmount) {
-        throw Exception("庫存不足，目前只剩 $currentStock 個");
-      }
-
-      if (unitPrice <= 0) {
-        throw Exception("商品價格資料錯誤");
-      }
-
-      final totalCost = unitPrice * buyAmount;
-      final currentCoin = (buyerSnap.data()?['coin'] as num?)?.toInt() ?? 0;
-
-      if (currentCoin < totalCost) {
-        throw Exception("站緣幣不足！");
-      }
-
-      final buyerInventory = Map<String, dynamic>.from(
-        buyerSnap.data()?['inventory'] ?? {},
-      );
-
-      final currentBuyerItemAmount =
-          (buyerInventory[itemId] as num?)?.toInt() ?? 0;
-
-      buyerInventory[itemId] = currentBuyerItemAmount + buyAmount;
-
-      // 更新該品項的剩餘數量
-      items[itemId] = {
-        ...itemData,
-        'stock': currentStock - buyAmount,
-        'soldAmount': soldAmount + buyAmount,
-      };
-
-      transaction.set(buyerRef, {
-        'coin': currentCoin - totalCost,
-        'inventory': buyerInventory,
-      }, SetOptions(merge: true));
-
-      transaction.set(stallRef, {
-        'items': items,
-        'earnedCoins':
-            ((stall['earnedCoins'] as num?)?.toInt() ?? 0) + totalCost,
-      }, SetOptions(merge: true));
-    });
+    final response = await EconomyTransactionService.execute(
+      operation: 'buy_market_item',
+      payload: <String, dynamic>{
+        'stallId': stallId,
+        'itemId': itemId,
+        'amount': buyAmount,
+      },
+    );
+    final user = AppData.stationUser;
+    final coin = (response['coin'] as num?)?.toInt();
+    if (user != null && coin != null) {
+      AppData.stationUser = user.copyWith(coin: coin);
+    }
   }
 }

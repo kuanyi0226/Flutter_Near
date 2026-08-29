@@ -9,6 +9,7 @@ import 'package:image/image.dart' as img;
 
 import '../crash_reporting_service.dart';
 import '../station_service.dart';
+import '../transaction_service.dart';
 
 /// 提案類型。
 ///
@@ -396,40 +397,11 @@ class StationLawService {
     required String userId,
     required Map<String, dynamic> proposal,
   }) async {
-    final userRef = _db.collection('users').doc(userId);
-    String? errorMessage;
-
-    await _db.runTransaction((transaction) async {
-      final userDoc = await transaction.get(userRef);
-      if (!userDoc.exists) {
-        errorMessage = '找不到使用者資料';
-        return;
-      }
-
-      final inventory =
-          userDoc.data()?['inventory'] as Map<String, dynamic>? ?? const {};
-      final proposalCount =
-          (inventory['[item]resonance_proposal'] as num?)?.toInt() ?? 0;
-
-      if (proposalCount < 1) {
-        errorMessage = '缺乏道具 [共鳴議案]，無法進行提案。';
-        return;
-      }
-
-      transaction.set(userRef, <String, dynamic>{
-        'inventory': <String, dynamic>{
-          '[item]resonance_proposal': FieldValue.increment(-1),
-        },
-      }, SetOptions(merge: true));
-
-      transaction.set(_registryDoc, <String, dynamic>{
-        'laws': <String, dynamic>{proposal['id'] as String: proposal},
-      }, SetOptions(merge: true));
-    });
-
-    if (errorMessage != null) {
-      throw Exception(errorMessage);
-    }
+    if (userId.isEmpty) throw Exception('尚未登入');
+    await EconomyTransactionService.execute(
+      operation: 'create_station_proposal',
+      payload: <String, dynamic>{'stationId': stationId, 'proposal': proposal},
+    );
   }
 
   String _newProposalId({

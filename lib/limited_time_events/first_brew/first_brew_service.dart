@@ -7,6 +7,7 @@ import '../../classes/artifact.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../services/local_database_service.dart';
 import '../../services/station_service.dart';
+import '../../services/transaction_service.dart';
 import '../core/limited_time_event_config.dart';
 import '../core/limited_time_event_reward.dart';
 import 'first_brew_config.dart';
@@ -101,81 +102,21 @@ class FirstBrewService {
 
     final normalizedDropRate = dropRate.clamp(0.0, 1.0).toDouble();
     if (normalizedDropRate <= 0) return null;
-    if (normalizedDropRate < 1.0 &&
-        Random.secure().nextDouble() >= normalizedDropRate) {
-      return null;
-    }
-
     final item = getInventoryDefinition(inventoryKey);
-    final userRef = _firestore.collection('users').doc(userId);
-    var grantedAmount = 0;
-    var updatedInventory = <String, dynamic>{};
-
-    await _firestore.runTransaction((transaction) async {
-      // Transaction retry 時再次確認活動仍為 ACTIVE。
-      grantedAmount = 0;
-      updatedInventory = <String, dynamic>{};
-
-      if (!canReceiveLimitedTimeMaterial(inventoryKey)) return;
-
-      final snapshot = await transaction.get(userRef);
-      if (!snapshot.exists) {
-        throw StateError('找不到使用者資料。');
-      }
-
-      final data = snapshot.data() ?? const <String, dynamic>{};
-      final inventory = Map<String, dynamic>.from(
-        data['inventory'] as Map? ?? const <String, dynamic>{},
-      );
-
-      if (inventoryKey == FirstBrewConfig.oakBarrelKey) {
-        final allStats = Map<String, dynamic>.from(
-          data['limitedTimeEventStats'] as Map? ??
-              const <String, dynamic>{},
-        );
-        final eventStats = Map<String, dynamic>.from(
-          allStats[limitedTimeEventConfig.id] as Map? ??
-              const <String, dynamic>{},
-        );
-
-        final alreadyGranted =
-            (eventStats['oakBarrelsGranted'] as num?)?.toInt() ?? 0;
-        final remaining =
-            firstBrewConfig.oakBarrelEventLimit - alreadyGranted;
-        if (remaining <= 0) return;
-
-        grantedAmount = min(amount, remaining);
-        eventStats['oakBarrelsGranted'] =
-            alreadyGranted + grantedAmount;
-        allStats[limitedTimeEventConfig.id] = eventStats;
-
-        inventory[inventoryKey] =
-            ((inventory[inventoryKey] as num?)?.toInt() ?? 0) +
-            grantedAmount;
-
-        transaction.set(
-          userRef,
-          <String, dynamic>{
-            'inventory': inventory,
-            'limitedTimeEventStats': allStats,
-          },
-          SetOptions(merge: true),
-        );
-      } else {
-        grantedAmount = amount;
-        inventory[inventoryKey] =
-            ((inventory[inventoryKey] as num?)?.toInt() ?? 0) +
-            grantedAmount;
-
-        transaction.set(
-          userRef,
-          <String, dynamic>{'inventory': inventory},
-          SetOptions(merge: true),
-        );
-      }
-
-      updatedInventory = Map<String, dynamic>.from(inventory);
-    });
+    final response = await EconomyTransactionService.execute(
+      operation: 'grant_first_brew_material',
+      payload: <String, dynamic>{
+        'eventId': limitedTimeEventConfig.id,
+        'itemId': inventoryKey,
+        'amount': amount,
+        'dropRate': normalizedDropRate,
+        'oakBarrelEventLimit': firstBrewConfig.oakBarrelEventLimit,
+      },
+    );
+    final grantedAmount = (response['grantedAmount'] as num?)?.toInt() ?? 0;
+    final updatedInventory = Map<String, dynamic>.from(
+      response['inventory'] as Map? ?? const <String, dynamic>{},
+    );
 
     if (grantedAmount <= 0) return null;
 
@@ -417,113 +358,38 @@ class FirstBrewService {
       throw StateError('距離活動收取期限不足，請選擇較短的釀造時間。');
     }
 
-    final userRef = _firestore.collection('users').doc(userId);
-    final limitedTimeEventRef = _stationLimitedTimeEventRef(stationId);
-    final seed = Random.secure().nextInt(0x7fffffff);
-    final localNow = DateTime.now();
-    final readyAt = localNow.add(Duration(hours: brewHours));
-    final claimDeadlineAt = readyAt.add(
-      Duration(hours: firstBrewConfig.claimWindowHours),
-    );
-
-    var updatedInventory = <String, dynamic>{};
-
-    await _firestore.runTransaction((transaction) async {
-      // Recheck the configured phase on every transaction attempt.
-      if (!canStartBrewing) {
-        throw StateError('活動已不再接受新的釀造。');
-      }
-
-      final limitedTimeEventSnapshot = await transaction.get(
-        limitedTimeEventRef,
-      );
-      final slots = _normalizedSlots(limitedTimeEventSnapshot.data()?['slots']);
-      _removeExpiredSlots(slots, DateTime.now());
-
-      final target = slots[slotIndex.toString()];
-      if (!_rawSlotIsEmpty(target)) {
-        throw StateError('這個釀酒槽剛被其他人使用了。');
-      }
-
-      for (var i = 0; i < firstBrewConfig.cellarSlotCount; i++) {
-        final raw = slots[i.toString()];
-        if (raw is Map && (raw['userId'] ?? '').toString() == userId) {
-          throw StateError('同一時間只能使用一個釀酒槽。');
-        }
-      }
-
-      // Only after the station slot has passed validation do we pay for the
-      // user document read.
-      final userSnapshot = await transaction.get(userRef);
-      if (!userSnapshot.exists) throw StateError('找不到使用者資料。');
-      final userData = userSnapshot.data() ?? const <String, dynamic>{};
-      final inventory = Map<String, dynamic>.from(
-        userData['inventory'] as Map? ?? const <String, dynamic>{},
-      );
-
-      final barrelCount =
-          (inventory[FirstBrewConfig.oakBarrelKey] as num?)?.toInt() ?? 0;
-      if (barrelCount <= 0) {
-        throw StateError(
-          '${getInventoryDefinition(FirstBrewConfig.oakBarrelKey).nameZh}不足。',
-        );
-      }
-
-      for (final entry in cleanedIngredients.entries) {
-        final current = (inventory[entry.key] as num?)?.toInt() ?? 0;
-        if (current < entry.value) {
-          throw StateError('${getInventoryDefinition(entry.key).nameZh}數量不足。');
-        }
-      }
-
-      _consumeInventory(inventory, FirstBrewConfig.oakBarrelKey, 1);
-      for (final entry in cleanedIngredients.entries) {
-        _consumeInventory(inventory, entry.key, entry.value);
-      }
-
-      slots[slotIndex.toString()] = <String, dynamic>{
-        'userId': userId,
-        'userName': userName.trim().isEmpty ? '過客' : userName.trim(),
-        'startedAt': Timestamp.fromDate(localNow.toUtc()),
-        'readyAt': Timestamp.fromDate(readyAt.toUtc()),
-        'claimDeadlineAt': Timestamp.fromDate(claimDeadlineAt.toUtc()),
+    if (userId.isEmpty || userName.trim().isEmpty) throw StateError('尚未登入。');
+    final response = await EconomyTransactionService.execute(
+      operation: 'start_first_brew',
+      payload: <String, dynamic>{
+        'eventId': limitedTimeEventConfig.id,
+        'stationId': stationId,
+        'slotIndex': slotIndex,
         'ingredients': cleanedIngredients,
         'brewHours': brewHours,
         'intensity': duration.intensity,
-        'attributeSeed': seed,
-        'state': 'brewing',
-      };
-
-      // Replace the complete nested inventory generated from the transaction
-      // snapshot so a removed item cannot be resurrected by a merge write.
-      transaction.update(userRef, <String, dynamic>{'inventory': inventory});
-      transaction.set(limitedTimeEventRef, <String, dynamic>{
-        'schemaVersion': 1,
-        'slots': slots,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-      updatedInventory = Map<String, dynamic>.from(inventory);
-    });
+        'claimWindowHours': firstBrewConfig.claimWindowHours,
+        'maxIngredientUnits': firstBrewConfig.maxIngredientUnits,
+      },
+    );
+    final updatedInventory = Map<String, dynamic>.from(
+      response['inventory'] as Map? ?? const <String, dynamic>{},
+    );
+    final rawSlot = Map<String, dynamic>.from(
+      response['slot'] as Map? ?? const <String, dynamic>{},
+    );
+    for (final key in <String>['startedAt', 'readyAt', 'claimDeadlineAt']) {
+      final millis = (rawSlot[key] as num?)?.toInt();
+      if (millis != null) {
+        rawSlot[key] = DateTime.fromMillisecondsSinceEpoch(millis);
+      }
+    }
+    final slot = FirstBrewSlot.fromMap(slotIndex, rawSlot);
 
     _inventoryCache[userId] = Map<String, dynamic>.from(updatedInventory);
     _cellarCache.remove(stationId);
 
-    return FirstBrewStartResult(
-      updatedInventory: updatedInventory,
-      slot: FirstBrewSlot(
-        index: slotIndex,
-        userId: userId,
-        userName: userName,
-        startedAt: localNow,
-        readyAt: readyAt,
-        claimDeadlineAt: claimDeadlineAt,
-        ingredients: cleanedIngredients,
-        brewHours: brewHours,
-        intensity: duration.intensity,
-        attributeSeed: seed,
-        state: 'brewing',
-      ),
-    );
+    return FirstBrewStartResult(updatedInventory: updatedInventory, slot: slot);
   }
 
   Future<FirstBrewClaimResult> claimBrew({
@@ -549,119 +415,31 @@ class FirstBrewService {
         ? station.nameZh.trim()
         : station.id;
 
-    final limitedTimeEventRef = _stationLimitedTimeEventRef(stationId);
-    final userRef = _firestore.collection('users').doc(userId);
-    final artifactRef = _firestore.collection('artifacts').doc();
-    final artifactId = artifactRef.id;
-    final collectableKey = CollectableRef.inventoryKeyForArtifact(
-      craftType: 'brew',
-      artifactId: artifactId,
+    if (userId.isEmpty || creatorName.trim().isEmpty) throw StateError('尚未登入。');
+    final response = await EconomyTransactionService.execute(
+      operation: 'claim_first_brew',
+      payload: <String, dynamic>{
+        'eventId': limitedTimeEventConfig.id,
+        'stationId': stationId,
+        'stationName': stationName,
+        'slotIndex': slotIndex,
+        'brewName': trimmedName,
+      },
     );
 
-    CraftedArtifact? completedArtifact;
-    String? postTransactionError;
-    var updatedInventory = <String, dynamic>{};
-
-    await _firestore.runTransaction((transaction) async {
-      completedArtifact = null;
-      postTransactionError = null;
-      final limitedTimeEventSnapshot = await transaction.get(
-        limitedTimeEventRef,
-      );
-      if (!limitedTimeEventSnapshot.exists) {
-        throw StateError('找不到這個釀酒槽。');
-      }
-
-      final slots = _normalizedSlots(limitedTimeEventSnapshot.data()?['slots']);
-      final raw = slots[slotIndex.toString()];
-      if (raw is! Map) throw StateError('這個釀酒槽目前是空的。');
-      final rawMap = Map<String, dynamic>.from(raw);
-      if ((rawMap['userId'] ?? '').toString() != userId) {
-        throw StateError('只能收取自己釀造的成品。');
-      }
-
-      final slot = FirstBrewSlot.fromMap(slotIndex, rawMap);
-      final now = DateTime.now();
-      if (slot.readyAt == null || now.isBefore(slot.readyAt!)) {
-        throw StateError('這支酒還在釀造中。');
-      }
-      if (slot.claimDeadlineAt == null || now.isAfter(slot.claimDeadlineAt!)) {
-        slots[slotIndex.toString()] = null;
-        transaction.set(limitedTimeEventRef, <String, dynamic>{
-          'schemaVersion': 1,
-          'slots': slots,
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-        postTransactionError = '這支酒已經超過收取期限並消失了。';
-        return;
-      }
-
-      // Only a valid, claimable slot needs the user document read.
-      final userSnapshot = await transaction.get(userRef);
-      if (!userSnapshot.exists) throw StateError('找不到使用者資料。');
-
-      final attributes = calculateAttributes(
-        slot.ingredients,
-        attributeSeed: slot.attributeSeed,
-      );
-      final dominant = calculateDominantAttribute(attributes);
-      final intensity = slot.intensity > 0
-          ? slot.intensity
-          : calculateIntensity(slot.brewHours);
-      final colorHex = calculateWineColorHex(dominant, intensity);
-
-      final artifact = CraftedArtifact(
-        id: artifactId,
-        craftType: 'brew',
-        name: trimmedName,
-        creatorId: userId,
-        creatorName: creatorName.trim().isEmpty ? '過客' : creatorName.trim(),
-        stationId: stationId,
-        stationName: stationName,
-        createdAt: now,
-        craftData: <String, dynamic>{
-          'schemaVersion': 1,
-          'sourceLimitedTimeEvent': limitedTimeEventConfig.id,
-          'sourceLimitedTimeEventType': limitedTimeEventConfig.type,
-          'ingredients': Map<String, int>.from(slot.ingredients),
-          ...attributes.toMap(),
-          'dominantAttribute': FirstBrewConfig.attributeKey(dominant),
-          'brewHours': slot.brewHours,
-          'intensity': intensity,
-          'colorHex': colorHex,
-        },
-      );
-      completedArtifact = artifact;
-
-      final userData = userSnapshot.data() ?? const <String, dynamic>{};
-      final inventory = Map<String, dynamic>.from(
-        userData['inventory'] as Map? ?? const <String, dynamic>{},
-      );
-
-      inventory[collectableKey] =
-          ((inventory[collectableKey] as num?)?.toInt() ?? 0) + 1;
-      updatedInventory = Map<String, dynamic>.from(inventory);
-
-      slots[slotIndex.toString()] = null;
-
-      transaction.set(
-        artifactRef,
-        artifact.toFirestoreMap(createdAtValue: FieldValue.serverTimestamp()),
-      );
-      transaction.update(userRef, <String, dynamic>{'inventory': inventory});
-      transaction.set(limitedTimeEventRef, <String, dynamic>{
-        'schemaVersion': 1,
-        'slots': slots,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    });
-
     _cellarCache.remove(stationId);
-    if (postTransactionError != null) {
-      throw StateError(postTransactionError!);
+    if (response['expired'] == true) {
+      throw StateError('這支酒已經超過收取期限並消失了。');
     }
-    final artifact = completedArtifact;
-    if (artifact == null) throw StateError('無法建立釀造製品。');
+    final rawArtifact = response['artifact'];
+    if (rawArtifact is! Map) throw StateError('無法建立釀造製品。');
+    final artifact = CraftedArtifact.fromMap(
+      Map<String, dynamic>.from(rawArtifact),
+    );
+    final collectableKey = response['collectableKey'] as String? ?? '';
+    final updatedInventory = Map<String, dynamic>.from(
+      response['inventory'] as Map? ?? const <String, dynamic>{},
+    );
 
     _inventoryCache[userId] = Map<String, dynamic>.from(updatedInventory);
 
@@ -722,13 +500,6 @@ class FirstBrewService {
     return changed;
   }
 
-  bool _rawSlotIsEmpty(dynamic raw) {
-    if (raw == null) return true;
-    if (raw is! Map) return true;
-    return (raw['userId'] ?? '').toString().trim().isEmpty ||
-        (raw['state'] ?? 'empty').toString() == 'empty';
-  }
-
   Map<String, int> _validatedIngredients(Map<String, int> ingredients) {
     final allowed = FirstBrewConfig.materialDefinitions
         .map((definition) => definition.inventoryKey)
@@ -754,21 +525,6 @@ class FirstBrewService {
   void _validateSlotIndex(int slotIndex) {
     if (slotIndex < 0 || slotIndex >= firstBrewConfig.cellarSlotCount) {
       throw StateError('釀酒槽編號不合法。');
-    }
-  }
-
-  void _consumeInventory(
-    Map<String, dynamic> inventory,
-    String key,
-    int amount,
-  ) {
-    final current = (inventory[key] as num?)?.toInt() ?? 0;
-    final next = current - amount;
-    if (next < 0) throw StateError('素材數量不足。');
-    if (next == 0) {
-      inventory.remove(key);
-    } else {
-      inventory[key] = next;
     }
   }
 

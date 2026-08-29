@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'civilization_echo/civilization_echo_characters.dart';
@@ -10,6 +9,7 @@ import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 import '../materials/guardian_info.dart';
 import '../materials/inventory_dictionary.dart';
+import '../services/transaction_service.dart';
 import 'regional_event_game_page.dart';
 import 'regional_event_models.dart';
 import 'regional_event_service.dart';
@@ -624,49 +624,11 @@ class _CivilizationCharacterSelectionDialogState
       throw const RegionalEventException('請重新登入後再更換文明角色。');
     }
 
-    final userRef = FirebaseFirestore.instance
-        .collection('users')
-        .doc(localUser.uid);
-    const keyId = _CivilizationCharacterSelectionDialog.reheritageKeyId;
-    final keyName = InventoryDictionary.get(keyId).nameZh;
-
     try {
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final snapshot = await transaction.get(userRef);
-        if (!snapshot.exists) {
-          throw const RegionalEventException('找不到使用者資料。');
-        }
-
-        final data = snapshot.data()!;
-        final storedCharacterId = data['civilization_echo_character'] is String
-            ? data['civilization_echo_character'] as String
-            : null;
-        if (storedCharacterId == null) {
-          throw const RegionalEventException('目前尚未選擇文明角色，請關閉視窗後重新免費選取。');
-        }
-        if (storedCharacterId == selectedId) {
-          throw const RegionalEventException('不能更換成目前正在使用的文明英靈。');
-        }
-
-        final inventory = data['inventory'] is Map
-            ? Map<String, dynamic>.from(data['inventory'] as Map)
-            : <String, dynamic>{};
-        final currentAmount = (inventory[keyId] as num?)?.toInt() ?? 0;
-        if (currentAmount <= 0) {
-          throw RegionalEventException('「$keyName」數量不足，無法更換文明英靈。');
-        }
-
-        if (currentAmount == 1) {
-          inventory.remove(keyId);
-        } else {
-          inventory[keyId] = currentAmount - 1;
-        }
-
-        transaction.update(userRef, {
-          'civilization_echo_character': selectedId,
-          'inventory': inventory,
-        });
-      });
+      await EconomyTransactionService.execute(
+        operation: 'change_civilization_character',
+        payload: <String, dynamic>{'characterId': selectedId},
+      );
 
       final currentUser = AppData.stationUser;
       if (currentUser != null && currentUser.uid == localUser.uid) {
@@ -674,11 +636,9 @@ class _CivilizationCharacterSelectionDialogState
           civilizationEchoCharacter: selectedId,
         );
       }
-    } on FirebaseException catch (error) {
+    } catch (error) {
       throw RegionalEventException(
-        error.code == 'permission-denied'
-            ? '目前沒有更換文明英靈的權限。'
-            : '更換角色失敗，請檢查網路後再試。',
+        error.toString().replaceFirst('Exception: ', ''),
       );
     }
   }

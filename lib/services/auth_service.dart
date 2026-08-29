@@ -7,10 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:near/classes/station_user.dart';
 import '../materials/app_data.dart';
-import '../materials/inventory_dictionary.dart';
 import 'crash_reporting_service.dart';
 import 'mail_notification_service.dart';
-import 'package:intl/intl.dart';
+import 'transaction_service.dart';
 import 'dart:math' as math;
 
 class AuthService {
@@ -139,6 +138,9 @@ class AuthService {
       // 🌟 確保寫入 Firestore 時包含 callSign 欄位
       final Map<String, dynamic> payload = info.toJson();
       payload['callSign'] = newCallSign;
+      payload.remove('coin');
+      payload.remove('old_world_gold');
+      payload.remove('inventory');
 
       await docRef.set(payload);
       AppData.stationUser = info;
@@ -430,30 +432,6 @@ class AuthService {
     );
   }
 
-  /// Increments the user's station coin balance in Firestore and local AppData
-  static Future<int> incrementUserCoin({int amount = 1}) async {
-    final user = AppData.stationUser;
-    if (user == null) return 0;
-
-    try {
-      await _userCol.doc(user.uid).update({
-        'coin': FieldValue.increment(amount),
-      });
-
-      AppData.stationUser = user.copyWith(coin: user.coin + amount);
-      return AppData.stationUser!.coin;
-    } catch (e, stackTrace) {
-      debugPrint('Error incrementing coin: $e');
-      await CrashReportingService.recordCaughtError(
-        e,
-        stackTrace,
-        feature: 'economy',
-        operation: 'increment_coin',
-      );
-      rethrow;
-    }
-  }
-
   static Future<int> loadPaintDrops() async {
     final user = AppData.stationUser;
     if (user == null) return 0;
@@ -477,41 +455,14 @@ class AuthService {
     if (user == null) throw Exception('使用者未登入');
     if (quantity < 1) throw Exception('兌換數量必須至少為 1');
 
-    final docRef = _userCol.doc(user.uid);
-    const itemId = '[item]paint_bottle';
-    final item = InventoryDictionary.get(itemId);
-    var remainingBottles = 0;
-    var paintDrops = 0;
-
-    final transactionFuture = _db.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception('找不到使用者資料');
-
-      final data = snapshot.data()!;
-      final inventory = Map<String, dynamic>.from(
-        data['inventory'] as Map? ?? const {},
-      );
-      final currentBottles = (inventory[itemId] as num?)?.toInt() ?? 0;
-      if (currentBottles < quantity) {
-        throw Exception('${item.nameZh}不足');
-      }
-      remainingBottles = currentBottles - quantity;
-      inventory[itemId] = remainingBottles;
-      paintDrops = ((data['paintDrops'] as num?)?.toInt() ?? 0) + quantity * 10;
-      // 完整替換 inventory；不要使用 SetOptions(merge: true)，避免舊 key 殘留。
-      transaction.update(docRef, {
-        'inventory': inventory,
-        'paintDrops': paintDrops,
-      });
-    });
-    await CrashReportingService.trackBoundaryFuture(
-      feature: 'economy',
-      operation: 'exchange_paint_bottle_transaction',
-      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
-      future: transactionFuture,
+    final result = await EconomyTransactionService.execute(
+      operation: 'exchange_paint_bottle',
+      payload: <String, dynamic>{'quantity': quantity},
     );
-
-    return (remainingBottles: remainingBottles, paintDrops: paintDrops);
+    return (
+      remainingBottles: (result['remainingBottles'] as num?)?.toInt() ?? 0,
+      paintDrops: (result['paintDrops'] as num?)?.toInt() ?? 0,
+    );
   }
 
   /// Consume 1 paid paint drop
@@ -525,51 +476,16 @@ class AuthService {
   }
 
   static Future<bool> performDailyCheckIn() async {
-    bool isNewlyCheckedIn = false;
     final user = AppData.stationUser;
-
     if (user == null) return false;
-
-    DateTime now = DateTime.now();
-    String formattedDate = DateFormat('yyyyMMdd').format(now);
-
-    DocumentSnapshot info = await _db
-        .collection('official')
-        .doc('daily_check_in')
-        .get();
-
-    try {
-      List<dynamic> todaysUsers = info.get(formattedDate);
-
-      if (todaysUsers.contains(user.uid) == false) {
-        todaysUsers.add(user.uid);
-
-        await _db.collection('official').doc('daily_check_in').update({
-          formattedDate: todaysUsers,
-        });
-
-        await _db.collection('users').doc(user.uid).update({
-          'coin': FieldValue.increment(AppData.CheckInCoin),
-        });
-
-        isNewlyCheckedIn = true;
-      }
-    } catch (e) {
-      List<dynamic> todaysUsers = [user.uid];
-
-      await _db.collection('official').doc('daily_check_in').set({
-        formattedDate: todaysUsers,
-      }, SetOptions(merge: true));
-
-      await _db.collection('users').doc(user.uid).update({
-        'coin': FieldValue.increment(3),
-      });
-
-      isNewlyCheckedIn = true;
-    }
-
-    AppData.checkinDate = formattedDate;
-    return isNewlyCheckedIn;
+    final result = await EconomyTransactionService.execute(
+      operation: 'daily_check_in',
+    );
+    final coin = (result['coin'] as num?)?.toInt() ?? user.coin;
+    final dateKey = result['dateKey']?.toString();
+    if (dateKey != null && dateKey.isNotEmpty) AppData.checkinDate = dateKey;
+    AppData.stationUser = user.copyWith(coin: coin);
+    return result['isNewlyCheckedIn'] == true;
   }
 
   // Firebase Cloud Messaging

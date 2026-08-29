@@ -4,7 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:near/materials/achievement_list.dart';
 import '../materials/app_data.dart';
-import 'auth_service.dart';
+import 'transaction_service.dart';
 
 class AchievementService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -74,61 +74,12 @@ class AchievementService {
     final config = AchievementList.list[achievementId];
     if (user == null || config == null) throw Exception('User not logged in');
 
-    final userRef = _firestore.collection('users').doc(user.uid);
-    final achievementRef = userRef
-        .collection('achievements')
-        .doc(achievementId);
-
-    // 🌟 修正：在 Transaction 外面宣告一個變數，用來記住這次給了多少站緣幣
-    int awardedCoin = 0;
-
-    await _firestore.runTransaction((transaction) async {
-      final userSnap = await transaction.get(userRef);
-      final achSnap = await transaction.get(achievementRef);
-
-      if (!achSnap.exists) throw Exception('Achievement not started');
-
-      final achData = achSnap.data()!;
-      final bool isUnlocked = achData['isUnlocked'] ?? false;
-      final bool hasClaimedReward = achData['hasClaimedReward'] ?? false;
-      final int currentTierIndex = achData['currentTierIndex'] ?? 0;
-      final int currentProgress = achData['currentProgress'] ?? 0;
-
-      if (!isUnlocked) throw Exception('Achievement not met');
-      if (hasClaimedReward) throw Exception('Reward already claimed');
-
-      final currentTier = config.tiers[currentTierIndex];
-
-      // 🌟 修正：把這次應該獲得的金幣數量存起來
-      awardedCoin = currentTier.rewardCoin;
-
-      // Grant rewards
-      transaction.update(userRef, {
-        'coin': FieldValue.increment(currentTier.rewardCoin),
-        'titles': FieldValue.arrayUnion([currentTier.rewardTitle]),
-      });
-
-      // Evolve to the next tier if available
-      bool isLastTier = currentTierIndex >= config.tiers.length - 1;
-
-      if (isLastTier) {
-        transaction.update(achievementRef, {'hasClaimedReward': true});
-      } else {
-        int nextTierIndex = currentTierIndex + 1;
-        int nextTarget = config.tiers[nextTierIndex].targetProgress;
-
-        transaction.update(achievementRef, {
-          'currentTierIndex': nextTierIndex,
-          'isUnlocked':
-              currentProgress >=
-              nextTarget, // Immediately unlocks if overflowed
-          'hasClaimedReward': false,
-        });
-      }
-    });
-
-    // 🌟 修正：使用剛剛記住的變數來更新本地快取，不再使用 achSnap
-    await AuthService.incrementUserCoin(amount: awardedCoin);
+    final result = await EconomyTransactionService.execute(
+      operation: 'claim_achievement_reward',
+      payload: <String, dynamic>{'achievementId': achievementId},
+    );
+    final coin = (result['coin'] as num?)?.toInt() ?? user.coin;
+    AppData.stationUser = user.copyWith(coin: coin);
   }
 
   // Listens to the user's live achievement progress

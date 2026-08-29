@@ -1,0 +1,2548 @@
+import {randomInt, randomUUID} from "node:crypto";
+import * as admin from "firebase-admin";
+import {HttpsError, onCall} from "firebase-functions/v2/https";
+
+if (!admin.apps.length) admin.initializeApp();
+const db = admin.firestore();
+
+type Data = Record<string, unknown>;
+type Inventory = Record<string, unknown>;
+
+const protectedInventoryItemPattern =
+  /^\[(material|item|avatar_memory|collectable)\][A-Za-z0-9_-]{1,180}$/;
+
+function requireAuthUid(auth: {uid: string} | undefined): string {
+  if (!auth?.uid) throw new HttpsError("unauthenticated", "請先登入。");
+  return auth.uid;
+}
+
+function asObject(value: unknown): Data {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ?
+    {...value as Data} :
+    {};
+}
+
+function asInventory(value: unknown): Inventory {
+  return asObject(value);
+}
+
+function safeInt(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ?
+    Math.floor(value) :
+    0;
+}
+
+function requireInt(
+  value: unknown,
+  field: string,
+  minimum: number,
+  maximum: number,
+): number {
+  const parsed = safeInt(value);
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    parsed < minimum ||
+    parsed > maximum
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      `${field} 必須介於 ${minimum} 到 ${maximum}。`,
+    );
+  }
+  return parsed;
+}
+
+function requireString(
+  value: unknown,
+  field: string,
+  maximumLength: number,
+): string {
+  if (typeof value !== "string") {
+    throw new HttpsError("invalid-argument", `${field} 格式不合法。`);
+  }
+  const normalized = value.trim();
+  if (normalized.length === 0 || normalized.length > maximumLength) {
+    throw new HttpsError("invalid-argument", `${field} 格式不合法。`);
+  }
+  return normalized;
+}
+
+function requireId(value: unknown, field: string, maximumLength = 160): string {
+  const id = requireString(value, field, maximumLength);
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+    throw new HttpsError("invalid-argument", `${field} 格式不合法。`);
+  }
+  return id;
+}
+
+function requireInventoryId(value: unknown, field = "itemId"): string {
+  const itemId = requireString(value, field, 200);
+  if (!protectedInventoryItemPattern.test(itemId)) {
+    throw new HttpsError("invalid-argument", `${field} 格式不合法。`);
+  }
+  return itemId;
+}
+
+function countInInventory(inventory: Inventory, itemId: string): number {
+  return Math.max(0, safeInt(inventory[itemId]));
+}
+
+function decrementInventory(
+  inventory: Inventory,
+  itemId: string,
+  amount: number,
+  errorMessage: string,
+): number {
+  const current = countInInventory(inventory, itemId);
+  if (current < amount) {
+    throw new HttpsError("failed-precondition", errorMessage);
+  }
+  const next = current - amount;
+  if (next === 0) delete inventory[itemId];
+  else inventory[itemId] = next;
+  return next;
+}
+
+function incrementInventory(
+  inventory: Inventory,
+  itemId: string,
+  amount: number,
+): number {
+  const next = countInInventory(inventory, itemId) + amount;
+  inventory[itemId] = next;
+  return next;
+}
+
+function taipeiDateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+  return `${values.year}${values.month}${values.day}`;
+}
+
+function timestampToDate(value: unknown): Date | null {
+  return value instanceof admin.firestore.Timestamp ? value.toDate() : null;
+}
+
+function userRef(uid: string): admin.firestore.DocumentReference {
+  return db.collection("users").doc(uid);
+}
+
+function userData(
+  snapshot: admin.firestore.DocumentSnapshot,
+): Data {
+  if (!snapshot.exists) {
+    throw new HttpsError("not-found", "找不到使用者資料。");
+  }
+  return snapshot.data() ?? {};
+}
+
+function writeUserEconomy(
+  transaction: admin.firestore.Transaction,
+  ref: admin.firestore.DocumentReference,
+  values: {
+    coin?: number;
+    oldWorldGold?: number;
+    inventory?: Inventory;
+    extra?: Data;
+  },
+): void {
+  const update: Data = {...values.extra};
+  if (values.coin !== undefined) update.coin = values.coin;
+  if (values.oldWorldGold !== undefined) {
+    update.old_world_gold = values.oldWorldGold;
+  }
+  if (values.inventory !== undefined) {
+    update.inventory = values.inventory;
+  }
+  transaction.update(ref, update);
+}
+
+const achievementRewards: Record<
+  string,
+  readonly {coin: number; title: string; target: number}[]
+> = {
+  daily_check_in: [
+    {target: 30, coin: 25, title: "初遇者"},
+    {target: 100, coin: 50, title: "常駐旅人"},
+    {target: 365, coin: 100, title: "緣分收藏家"},
+  ],
+  chat_count: [
+    {target: 100, coin: 25, title: "話匣子"},
+    {target: 500, coin: 25, title: "社交達人"},
+    {target: 1000, coin: 50, title: "派對動物"},
+  ],
+  mascot_feed_count: [
+    {target: 100, coin: 25, title: "餵光人"},
+    {target: 500, coin: 30, title: "精靈摯友"},
+    {target: 1000, coin: 80, title: "星芒守護者"},
+  ],
+  pixel_count: [
+    {target: 500, coin: 100, title: "色彩學徒"},
+    {target: 2000, coin: 200, title: "色彩主宰"},
+    {target: 10000, coin: 500, title: "神筆馬良"},
+  ],
+  mirage_count: [
+    {target: 100, coin: 25, title: "秘密傾訴者"},
+    {target: 500, coin: 50, title: "幻象創造神"},
+  ],
+  house_count: [
+    {target: 5, coin: 50, title: "地產大亨"},
+    {target: 50, coin: 100, title: "比屋連甍"},
+  ],
+  coffee_leave_count: [
+    {target: 15, coin: 25, title: "第一口暖意"},
+    {target: 100, coin: 50, title: "咖啡信使"},
+    {target: 1000, coin: 100, title: "相遇調飲師"},
+  ],
+  gather_lumen_sand_count: [
+    {target: 200, coin: 25, title: "採光新兵"},
+    {target: 3000, coin: 100, title: "採光專家"},
+    {target: 8000, coin: 200, title: "採光大師"},
+  ],
+  process_lumen_sand_count: [
+    {target: 50, coin: 25, title: "微光加工學徒"},
+    {target: 1500, coin: 100, title: "微光加工專家"},
+    {target: 4000, coin: 200, title: "微光加工大師"},
+  ],
+  market_earned_coin_count: [
+    {target: 1000, coin: 25, title: "初入商道"},
+    {target: 5000, coin: 50, title: "蒼穹行商"},
+    {target: 10000, coin: 100, title: "萬國商旅"},
+  ],
+  vinyl_craft_count: [
+    {target: 1, coin: 20, title: "初次壓製"},
+    {target: 10, coin: 50, title: "留聲工匠"},
+    {target: 100, coin: 100, title: "舊世聲紋刻錄師"},
+  ],
+  regional_event_complete_count: [
+    {target: 10, coin: 25, title: "訊號回應者"},
+    {target: 100, coin: 50, title: "區域守望者"},
+    {target: 50, coin: 1000, title: "守望大將軍"},
+  ],
+  civilization_echo_complete_count: [
+    {target: 5, coin: 25, title: "初聞回響"},
+    {target: 50, coin: 50, title: "遺跡聆聽者"},
+    {target: 500, coin: 100, title: "文明重建者"},
+  ],
+};
+
+async function exchangePaintBottle(
+  uid: string,
+  data: Data,
+): Promise<Data> {
+  const quantity = requireInt(data.quantity, "quantity", 1, 1000);
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    const remainingBottles = decrementInventory(
+      inventory,
+      "[item]paint_bottle",
+      quantity,
+      "顏料瓶不足。",
+    );
+    const paintDrops = Math.max(0, safeInt(current.paintDrops)) + quantity * 10;
+    writeUserEconomy(transaction, ref, {
+      inventory,
+      extra: {paintDrops},
+    });
+    return {remainingBottles, paintDrops};
+  });
+}
+
+async function dailyCheckIn(uid: string): Promise<Data> {
+  const now = admin.firestore.Timestamp.now();
+  const dateKey = taipeiDateKey(now.toDate());
+  const dailyRef = db.collection("official").doc("daily_check_in");
+  const ref = userRef(uid);
+
+  return db.runTransaction(async (transaction) => {
+    const [dailySnapshot, snapshot] = await transaction.getAll(dailyRef, ref);
+    const current = userData(snapshot);
+    const existing = dailySnapshot.data()?.[dateKey];
+    const checkedUsers = Array.isArray(existing) ?
+      existing.filter((value): value is string => typeof value === "string") :
+      [];
+    const coin = Math.max(0, safeInt(current.coin));
+    if (checkedUsers.includes(uid)) {
+      return {isNewlyCheckedIn: false, coin, dateKey};
+    }
+    checkedUsers.push(uid);
+    if (dailySnapshot.exists) {
+      transaction.update(dailyRef, {[dateKey]: checkedUsers});
+    } else {
+      transaction.set(dailyRef, {[dateKey]: checkedUsers});
+    }
+    const nextCoin = coin + 1;
+    writeUserEconomy(transaction, ref, {coin: nextCoin});
+    return {isNewlyCheckedIn: true, coin: nextCoin, dateKey};
+  });
+}
+
+async function rewardMascotFeedCoin(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const dateKey = taipeiDateKey(new Date());
+  const mascotRef = db.collection("stations").doc(stationId)
+    .collection("mascot").doc("current");
+  const claimRef = userRef(uid).collection("economy_claims")
+    .doc(`mascot_feed_${dateKey}_${stationId}`);
+  const ref = userRef(uid);
+
+  return db.runTransaction(async (transaction) => {
+    const [mascotSnapshot, claimSnapshot, snapshot] =
+      await transaction.getAll(mascotRef, claimRef, ref);
+    const current = userData(snapshot);
+    const coin = Math.max(0, safeInt(current.coin));
+    if (claimSnapshot.exists) return {coin, awarded: false};
+    const mascot = mascotSnapshot.data() ?? {};
+    const fedUsers = Array.isArray(mascot.fedUsers) ? mascot.fedUsers : [];
+    if (
+      mascot.lastFeedDate !==
+        `${dateKey.substring(0, 4)}-${dateKey.substring(4, 6)}-${dateKey.substring(6, 8)}` ||
+      !fedUsers.includes(uid)
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "尚未完成今天的光精靈注入。",
+      );
+    }
+    const nextCoin = coin + 1;
+    writeUserEconomy(transaction, ref, {coin: nextCoin});
+    transaction.set(claimRef, {
+      stationId,
+      dateKey,
+      awardedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {coin: nextCoin, awarded: true};
+  });
+}
+
+async function tuneRadio(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const dateKey = taipeiDateKey(new Date());
+  const claimRef = userRef(uid).collection("economy_claims")
+    .doc(`radio_${dateKey}_${stationId}`);
+  const ref = userRef(uid);
+  const roll = randomInt(0, 100);
+  const signalType = roll < 25 ? "memory" : roll < 40 ? "official" : "stations";
+  const avatarIds = [
+    "basketball_boy",
+    "ballerina",
+    "dame",
+    "supreme_empress",
+  ];
+  const avatarId = signalType === "memory" ?
+    avatarIds[randomInt(0, avatarIds.length)] :
+    null;
+  const fragmentIndex = signalType === "memory" ? randomInt(1, 51) : null;
+  return db.runTransaction(async (transaction) => {
+    const claimSnapshot = await transaction.get(claimRef);
+    const currentCount = Math.max(0, safeInt(claimSnapshot.data()?.count));
+    if (currentCount >= 10) return {canTune: false};
+    let fragmentCount: number | null = null;
+    if (avatarId !== null && fragmentIndex !== null) {
+      const snapshot = await transaction.get(ref);
+      const current = userData(snapshot);
+      const inventory = asInventory(current.inventory);
+      const key = `[avatar_memory]${avatarId}`;
+      const fragments = Array.isArray(inventory[key]) ?
+        inventory[key].filter(
+          (value): value is number =>
+            typeof value === "number" && Number.isSafeInteger(value),
+        ) :
+        [];
+      if (!fragments.includes(fragmentIndex)) fragments.push(fragmentIndex);
+      fragments.sort((a, b) => a - b);
+      inventory[key] = fragments.slice(0, 50);
+      fragmentCount = fragments.length;
+      writeUserEconomy(transaction, ref, {inventory});
+    }
+    const claim = {
+      count: currentCount + 1,
+      dateKey,
+      stationId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (claimSnapshot.exists) transaction.update(claimRef, claim);
+    else transaction.set(claimRef, claim);
+    return {
+      canTune: true,
+      signalType,
+      avatarId,
+      fragmentIndex,
+      fragmentCount,
+    };
+  });
+}
+
+async function deductCoffeeCoin(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const price = requireInt(data.price, "price", 1, 100);
+  if (price !== 2) {
+    throw new HttpsError("failed-precondition", "咖啡價格設定不合法。");
+  }
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const coin = Math.max(0, safeInt(current.coin));
+    if (coin < price) {
+      throw new HttpsError(
+        "failed-precondition",
+        "站緣幣不足！快去餵食光精靈吧",
+      );
+    }
+    const nextCoin = coin - price;
+    writeUserEconomy(transaction, ref, {coin: nextCoin});
+    return {coin: nextCoin, stationId};
+  });
+}
+
+async function consumeGameResources(uid: string, data: Data): Promise<Data> {
+  const coinCost = requireInt(data.coinCost, "coinCost", 0, 1000000);
+  const energyCost = requireInt(data.energyCost, "energyCost", 0, 100);
+  const rawItems = asObject(data.requiredItems);
+  if (Object.keys(rawItems).length > 30) {
+    throw new HttpsError("invalid-argument", "原料種類過多。");
+  }
+  const requiredItems: Record<string, number> = {};
+  for (const [itemId, rawAmount] of Object.entries(rawItems)) {
+    const validItemId = requireInventoryId(itemId, "requiredItems.itemId");
+    requiredItems[validItemId] = requireInt(
+      rawAmount,
+      `requiredItems.${validItemId}`,
+      1,
+      1000000,
+    );
+  }
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const coin = Math.max(0, safeInt(current.coin));
+    if (coin < coinCost) {
+      throw new HttpsError("failed-precondition", "站緣幣不足。");
+    }
+    const today = taipeiDateKey(new Date());
+    const energyData = asObject(current.energy);
+    const currentEnergy = energyData.lastUpdated === today ?
+      Math.max(0, safeInt(energyData.current)) :
+      100;
+    if (currentEnergy < energyCost) {
+      throw new HttpsError("failed-precondition", "防護服能源不足。");
+    }
+    const inventory = asInventory(current.inventory);
+    for (const [itemId, amount] of Object.entries(requiredItems)) {
+      decrementInventory(inventory, itemId, amount, "原料不足，無法啟動共鳴爐。");
+    }
+    const nextCoin = coin - coinCost;
+    const nextEnergy = currentEnergy - energyCost;
+    writeUserEconomy(transaction, ref, {
+      coin: nextCoin,
+      inventory: Object.keys(requiredItems).length > 0 ? inventory : undefined,
+      extra: {energy: {current: nextEnergy, lastUpdated: today}},
+    });
+    return {coin: nextCoin, energy: nextEnergy, dateKey: today, inventory};
+  });
+}
+
+async function buyHouse(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const nameZh = requireString(data.nameZh, "nameZh", 120);
+  const nameEn = requireString(data.nameEn, "nameEn", 120);
+  const ref = userRef(uid);
+  const houseRef = db.collection("stations").doc(stationId)
+    .collection("houses").doc(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    decrementInventory(
+      inventory,
+      "[item]starfire_home_seed",
+      1,
+      "星火屋種不足！請先在個人工作坊製作。",
+    );
+    const houses = Array.isArray(current.houses) ? [...current.houses] : [];
+    houses.push({stationId, nameZh, nameEn});
+    writeUserEconomy(transaction, ref, {
+      inventory,
+      extra: {houses},
+    });
+    const userName = typeof current.userName === "string" ?
+      current.userName :
+      "過客";
+    transaction.set(houseRef, {
+      ownerId: uid,
+      ownerName: `${userName}的星火小屋`,
+      purchaseDate: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {inventory};
+  });
+}
+
+async function claimGuardianToken(uid: string, data: Data): Promise<Data> {
+  const guardianId = requireId(data.guardianId, "guardianId", 100);
+  const ref = userRef(uid);
+  const guardianRef = ref.collection("guardian").doc("guardian_list");
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, guardianSnapshot] =
+      await transaction.getAll(ref, guardianRef);
+    const current = userData(snapshot);
+    if (!guardianSnapshot.exists) {
+      throw new HttpsError("not-found", "守護神資料不存在。");
+    }
+    const guardianData = guardianSnapshot.data() ?? {};
+    const ids = Array.isArray(guardianData.guardian_ids) ?
+      guardianData.guardian_ids.filter(
+        (value): value is string => typeof value === "string",
+      ) :
+      [];
+    const selected = ids.find((id) => id.startsWith("[selected]"))
+      ?.substring("[selected]".length);
+    if (selected !== guardianId) {
+      throw new HttpsError("failed-precondition", "目前陪伴的守護神已變更。");
+    }
+    const nextAt = timestampToDate(guardianData.next_token_at);
+    const now = new Date();
+    if (nextAt !== null && now < nextAt) {
+      throw new HttpsError("failed-precondition", "信物尚未生成。");
+    }
+    const tokenItemId = `[item]guardian_token_${guardianId}`;
+    const inventory = asInventory(current.inventory);
+    incrementInventory(inventory, tokenItemId, 1);
+    const nextTokenAt = admin.firestore.Timestamp.fromDate(
+      new Date(now.getTime() + 24 * 60 * 60 * 1000),
+    );
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.update(guardianRef, {
+      next_token_at: nextTokenAt,
+      token_guardian_id: guardianId,
+      last_token_claimed_at: admin.firestore.FieldValue.serverTimestamp(),
+      updated_at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {inventory, nextTokenAt: nextTokenAt.toMillis()};
+  });
+}
+
+async function summonGuardian(uid: string, data: Data): Promise<Data> {
+  const guardianId = requireId(data.guardianId, "guardianId", 100);
+  const summonItemId = requireInventoryId(data.summonItemId, "summonItemId");
+  if (summonItemId !== `[item]guardian_summon_${guardianId}`) {
+    throw new HttpsError("invalid-argument", "迎神契與守護神不相符。");
+  }
+  const ref = userRef(uid);
+  const guardianRef = ref.collection("guardian").doc("guardian_list");
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, guardianSnapshot] =
+      await transaction.getAll(ref, guardianRef);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    const guardianIds = Array.isArray(guardianSnapshot.data()?.guardian_ids) ?
+      (guardianSnapshot.data()?.guardian_ids as unknown[]).filter(
+        (value): value is string => typeof value === "string",
+      ) :
+      [];
+    if (
+      guardianIds.some(
+        (id) => id.replace(/^\[selected\]/, "") === guardianId,
+      )
+    ) {
+      throw new HttpsError("already-exists", "已經擁有此守護神。");
+    }
+    decrementInventory(inventory, summonItemId, 1, "迎神契數量不足。");
+    guardianIds.push(guardianId);
+    writeUserEconomy(transaction, ref, {inventory});
+    const guardianUpdate = {
+      guardian_ids: guardianIds,
+      updated_at: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (guardianSnapshot.exists) transaction.update(guardianRef, guardianUpdate);
+    else transaction.set(guardianRef, guardianUpdate);
+    return {inventory, guardianIds};
+  });
+}
+
+async function changeCivilizationCharacter(
+  uid: string,
+  data: Data,
+): Promise<Data> {
+  const characterId = requireId(data.characterId, "characterId", 100);
+  const allowed = new Set(["ra", "hathor", "thoth", "ptah"]);
+  if (!allowed.has(characterId)) {
+    throw new HttpsError("invalid-argument", "文明英靈不合法。");
+  }
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const stored = typeof current.civilization_echo_character === "string" ?
+      current.civilization_echo_character :
+      null;
+    if (stored === null) {
+      throw new HttpsError("failed-precondition", "目前尚未選擇文明英靈。");
+    }
+    if (stored === characterId) {
+      throw new HttpsError("failed-precondition", "不能更換成目前使用的英靈。");
+    }
+    const inventory = asInventory(current.inventory);
+    decrementInventory(
+      inventory,
+      "[item]key_of_reheritage",
+      1,
+      "傳承之鑰數量不足。",
+    );
+    writeUserEconomy(transaction, ref, {
+      inventory,
+      extra: {civilization_echo_character: characterId},
+    });
+    return {inventory, characterId};
+  });
+}
+
+async function claimRedeemCode(uid: string, data: Data): Promise<Data> {
+  const code = requireString(data.code, "code", 64).toUpperCase();
+  if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) {
+    throw new HttpsError("invalid-argument", "兌換碼格式不合法。");
+  }
+  const codeRef = db.collection("official").doc("redeem_id")
+    .collection("codes").doc(code);
+  const ref = userRef(uid);
+
+  return db.runTransaction(async (transaction) => {
+    const codeSnapshot = await transaction.get(codeRef);
+    if (!codeSnapshot.exists) {
+      throw new HttpsError("not-found", "兌換碼無效或不存在。");
+    }
+    const codeData = codeSnapshot.data() ?? {};
+    const deadline = timestampToDate(codeData.deadline);
+    if (deadline !== null && deadline < new Date()) {
+      throw new HttpsError("deadline-exceeded", "此兌換碼已經過期囉。");
+    }
+    const usedBy = Array.isArray(codeData.used_by) ?
+      codeData.used_by.filter(
+        (value): value is string => typeof value === "string",
+      ) :
+      [];
+    const maxUsage = Math.max(0, safeInt(codeData.max_usage));
+    if (maxUsage > 0 && usedBy.length >= maxUsage) {
+      throw new HttpsError("resource-exhausted", "此兌換碼已被兌換完畢。");
+    }
+    if (usedBy.includes(uid)) {
+      throw new HttpsError("already-exists", "您已經兌換過這個序號了。");
+    }
+    const coinReward = Math.max(0, safeInt(codeData.coin));
+    const oldWorldGoldReward = Math.max(0, safeInt(codeData.old_world_gold));
+    const itemRewards = asObject(codeData.items);
+    if (
+      coinReward === 0 &&
+      oldWorldGoldReward === 0 &&
+      Object.keys(itemRewards).length === 0
+    ) {
+      throw new HttpsError("failed-precondition", "此兌換碼內沒有任何獎勵。");
+    }
+
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    const grantedItems: Record<string, number> = {};
+    for (const [rawItemId, rawAmount] of Object.entries(itemRewards)) {
+      const itemId = requireInventoryId(rawItemId);
+      const amount = requireInt(rawAmount, `items.${itemId}`, 1, 9999);
+      grantedItems[itemId] = amount;
+      incrementInventory(inventory, itemId, amount);
+    }
+    const coin = Math.max(0, safeInt(current.coin)) + coinReward;
+    const oldWorldGold =
+      Math.max(0, safeInt(current.old_world_gold)) + oldWorldGoldReward;
+    writeUserEconomy(transaction, ref, {coin, oldWorldGold, inventory});
+    transaction.update(codeRef, {used_by: [...usedBy, uid]});
+    return {
+      coin: coinReward,
+      old_world_gold: oldWorldGoldReward,
+      items: grantedItems,
+      balances: {coin, old_world_gold: oldWorldGold},
+      inventory,
+    };
+  });
+}
+
+async function claimAchievementReward(uid: string, data: Data): Promise<Data> {
+  const achievementId = requireId(data.achievementId, "achievementId", 100);
+  const tiers = achievementRewards[achievementId];
+  if (tiers === undefined) {
+    throw new HttpsError("invalid-argument", "未知的成就。");
+  }
+  const ref = userRef(uid);
+  const achievementRef = ref.collection("achievements").doc(achievementId);
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, achievementSnapshot] =
+      await transaction.getAll(ref, achievementRef);
+    const current = userData(snapshot);
+    if (!achievementSnapshot.exists) {
+      throw new HttpsError("not-found", "Achievement not started");
+    }
+    const achievement = achievementSnapshot.data() ?? {};
+    const tierIndex = safeInt(achievement.currentTierIndex);
+    const tier = tiers[tierIndex];
+    if (tier === undefined) {
+      throw new HttpsError("failed-precondition", "成就階級資料錯誤。");
+    }
+    const progress = Math.max(0, safeInt(achievement.currentProgress));
+    if (achievement.isUnlocked !== true || progress < tier.target) {
+      throw new HttpsError("failed-precondition", "Achievement not met");
+    }
+    if (achievement.hasClaimedReward === true) {
+      throw new HttpsError("already-exists", "Reward already claimed");
+    }
+    const coin = Math.max(0, safeInt(current.coin)) + tier.coin;
+    const titles = Array.isArray(current.titles) ?
+      current.titles.filter(
+        (value): value is string => typeof value === "string",
+      ) :
+      [];
+    if (!titles.includes(tier.title)) titles.push(tier.title);
+    writeUserEconomy(transaction, ref, {
+      coin,
+      extra: {titles},
+    });
+    if (tierIndex >= tiers.length - 1) {
+      transaction.update(achievementRef, {hasClaimedReward: true});
+    } else {
+      const nextTierIndex = tierIndex + 1;
+      transaction.update(achievementRef, {
+        currentTierIndex: nextTierIndex,
+        isUnlocked: progress >= tiers[nextTierIndex].target,
+        hasClaimedReward: false,
+      });
+    }
+    return {coin, awardedCoin: tier.coin, awardedTitle: tier.title};
+  });
+}
+
+async function sendPrivateMail(uid: string, data: Data): Promise<Data> {
+  const targetUserId = requireId(data.targetUserId, "targetUserId", 128);
+  if (targetUserId === uid) {
+    throw new HttpsError("failed-precondition", "不能寄信給自己。");
+  }
+  const title = requireString(data.title, "title", 120);
+  const content = requireString(data.content, "content", 3000);
+  const envelopeItemId = requireInventoryId(
+    data.envelopeItemId,
+    "envelopeItemId",
+  );
+  const allowedEnvelopes = new Set([
+    "[item]plain_envelope",
+    "[item]heart_envelope",
+  ]);
+  if (!allowedEnvelopes.has(envelopeItemId)) {
+    throw new HttpsError("invalid-argument", "信封類型不合法。");
+  }
+  const envelopeType = envelopeItemId === "[item]heart_envelope" ?
+    "heart" :
+    "plain";
+  const ref = userRef(uid);
+  const targetRef = userRef(targetUserId);
+  const mailRef = targetRef.collection("mailbox").doc();
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, targetSnapshot] = await transaction.getAll(ref, targetRef);
+    const current = userData(snapshot);
+    if (!targetSnapshot.exists) {
+      throw new HttpsError("not-found", "找不到收件者。");
+    }
+    const inventory = asInventory(current.inventory);
+    const remainingAmount = decrementInventory(
+      inventory,
+      envelopeItemId,
+      1,
+      "信封不足，請先至個人工作坊製作。",
+    );
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.set(mailRef, {
+      type: "userMsg",
+      senderId: uid,
+      senderName: typeof current.userName === "string" ?
+        current.userName :
+        "過客",
+      title,
+      content,
+      envelopeType,
+      envelopeItemId,
+      isRead: false,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {remainingAmount};
+  });
+}
+
+function parseMarketMailItems(mailData: Data): Record<string, number> {
+  const result: Record<string, number> = {};
+  const raw = asObject(mailData.unsoldItems);
+  for (const [rawItemId, rawAmount] of Object.entries(raw)) {
+    const itemId = requireInventoryId(rawItemId);
+    const amount = Math.max(0, safeInt(rawAmount));
+    if (amount > 0) result[itemId] = amount;
+  }
+  if (Object.keys(result).length === 0) {
+    const oldItemId = typeof mailData.unsoldItemId === "string" ?
+      mailData.unsoldItemId :
+      "";
+    const oldAmount = Math.max(0, safeInt(mailData.unsoldAmount));
+    if (oldItemId.length > 0 && oldAmount > 0) {
+      result[requireInventoryId(oldItemId)] = oldAmount;
+    }
+  }
+  return result;
+}
+
+async function claimMarketReward(uid: string, data: Data): Promise<Data> {
+  const mailId = requireId(data.mailId, "mailId", 180);
+  const ref = userRef(uid);
+  const mailRef = ref.collection("mailbox").doc(mailId);
+  return db.runTransaction(async (transaction) => {
+    const [mailSnapshot, snapshot] = await transaction.getAll(mailRef, ref);
+    const current = userData(snapshot);
+    if (!mailSnapshot.exists) {
+      throw new HttpsError("not-found", "信件不存在。");
+    }
+    const mail = mailSnapshot.data() ?? {};
+    if (mail.type !== "marketReward") {
+      throw new HttpsError("failed-precondition", "這不是交易所結算信件。");
+    }
+    if (mail.isClaimed === true) {
+      throw new HttpsError("already-exists", "附件已經領取。");
+    }
+    const attachedCoin = Math.max(0, safeInt(mail.attachedCoin));
+    const returnedItems = parseMarketMailItems(mail);
+    const inventory = asInventory(current.inventory);
+    for (const [itemId, amount] of Object.entries(returnedItems)) {
+      incrementInventory(inventory, itemId, amount);
+    }
+    const coin = Math.max(0, safeInt(current.coin)) + attachedCoin;
+    writeUserEconomy(transaction, ref, {coin, inventory});
+    transaction.update(mailRef, {
+      isClaimed: true,
+      isRead: true,
+      claimedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {coin, claimedCoins: attachedCoin, returnedItems, inventory};
+  });
+}
+
+function currentEnergy(user: Data, dateKey: string): number {
+  const energy = asObject(user.energy);
+  return energy.lastUpdated === dateKey ?
+    Math.max(0, safeInt(energy.current)) :
+    100;
+}
+
+async function startGathering(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 30);
+  const quantity = requireInt(data.quantity, "quantity", 1, 20);
+  const ref = userRef(uid);
+  const gatheringRef = db.collection("stations").doc(stationId)
+    .collection("gatherings").doc("shared_field");
+  const dateKey = taipeiDateKey(new Date());
+
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, gatheringSnapshot] =
+      await transaction.getAll(ref, gatheringRef);
+    const current = userData(snapshot);
+    const gathering = gatheringSnapshot.data() ?? {};
+    const slots = asObject(gathering.slots);
+    const rawSlot = asObject(slots[slotIndex.toString()]);
+    if (
+      Object.keys(rawSlot).length > 0 &&
+      rawSlot.state !== "empty"
+    ) {
+      throw new HttpsError("failed-precondition", "這個採集槽目前正在使用。");
+    }
+    const coin = Math.max(0, safeInt(current.coin));
+    const energy = currentEnergy(current, dateKey);
+    const energyCost = quantity * 5;
+    if (coin < 15) {
+      throw new HttpsError("failed-precondition", "站緣幣不足。");
+    }
+    if (energy < energyCost) {
+      throw new HttpsError("failed-precondition", "精力不足。");
+    }
+    const nextCoin = coin - 15;
+    const nextEnergy = energy - energyCost;
+    writeUserEconomy(transaction, ref, {
+      coin: nextCoin,
+      extra: {
+        energy: {current: nextEnergy, lastUpdated: dateKey},
+      },
+    });
+    const slot = {
+      state: "gathering",
+      qty: quantity,
+      startTime: admin.firestore.FieldValue.serverTimestamp(),
+      ownerId: uid,
+    };
+    if (gatheringSnapshot.exists) {
+      transaction.update(gatheringRef, {
+        [`slots.${slotIndex}`]: slot,
+      });
+    } else {
+      transaction.set(gatheringRef, {
+        slots: {[slotIndex.toString()]: slot},
+      });
+    }
+    return {coin: nextCoin, energy: nextEnergy, dateKey};
+  });
+}
+
+async function harvestGathering(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 30);
+  const ref = userRef(uid);
+  const gatheringRef = db.collection("stations").doc(stationId)
+    .collection("gatherings").doc("shared_field");
+
+  return db.runTransaction(async (transaction) => {
+    const gatheringSnapshot = await transaction.get(gatheringRef);
+    if (!gatheringSnapshot.exists) {
+      throw new HttpsError("not-found", "找不到採集資料。");
+    }
+    const slots = asObject(gatheringSnapshot.data()?.slots);
+    const slot = asObject(slots[slotIndex.toString()]);
+    if (slot.ownerId !== uid || slot.state !== "gathering") {
+      throw new HttpsError("permission-denied", "這不是您的採集項目。");
+    }
+    const quantity = requireInt(slot.qty, "qty", 1, 20);
+    const startTime = timestampToDate(slot.startTime);
+    if (startTime === null) {
+      throw new HttpsError("failed-precondition", "採集時間尚未同步。");
+    }
+    const finishTime = new Date(
+      startTime.getTime() + quantity * 2 * 60 * 60 * 1000,
+    );
+    const expireTime = new Date(
+      finishTime.getTime() + 24 * 60 * 60 * 1000,
+    );
+    const now = new Date();
+    if (now < finishTime) {
+      throw new HttpsError("failed-precondition", "採集尚未結束。");
+    }
+    if (now > expireTime) {
+      transaction.update(gatheringRef, {
+        [`slots.${slotIndex}`]: {state: "empty"},
+      });
+      return {expired: true};
+    }
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    incrementInventory(inventory, "[material]lumen_sand", quantity);
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.update(gatheringRef, {
+      [`slots.${slotIndex}`]: {state: "empty"},
+    });
+    return {expired: false, quantity, inventory};
+  });
+}
+
+type WorkshopRecipe = {
+  requiredItems: Record<string, number>;
+  energyCostPerUnit: number;
+  hoursPerUnit: number;
+  coinCost: number;
+  outputItemId?: string;
+  phaseOutput?: boolean;
+};
+
+const workshopRecipes: Record<string, WorkshopRecipe> = {
+  process_lumen_sand: {
+    requiredItems: {"[material]lumen_sand": 5},
+    energyCostPerUnit: 10,
+    hoursPerUnit: 4,
+    coinCost: 10,
+    phaseOutput: true,
+  },
+  craft_resonance_proposal: {
+    requiredItems: {
+      "[material]stasis_amber": 1,
+      "[material]astral_essence": 1,
+    },
+    energyCostPerUnit: 10,
+    hoursPerUnit: 8,
+    coinCost: 5,
+    outputItemId: "[item]resonance_proposal",
+  },
+  craft_paint_bottle: {
+    requiredItems: {
+      "[material]purified_water": 1,
+      "[material]natural_dye": 1,
+    },
+    energyCostPerUnit: 3,
+    hoursPerUnit: 1,
+    coinCost: 0,
+    outputItemId: "[item]paint_bottle",
+  },
+  craft_plain_envelope: {
+    requiredItems: {"[material]plant_fiber": 2},
+    energyCostPerUnit: 2,
+    hoursPerUnit: 1,
+    coinCost: 0,
+    outputItemId: "[item]plain_envelope",
+  },
+  craft_heart_envelope: {
+    requiredItems: {
+      "[material]plant_fiber": 2,
+      "[material]natural_dye": 1,
+    },
+    energyCostPerUnit: 2,
+    hoursPerUnit: 1,
+    coinCost: 0,
+    outputItemId: "[item]heart_envelope",
+  },
+  craft_prayer_talisman: {
+    requiredItems: {
+      "[material]genesis_core": 1,
+      "[material]valhalla_echo": 1,
+    },
+    energyCostPerUnit: 5,
+    hoursPerUnit: 1,
+    coinCost: 5,
+    outputItemId: "[item]prayer_talisman",
+  },
+  craft_key_of_reheritage: {
+    requiredItems: {
+      "[material]aurora_breath": 1,
+      "[material]stasis_amber": 1,
+    },
+    energyCostPerUnit: 10,
+    hoursPerUnit: 3,
+    coinCost: 8,
+    outputItemId: "[item]key_of_reheritage",
+  },
+  craft_starfire_home_seed: {
+    requiredItems: {
+      "[material]stasis_amber": 5,
+      "[material]astral_essence": 5,
+      "[material]polymer_plastic": 3,
+      "[material]circuit_board": 10,
+      "[material]mechanical_parts": 5,
+      "[material]raw_timber": 20,
+    },
+    energyCostPerUnit: 30,
+    hoursPerUnit: 48,
+    coinCost: 10,
+    outputItemId: "[item]starfire_home_seed",
+  },
+  craft_xylophone: {
+    requiredItems: {
+      "[material]mechanical_parts": 5,
+      "[material]raw_timber": 10,
+      "[material]plant_fiber": 5,
+    },
+    energyCostPerUnit: 15,
+    hoursPerUnit: 10,
+    coinCost: 0,
+    outputItemId: "[item]xylophone",
+  },
+};
+
+function requireFinite(
+  value: unknown,
+  field: string,
+  minimum: number,
+  maximum: number,
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < minimum ||
+    value > maximum
+  ) {
+    throw new HttpsError("invalid-argument", `${field} 不合法。`);
+  }
+  return value;
+}
+
+function workshopPhaseOutput(t: number, p: number): string {
+  if (t > 300 && p > 1300) return "[material]wasteland_slag";
+  if (Math.abs(t - 65) <= 5 && Math.abs(p - 358) <= 50) {
+    return "[material]genesis_core";
+  }
+  if (t < 65) {
+    const solidGasP = 0.04 * Math.pow(t + 30, 2);
+    return p > solidGasP ?
+      "[material]stasis_amber" :
+      "[material]aurora_breath";
+  }
+  const solidLiquidP = 100 * (t - 61);
+  const liquidGasP = 100 + 4 * t;
+  if (p > solidLiquidP) return "[material]stasis_amber";
+  if (p > liquidGasP) return "[material]astral_essence";
+  return "[material]aurora_breath";
+}
+
+async function startWorkshopCrafting(uid: string, data: Data): Promise<Data> {
+  const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 20);
+  const recipeId = requireId(data.recipeId, "recipeId", 100);
+  const quantity = requireInt(data.quantity, "quantity", 1, 20);
+  const t = requireFinite(data.t, "t", -1000, 10000);
+  const p = requireFinite(data.p, "p", -1000, 100000);
+  const recipe = workshopRecipes[recipeId];
+  if (recipe === undefined) {
+    throw new HttpsError("invalid-argument", "未知的配方。");
+  }
+  const ref = userRef(uid);
+  const slotsRef = ref.collection("workshop").doc("slots");
+  const dateKey = taipeiDateKey(new Date());
+
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, slotsSnapshot] = await transaction.getAll(ref, slotsRef);
+    const current = userData(snapshot);
+    const slots = slotsSnapshot.data() ?? {};
+    if (slots[slotIndex.toString()] !== undefined) {
+      throw new HttpsError("failed-precondition", "這座共鳴爐目前正在運作。");
+    }
+    const coin = Math.max(0, safeInt(current.coin));
+    const energy = currentEnergy(current, dateKey);
+    const totalEnergy = recipe.energyCostPerUnit * quantity;
+    if (coin < recipe.coinCost) {
+      throw new HttpsError("failed-precondition", "站緣幣不足。");
+    }
+    if (energy < totalEnergy) {
+      throw new HttpsError("failed-precondition", "精力不足。");
+    }
+    const inventory = asInventory(current.inventory);
+    for (const [itemId, amountPerUnit] of
+      Object.entries(recipe.requiredItems)) {
+      decrementInventory(
+        inventory,
+        itemId,
+        amountPerUnit * quantity,
+        `${itemId}不足。`,
+      );
+    }
+    const nextCoin = coin - recipe.coinCost;
+    const nextEnergy = energy - totalEnergy;
+    writeUserEconomy(transaction, ref, {
+      coin: nextCoin,
+      inventory,
+      extra: {
+        energy: {current: nextEnergy, lastUpdated: dateKey},
+      },
+    });
+    const slot = {
+      state: "crafting",
+      recipeId,
+      qty: quantity,
+      t,
+      p,
+      startTime: admin.firestore.FieldValue.serverTimestamp(),
+      hoursPerUnit: recipe.hoursPerUnit,
+    };
+    if (slotsSnapshot.exists) {
+      transaction.update(slotsRef, {[slotIndex.toString()]: slot});
+    } else {
+      transaction.set(slotsRef, {[slotIndex.toString()]: slot});
+    }
+    return {
+      coin: nextCoin,
+      energy: nextEnergy,
+      dateKey,
+      inventory,
+    };
+  });
+}
+
+async function harvestWorkshopSlot(uid: string, data: Data): Promise<Data> {
+  const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 20);
+  const ref = userRef(uid);
+  const slotsRef = ref.collection("workshop").doc("slots");
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, slotsSnapshot] = await transaction.getAll(ref, slotsRef);
+    const current = userData(snapshot);
+    const slot = asObject(slotsSnapshot.data()?.[slotIndex.toString()]);
+    if (Object.keys(slot).length === 0) {
+      throw new HttpsError("not-found", "這個製作項目已經收成。");
+    }
+    const recipeId = typeof slot.recipeId === "string" ?
+      slot.recipeId :
+      "process_lumen_sand";
+    const recipe = workshopRecipes[recipeId];
+    if (recipe === undefined) {
+      throw new HttpsError("failed-precondition", "未知的配方。");
+    }
+    const startTime = timestampToDate(slot.startTime);
+    if (startTime === null) {
+      throw new HttpsError("failed-precondition", "製作時間尚未同步。");
+    }
+    const quantity = requireInt(slot.qty, "qty", 1, 20);
+    const hours = requireInt(
+      slot.hoursPerUnit ?? recipe.hoursPerUnit,
+      "hoursPerUnit",
+      1,
+      168,
+    );
+    const finishTime = new Date(
+      startTime.getTime() + quantity * hours * 60 * 60 * 1000,
+    );
+    if (new Date() < finishTime) {
+      throw new HttpsError("failed-precondition", "加工尚未完成。");
+    }
+    const t = typeof slot.t === "number" ? slot.t : 0;
+    const p = typeof slot.p === "number" ? slot.p : 0;
+    const itemId = recipe.phaseOutput ?
+      workshopPhaseOutput(t, p) :
+      recipe.outputItemId;
+    if (itemId === undefined) {
+      throw new HttpsError("failed-precondition", "配方產物不存在。");
+    }
+    const inventory = asInventory(current.inventory);
+    incrementInventory(inventory, itemId, quantity);
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.update(slotsRef, {
+      [slotIndex.toString()]: admin.firestore.FieldValue.delete(),
+    });
+    return {itemId, quantity, inventory};
+  });
+}
+
+type MarketListing = {itemId: string; amount: number; price: number};
+
+function requireMarketListings(value: unknown): MarketListing[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 50) {
+    throw new HttpsError("invalid-argument", "商品清單不合法。");
+  }
+  const seen = new Set<string>();
+  return value.map((raw) => {
+    const map = asObject(raw);
+    const itemId = requireInventoryId(map.itemId);
+    if (itemId.startsWith("[item]guardian_token_")) {
+      throw new HttpsError(
+        "failed-precondition",
+        "守護神信物不可在交易所販售。",
+      );
+    }
+    if (seen.has(itemId)) {
+      throw new HttpsError("invalid-argument", "商品清單包含重複品項。");
+    }
+    seen.add(itemId);
+    return {
+      itemId,
+      amount: requireInt(map.amount, "amount", 1, 9999),
+      price: requireInt(map.price, "price", 1, 9999),
+    };
+  });
+}
+
+async function startMarketSelling(uid: string, data: Data): Promise<Data> {
+  const stallId = requireId(data.stallId, "stallId", 100);
+  const listings = requireMarketListings(data.listingItems);
+  const ref = userRef(uid);
+  const stallRef = db.collection("marketplace").doc(stallId);
+  const settlementId = randomUUID().replace(/-/g, "");
+
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, stallSnapshot] = await transaction.getAll(ref, stallRef);
+    const current = userData(snapshot);
+    if (!stallSnapshot.exists || stallSnapshot.data()?.sellerId !== uid) {
+      throw new HttpsError("permission-denied", "您失去了此攤位的控制權。");
+    }
+    const stall = stallSnapshot.data() ?? {};
+    if (stall.status !== "preparing") {
+      throw new HttpsError("failed-precondition", "此攤位目前無法開始營業。");
+    }
+    const lockedUntil = timestampToDate(stall.prepLockedUntil);
+    if (lockedUntil !== null && lockedUntil <= new Date()) {
+      throw new HttpsError("deadline-exceeded", "攤位準備時間已經到期。");
+    }
+    const inventory = asInventory(current.inventory);
+    const stallItems: Data = {};
+    for (const listing of listings) {
+      decrementInventory(
+        inventory,
+        listing.itemId,
+        listing.amount,
+        `${listing.itemId} 數量不足。`,
+      );
+      stallItems[listing.itemId] = {
+        stock: listing.amount,
+        price: listing.price,
+        soldAmount: 0,
+      };
+    }
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.update(stallRef, {
+      status: "selling",
+      items: stallItems,
+      earnedCoins: 0,
+      settlementId,
+      sellerName: typeof current.userName === "string" ?
+        current.userName :
+        "過客",
+      prepLockedUntil: null,
+      expiresAt: admin.firestore.Timestamp.fromDate(
+        new Date(Date.now() + 24 * 60 * 60 * 1000),
+      ),
+      itemId: admin.firestore.FieldValue.delete(),
+      stock: admin.firestore.FieldValue.delete(),
+      price: admin.firestore.FieldValue.delete(),
+      soldAmount: admin.firestore.FieldValue.delete(),
+    });
+    return {inventory, settlementId};
+  });
+}
+
+async function buyMarketItem(uid: string, data: Data): Promise<Data> {
+  const stallId = requireId(data.stallId, "stallId", 100);
+  const itemId = requireInventoryId(data.itemId);
+  const buyAmount = requireInt(data.buyAmount, "buyAmount", 1, 9999);
+  const ref = userRef(uid);
+  const stallRef = db.collection("marketplace").doc(stallId);
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, stallSnapshot] = await transaction.getAll(ref, stallRef);
+    const current = userData(snapshot);
+    if (!stallSnapshot.exists) {
+      throw new HttpsError("not-found", "找不到此攤位。");
+    }
+    const stall = stallSnapshot.data() ?? {};
+    if (stall.status !== "selling") {
+      throw new HttpsError("failed-precondition", "該攤位已打烊。");
+    }
+    if (stall.sellerId === uid) {
+      throw new HttpsError("failed-precondition", "不能購買自己的商品！");
+    }
+    const expiresAt = timestampToDate(stall.expiresAt);
+    if (expiresAt === null || expiresAt <= new Date()) {
+      throw new HttpsError("deadline-exceeded", "該攤位已經到期。");
+    }
+    const items = asObject(stall.items);
+    const item = asObject(items[itemId]);
+    if (Object.keys(item).length === 0) {
+      throw new HttpsError("not-found", "該商品不存在或已經下架。");
+    }
+    const stock = Math.max(0, safeInt(item.stock));
+    const price = Math.max(0, safeInt(item.price));
+    const soldAmount = Math.max(0, safeInt(item.soldAmount));
+    if (stock < buyAmount) {
+      throw new HttpsError(
+        "failed-precondition",
+        `庫存不足，目前只剩 ${stock} 個。`,
+      );
+    }
+    if (price <= 0 || price > 9999) {
+      throw new HttpsError("failed-precondition", "商品價格資料錯誤。");
+    }
+    const totalCost = price * buyAmount;
+    const coin = Math.max(0, safeInt(current.coin));
+    if (coin < totalCost) {
+      throw new HttpsError("failed-precondition", "站緣幣不足！");
+    }
+    const inventory = asInventory(current.inventory);
+    incrementInventory(inventory, itemId, buyAmount);
+    const nextCoin = coin - totalCost;
+    items[itemId] = {
+      ...item,
+      stock: stock - buyAmount,
+      soldAmount: soldAmount + buyAmount,
+    };
+    writeUserEconomy(transaction, ref, {coin: nextCoin, inventory});
+    transaction.update(stallRef, {
+      items,
+      earnedCoins: Math.max(0, safeInt(stall.earnedCoins)) + totalCost,
+    });
+    return {coin: nextCoin, inventory};
+  });
+}
+
+async function createStationProposal(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const rawProposal = asObject(data.proposal);
+  const proposalId = requireId(rawProposal.id, "proposal.id", 180);
+  const proposalType = requireString(
+    rawProposal.proposalType,
+    "proposal.proposalType",
+    40,
+  );
+  if (!new Set([
+    "general_law",
+    "stamp_amendment",
+    "repeal_law",
+  ]).has(proposalType)) {
+    throw new HttpsError("invalid-argument", "提案類型不合法。");
+  }
+  if (rawProposal.proposerId !== uid || rawProposal.status !== "pending") {
+    throw new HttpsError("permission-denied", "提案者或提案狀態不合法。");
+  }
+  const title = requireString(rawProposal.title, "proposal.title", 120);
+  const content = requireString(rawProposal.content, "proposal.content", 3000);
+  const targetLawId = typeof rawProposal.targetLawId === "string" ?
+    rawProposal.targetLawId.trim() :
+    "";
+  if (targetLawId.length > 180 || targetLawId.includes("/")) {
+    throw new HttpsError("invalid-argument", "目標條例 ID 不合法。");
+  }
+  const ref = userRef(uid);
+  const registryRef = db.collection("stations").doc(stationId)
+    .collection("laws").doc("registry");
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, registrySnapshot] =
+      await transaction.getAll(ref, registryRef);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    decrementInventory(
+      inventory,
+      "[item]resonance_proposal",
+      1,
+      "缺乏道具 [共鳴議案]，無法進行提案。",
+    );
+    const now = admin.firestore.Timestamp.now();
+    const proposal: Data = {
+      id: proposalId,
+      proposalType,
+      title,
+      content,
+      proposerId: uid,
+      proposerName: typeof current.userName === "string" ?
+        current.userName :
+        "過客",
+      isRepeal: proposalType === "repeal_law",
+      targetLawId,
+      status: "pending",
+      proposeTime: now,
+      noticeEndTime: admin.firestore.Timestamp.fromMillis(
+        now.toMillis() + 7 * 24 * 60 * 60 * 1000,
+      ),
+      votingEndTime: admin.firestore.Timestamp.fromMillis(
+        now.toMillis() + 10 * 24 * 60 * 60 * 1000,
+      ),
+      supportVotes: 0,
+      opposeVotes: 0,
+      votedUsers: [],
+      minimumVotesRequired: 5,
+    };
+    if (proposalType === "stamp_amendment") {
+      const stamp = asObject(rawProposal.stamp);
+      const votingStoragePath = requireString(
+        stamp.votingStoragePath,
+        "stamp.votingStoragePath",
+        300,
+      );
+      if (
+        !votingStoragePath.startsWith(
+          `stamps/voting/${stationId}_${proposalId}`,
+        )
+      ) {
+        throw new HttpsError("invalid-argument", "紀念章圖片路徑不合法。");
+      }
+      proposal.stamp = {
+        votingStoragePath,
+        themeColor: requireInt(
+          stamp.themeColor,
+          "stamp.themeColor",
+          0,
+          0xffffffff,
+        ),
+        stationNameZh: requireString(
+          stamp.stationNameZh,
+          "stamp.stationNameZh",
+          120,
+        ),
+        exampleDate: "20260901",
+        width: 256,
+        height: 256,
+        binaryProcessed: stamp.binaryProcessed === true,
+        threshold: requireInt(stamp.threshold, "stamp.threshold", 1, 254),
+      };
+    }
+    writeUserEconomy(transaction, ref, {inventory});
+    if (registrySnapshot.exists) {
+      transaction.update(registryRef, {
+        [`laws.${proposalId}`]: proposal,
+      });
+    } else {
+      transaction.set(registryRef, {laws: {[proposalId]: proposal}});
+    }
+    return {inventory, proposalId};
+  });
+}
+
+function optionalString(value: unknown, maximumLength: number): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  return requireString(value, "optional", maximumLength);
+}
+
+async function createGuardianBlessing(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const guardianId = requireId(data.guardianId, "guardianId", 100);
+  const tokenItemId = requireInventoryId(data.tokenItemId, "tokenItemId");
+  if (tokenItemId !== `[item]guardian_token_${guardianId}`) {
+    throw new HttpsError("invalid-argument", "守護神信物不相符。");
+  }
+  const blessingText = requireString(
+    data.blessingText,
+    "blessingText",
+    500,
+  );
+  const ref = userRef(uid);
+  const messageRef = db.collection("stations").doc(stationId)
+    .collection("messages")
+    .doc(`${Date.now()}_${randomUUID().replace(/-/g, "").substring(0, 8)}`);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    decrementInventory(
+      inventory,
+      tokenItemId,
+      1,
+      "守護神信物不足。",
+    );
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.set(messageRef, {
+      messageId: messageRef.id,
+      messageType: "guardian_blessing",
+      text: "守護神祝福",
+      senderId: uid,
+      senderName: typeof current.userName === "string" ?
+        current.userName :
+        "過客",
+      senderImgUrl: optionalString(current.imgUrl, 2000),
+      senderTitle: optionalString(data.senderTitle, 120),
+      senderAvatar: optionalString(data.senderAvatar, 120),
+      senderBadge: optionalString(data.senderBadge, 140),
+      guardianId,
+      tokenItemId,
+      blessingText,
+      claimedBy: null,
+      sentTime: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {inventory, messageId: messageRef.id};
+  });
+}
+
+async function createChatFeast(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const collectableKey = requireInventoryId(
+    data.collectableKey,
+    "collectableKey",
+  );
+  const match = /^\[collectable\]brew_([A-Za-z0-9_-]{1,180})$/
+    .exec(collectableKey);
+  if (match === null) {
+    throw new HttpsError(
+      "invalid-argument",
+      "只有釀造酒可以舉行星釀宴會。",
+    );
+  }
+  const artifactId = match[1];
+  const ref = userRef(uid);
+  const artifactRef = db.collection("artifacts").doc(artifactId);
+  const stationRef = db.collection("stations").doc(stationId);
+  const statusRef = stationRef.collection("station_status").doc("status");
+  const messageRef = stationRef.collection("messages")
+    .doc(`${Date.now()}_${randomUUID().replace(/-/g, "").substring(0, 8)}`);
+
+  return db.runTransaction(async (transaction) => {
+    const [statusSnapshot, snapshot, artifactSnapshot] =
+      await transaction.getAll(statusRef, ref, artifactRef);
+    const current = userData(snapshot);
+    const currentFeast = asObject(
+      statusSnapshot.data()?.chat_room_feast,
+    );
+    const currentEnd = timestampToDate(currentFeast.endTime);
+    if (currentEnd !== null && currentEnd > new Date()) {
+      throw new HttpsError(
+        "failed-precondition",
+        "等待目前的宴會結束才能舉辦。",
+      );
+    }
+    if (!artifactSnapshot.exists) {
+      throw new HttpsError("not-found", "找不到這件釀造酒的製品資料。");
+    }
+    const artifact = artifactSnapshot.data() ?? {};
+    if (artifact.craftType !== "brew" || artifact.creatorId !== uid) {
+      throw new HttpsError("permission-denied", "這件收藏品不屬於您。");
+    }
+    const inventory = asInventory(current.inventory);
+    decrementInventory(
+      inventory,
+      collectableKey,
+      1,
+      "這件釀造酒已不在你的收藏中。",
+    );
+    const now = admin.firestore.Timestamp.now();
+    const feastEndsAt = admin.firestore.Timestamp.fromMillis(
+      now.toMillis() + 2 * 60 * 60 * 1000,
+    );
+    const senderName = typeof current.userName === "string" ?
+      current.userName :
+      "過客";
+    const craftData = asObject(artifact.craftData);
+    const feast = {
+      messageId: messageRef.id,
+      senderId: uid,
+      senderName,
+      collectableKey,
+      brewColorHex: typeof craftData.colorHex === "string" ?
+        craftData.colorHex :
+        null,
+      startedAt: now,
+      endTime: feastEndsAt,
+      cheerCount: 0,
+      cheeredBy: [],
+    };
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.delete(artifactRef);
+    if (statusSnapshot.exists) {
+      transaction.update(statusRef, {chat_room_feast: feast});
+    } else {
+      transaction.set(statusRef, {chat_room_feast: feast});
+    }
+    transaction.set(messageRef, {
+      messageId: messageRef.id,
+      messageType: "feast",
+      text: `${senderName}\n在此站點舉行了星釀宴會`,
+      senderId: uid,
+      senderName,
+      senderImgUrl: optionalString(current.imgUrl, 2000),
+      senderTitle: optionalString(data.senderTitle, 120),
+      senderAvatar: optionalString(data.senderAvatar, 120),
+      senderBadge: optionalString(data.senderBadge, 140),
+      sentTime: now,
+      collectableKey,
+      collectableData: {
+        ...artifact,
+        createdAt: timestampToDate(artifact.createdAt)?.toISOString() ?? null,
+      },
+      feastEndsAt,
+    });
+    return {
+      inventory,
+      artifact: {
+        ...artifact,
+        id: artifactId,
+        createdAt: timestampToDate(artifact.createdAt)?.toISOString() ?? null,
+      },
+    };
+  });
+}
+
+async function finalizeVinyl(uid: string, data: Data): Promise<Data> {
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const name = requireString(data.name, "name", 80);
+  const stationName = requireString(data.stationName, "stationName", 120);
+  const craftData = asObject(data.craftData);
+  const serialized = JSON.stringify(craftData);
+  if (serialized.length > 250000) {
+    throw new HttpsError("invalid-argument", "黑膠資料過大。");
+  }
+  const tracks = craftData.tracks;
+  if (!Array.isArray(tracks) || tracks.length === 0 || tracks.length > 16) {
+    throw new HttpsError("invalid-argument", "黑膠音軌資料不合法。");
+  }
+  const ref = userRef(uid);
+  const artifactRef = db.collection("artifacts").doc();
+  const collectableKey = `[collectable]vinyl_${artifactRef.id}`;
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    const remainingMiniVinyl = decrementInventory(
+      inventory,
+      "[item]mini_vinyl",
+      1,
+      "迷你黑膠數量不足。",
+    );
+    inventory[collectableKey] = 1;
+    const artifact = {
+      id: artifactRef.id,
+      craftType: "vinyl",
+      name,
+      creatorId: uid,
+      creatorName: typeof current.userName === "string" ?
+        current.userName :
+        "過客",
+      stationId,
+      stationName,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      craftData,
+    };
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.set(artifactRef, artifact);
+    return {
+      inventory,
+      collectableKey,
+      remainingMiniVinyl,
+      artifact: {
+        ...artifact,
+        createdAt: new Date().toISOString(),
+      },
+    };
+  });
+}
+
+const firstBrewMaterialIds = new Set([
+  "[material]star_dew_fruit",
+  "[material]first_bloom",
+  "[material]wasteland_berry",
+  "[material]september_wheat",
+  "[material]twilight_spice",
+  "[material]oak_barrel",
+]);
+
+async function grantFirstBrewMaterial(uid: string, data: Data): Promise<Data> {
+  const eventId = requireId(data.eventId, "eventId", 120);
+  const itemId = requireInventoryId(data.itemId);
+  if (!firstBrewMaterialIds.has(itemId)) {
+    throw new HttpsError("invalid-argument", "初釀祭素材不合法。");
+  }
+  const amount = requireInt(data.amount, "amount", 1, 1);
+  const requestedDropRate = requireFinite(data.dropRate, "dropRate", 0, 1);
+  const maximumDropRates: Record<string, number> = {
+    "[material]star_dew_fruit": 1,
+    "[material]first_bloom": 0.4,
+    "[material]wasteland_berry": 0.6,
+    "[material]september_wheat": 0.5,
+    "[material]twilight_spice": 0.7,
+    "[material]oak_barrel": 1,
+  };
+  const dailyGrantLimits: Record<string, number> = {
+    "[material]star_dew_fruit": 1,
+    "[material]first_bloom": 5,
+    "[material]wasteland_berry": 1,
+    "[material]september_wheat": 20,
+    "[material]twilight_spice": 20,
+    "[material]oak_barrel": 10,
+  };
+  const dropRate = Math.min(
+    requestedDropRate,
+    maximumDropRates[itemId] ?? 0,
+  );
+  if (dropRate <= 0 || randomInt(0, 1000000) >= dropRate * 1000000) {
+    return {grantedAmount: 0};
+  }
+  const dateKey = taipeiDateKey(new Date());
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const current = userData(snapshot);
+    const inventory = asInventory(current.inventory);
+    let grantedAmount = amount;
+    let limitedTimeEventStats = asObject(current.limitedTimeEventStats);
+    const economyStats = asObject(limitedTimeEventStats.firstBrewEconomy);
+    const dailyStats = asObject(economyStats[dateKey]);
+    const grantedToday = Math.max(0, safeInt(dailyStats[itemId]));
+    const dailyLimit = dailyGrantLimits[itemId] ?? 0;
+    if (grantedToday >= dailyLimit) {
+      return {grantedAmount: 0, inventory};
+    }
+    if (itemId === "[material]oak_barrel") {
+      const eventStats = asObject(limitedTimeEventStats[eventId]);
+      const alreadyGranted = Math.max(0, safeInt(eventStats.oakBarrelsGranted));
+      const remaining = 10 - alreadyGranted;
+      if (remaining <= 0) return {grantedAmount: 0, inventory};
+      grantedAmount = Math.min(grantedAmount, remaining);
+      limitedTimeEventStats = {
+        ...limitedTimeEventStats,
+        [eventId]: {
+          ...eventStats,
+          oakBarrelsGranted: alreadyGranted + grantedAmount,
+        },
+      };
+    }
+    incrementInventory(inventory, itemId, grantedAmount);
+    limitedTimeEventStats = {
+      ...limitedTimeEventStats,
+      firstBrewEconomy: {
+        ...economyStats,
+        [dateKey]: {
+          ...dailyStats,
+          [itemId]: grantedToday + grantedAmount,
+        },
+      },
+    };
+    writeUserEconomy(transaction, ref, {
+      inventory,
+      extra: {limitedTimeEventStats},
+    });
+    return {grantedAmount, inventory};
+  });
+}
+
+function requireIngredients(value: unknown, maximum: number): Record<string, number> {
+  const raw = asObject(value);
+  const result: Record<string, number> = {};
+  let total = 0;
+  for (const [itemId, rawAmount] of Object.entries(raw)) {
+    if (!firstBrewMaterialIds.has(itemId) || itemId === "[material]oak_barrel") {
+      throw new HttpsError("invalid-argument", "釀造素材不合法。");
+    }
+    const amount = requireInt(rawAmount, `ingredients.${itemId}`, 1, maximum);
+    total += amount;
+    result[itemId] = amount;
+  }
+  if (total <= 0 || total > maximum) {
+    throw new HttpsError("invalid-argument", "投入素材總量不合法。");
+  }
+  return result;
+}
+
+const firstBrewAttributeByItem: Record<string, string> = {
+  "[material]star_dew_fruit": "sweetness",
+  "[material]first_bloom": "aroma",
+  "[material]wasteland_berry": "acidity",
+  "[material]september_wheat": "body",
+  "[material]twilight_spice": "tannin",
+};
+
+const firstBrewBaseColors: Record<string, string> = {
+  sweetness: "#D76B86",
+  aroma: "#8E67C7",
+  acidity: "#4BA6B8",
+  body: "#C58A43",
+  tannin: "#8B3945",
+};
+
+function firstBrewColorHex(attribute: string, intensity: number): string {
+  const hex = firstBrewBaseColors[attribute] ?? "#D76B86";
+  const red = parseInt(hex.substring(1, 3), 16) / 255;
+  const green = parseInt(hex.substring(3, 5), 16) / 255;
+  const blue = parseInt(hex.substring(5, 7), 16) / 255;
+  const maximum = Math.max(red, green, blue);
+  const minimum = Math.min(red, green, blue);
+  let hue = 0;
+  let saturation = 0;
+  let lightness = (maximum + minimum) / 2;
+  const difference = maximum - minimum;
+  if (difference !== 0) {
+    saturation = difference /
+      (1 - Math.abs(2 * lightness - 1));
+    if (maximum === red) hue = 60 * (((green - blue) / difference) % 6);
+    else if (maximum === green) hue = 60 * ((blue - red) / difference + 2);
+    else hue = 60 * ((red - green) / difference + 4);
+    if (hue < 0) hue += 360;
+  }
+  const delta = Math.max(1, Math.min(5, intensity)) - 3;
+  lightness = Math.max(0.16, Math.min(0.80, lightness - delta * 0.065));
+  saturation = Math.max(0.30, Math.min(0.95, saturation + delta * 0.035));
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+  const x = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const offset = lightness - chroma / 2;
+  let rgb: [number, number, number];
+  if (hue < 60) rgb = [chroma, x, 0];
+  else if (hue < 120) rgb = [x, chroma, 0];
+  else if (hue < 180) rgb = [0, chroma, x];
+  else if (hue < 240) rgb = [0, x, chroma];
+  else if (hue < 300) rgb = [x, 0, chroma];
+  else rgb = [chroma, 0, x];
+  return `#${rgb.map((value) => Math.round((value + offset) * 255)
+    .toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+}
+
+async function startFirstBrew(uid: string, data: Data): Promise<Data> {
+  const eventId = requireId(data.eventId, "eventId", 120);
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 19);
+  const brewHours = requireInt(data.brewHours, "brewHours", 1, 168);
+  const intensity = requireInt(data.intensity, "intensity", 1, 5);
+  const claimWindowHours = requireInt(
+    data.claimWindowHours,
+    "claimWindowHours",
+    1,
+    168,
+  );
+  const maxIngredients = requireInt(
+    data.maxIngredientUnits,
+    "maxIngredientUnits",
+    1,
+    100,
+  );
+  const ingredients = requireIngredients(data.ingredients, maxIngredients);
+  const ref = userRef(uid);
+  const eventRef = db.collection("stations").doc(stationId)
+    .collection("limited_time_event").doc(eventId);
+  return db.runTransaction(async (transaction) => {
+    const [eventSnapshot, snapshot] = await transaction.getAll(eventRef, ref);
+    const current = userData(snapshot);
+    const event = eventSnapshot.data() ?? {};
+    const slots = {...asObject(event.slots)};
+    const nowDate = new Date();
+    for (const [key, value] of Object.entries(slots)) {
+      const deadline = timestampToDate(asObject(value).claimDeadlineAt);
+      if (deadline !== null && nowDate > deadline) slots[key] = null;
+    }
+    const rawSlot = asObject(slots[slotIndex.toString()]);
+    if (
+      Object.keys(rawSlot).length > 0 &&
+      typeof rawSlot.userId === "string" &&
+      rawSlot.userId.length > 0
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "這個釀酒槽剛被其他人使用了。",
+      );
+    }
+    if (
+      Object.values(slots).some(
+        (value) => asObject(value).userId === uid,
+      )
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "同一時間只能使用一個釀酒槽。",
+      );
+    }
+    const inventory = asInventory(current.inventory);
+    decrementInventory(
+      inventory,
+      "[material]oak_barrel",
+      1,
+      "橡木桶不足。",
+    );
+    for (const [itemId, amount] of Object.entries(ingredients)) {
+      decrementInventory(inventory, itemId, amount, `${itemId}數量不足。`);
+    }
+    const now = admin.firestore.Timestamp.now();
+    const readyAt = admin.firestore.Timestamp.fromMillis(
+      now.toMillis() + brewHours * 60 * 60 * 1000,
+    );
+    const claimDeadlineAt = admin.firestore.Timestamp.fromMillis(
+      readyAt.toMillis() + claimWindowHours * 60 * 60 * 1000,
+    );
+    const attributes: Record<string, number> = {
+      sweetness: 0,
+      aroma: 0,
+      acidity: 0,
+      body: 0,
+      tannin: 0,
+    };
+    for (const [itemId, key] of Object.entries(firstBrewAttributeByItem)) {
+      const amount = ingredients[itemId] ?? 0;
+      attributes[key] = Math.max(
+        0,
+        Math.min(100, amount * 5 + randomInt(-3, 4)),
+      );
+    }
+    const dominantAttribute = Object.keys(attributes).reduce(
+      (best, key) => attributes[key] > attributes[best] ? key : best,
+      "sweetness",
+    );
+    const slot = {
+      userId: uid,
+      userName: typeof current.userName === "string" ?
+        current.userName :
+        "過客",
+      startedAt: now,
+      readyAt,
+      claimDeadlineAt,
+      ingredients,
+      brewHours,
+      intensity,
+      attributes,
+      dominantAttribute,
+      colorHex: firstBrewColorHex(dominantAttribute, intensity),
+      state: "brewing",
+    };
+    writeUserEconomy(transaction, ref, {inventory});
+    if (eventSnapshot.exists) {
+      transaction.update(eventRef, {
+        schemaVersion: 1,
+        slots: {...slots, [slotIndex.toString()]: slot},
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } else {
+      transaction.set(eventRef, {
+        schemaVersion: 1,
+        slots: {[slotIndex.toString()]: slot},
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+    return {
+      inventory,
+      slot: {
+        ...slot,
+        startedAt: now.toMillis(),
+        readyAt: readyAt.toMillis(),
+        claimDeadlineAt: claimDeadlineAt.toMillis(),
+      },
+    };
+  });
+}
+
+async function claimFirstBrew(uid: string, data: Data): Promise<Data> {
+  const eventId = requireId(data.eventId, "eventId", 120);
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const stationName = requireString(data.stationName, "stationName", 120);
+  const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 19);
+  const brewName = requireString(data.brewName, "brewName", 24);
+  const ref = userRef(uid);
+  const eventRef = db.collection("stations").doc(stationId)
+    .collection("limited_time_event").doc(eventId);
+  const artifactRef = db.collection("artifacts").doc();
+  const collectableKey = `[collectable]brew_${artifactRef.id}`;
+  return db.runTransaction(async (transaction) => {
+    const [eventSnapshot, snapshot] = await transaction.getAll(eventRef, ref);
+    const current = userData(snapshot);
+    if (!eventSnapshot.exists) {
+      throw new HttpsError("not-found", "找不到這個釀酒槽。");
+    }
+    const slots = asObject(eventSnapshot.data()?.slots);
+    const slot = asObject(slots[slotIndex.toString()]);
+    if (slot.userId !== uid) {
+      throw new HttpsError("permission-denied", "只能收取自己釀造的成品。");
+    }
+    const readyAt = timestampToDate(slot.readyAt);
+    const deadline = timestampToDate(slot.claimDeadlineAt);
+    const now = new Date();
+    if (readyAt === null || now < readyAt) {
+      throw new HttpsError("failed-precondition", "這支酒還在釀造中。");
+    }
+    if (deadline === null || now > deadline) {
+      transaction.update(eventRef, {
+        [`slots.${slotIndex}`]: null,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return {expired: true};
+    }
+    const inventory = asInventory(current.inventory);
+    incrementInventory(inventory, collectableKey, 1);
+    const attributes = asObject(slot.attributes);
+    const craftData = {
+      schemaVersion: 1,
+      sourceLimitedTimeEvent: eventId,
+      sourceLimitedTimeEventType: "first_brew",
+      ingredients: asObject(slot.ingredients),
+      ...attributes,
+      dominantAttribute: typeof slot.dominantAttribute === "string" ?
+        slot.dominantAttribute :
+        "sweetness",
+      brewHours: Math.max(1, safeInt(slot.brewHours)),
+      intensity: Math.max(1, safeInt(slot.intensity)),
+      colorHex: typeof slot.colorHex === "string" ?
+        slot.colorHex :
+        "#D76B86",
+    };
+    const createdAt = admin.firestore.Timestamp.now();
+    const artifact = {
+      id: artifactRef.id,
+      craftType: "brew",
+      name: brewName,
+      creatorId: uid,
+      creatorName: typeof current.userName === "string" ?
+        current.userName :
+        "過客",
+      stationId,
+      stationName,
+      createdAt,
+      craftData,
+    };
+    writeUserEconomy(transaction, ref, {inventory});
+    transaction.set(artifactRef, artifact);
+    transaction.update(eventRef, {
+      [`slots.${slotIndex}`]: null,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {
+      expired: false,
+      inventory,
+      collectableKey,
+      artifact: {
+        ...artifact,
+        createdAt: createdAt.toDate().toISOString(),
+      },
+    };
+  });
+}
+
+function validStringIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(
+    value
+      .filter((entry): entry is string => typeof entry === "string")
+      .map((entry) => entry.trim())
+      .filter((entry) => /^[A-Za-z0-9_-]{1,100}$/.test(entry)),
+  )];
+}
+
+function taipeiYear(date: Date): number {
+  const year = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+  }).format(date);
+  return Number(year);
+}
+
+function oldWorldGoldRecordRef(
+  uid: string,
+  year: number,
+): admin.firestore.DocumentReference {
+  return db.collection("official").doc("transaction_record")
+    .collection("old_world_gold").doc(`${uid}_${year}`);
+}
+
+function appendOldWorldGoldRecord(
+  transaction: admin.firestore.Transaction,
+  snapshot: admin.firestore.DocumentSnapshot,
+  ref: admin.firestore.DocumentReference,
+  values: {
+    uid: string;
+    year: number;
+    category: string;
+    amount: number;
+    metadata: Data;
+  },
+): void {
+  const current = snapshot.data() ?? {};
+  const transactions = Array.isArray(current.transactions) ?
+    [...current.transactions] :
+    [];
+  transactions.push({
+    transaction_id: randomUUID(),
+    category: values.category,
+    uid: values.uid,
+    amount: values.amount,
+    spent_at: admin.firestore.Timestamp.now(),
+    metadata: values.metadata,
+  });
+  const document = {
+    uid: values.uid,
+    year: values.year,
+    transactions,
+    updated_at: admin.firestore.FieldValue.serverTimestamp(),
+  };
+  if (snapshot.exists) transaction.update(ref, document);
+  else transaction.set(ref, document);
+}
+
+type ValhallaBanner = {
+  id: string;
+  name: string;
+  isLimited: boolean;
+  limitedIds: string[];
+  standardIds: string[];
+};
+
+function activeValhallaBanner(
+  bannerId: string,
+  official: Data,
+): ValhallaBanner {
+  if (bannerId === "standard_banner_01") {
+    return {
+      id: bannerId,
+      name: "歲月長河",
+      isLimited: false,
+      limitedIds: [],
+      standardIds: ["basketball_boy", "ballerina", "dame"],
+    };
+  }
+  const now = new Date();
+  const banners = Array.isArray(official.active_banners) ?
+    official.active_banners :
+    [];
+  for (const raw of banners) {
+    const map = asObject(raw);
+    if (map.id !== bannerId) continue;
+    const startsAt = timestampToDate(map.start_time);
+    const endsAt = timestampToDate(map.end_time);
+    if (
+      startsAt === null ||
+      endsAt === null ||
+      now < startsAt ||
+      now >= endsAt
+    ) {
+      break;
+    }
+    const limitedIds = validStringIds(map.limited_ids);
+    const standardIds = validStringIds(map.standard_ids);
+    if (limitedIds.length === 0 && standardIds.length === 0) break;
+    return {
+      id: bannerId,
+      name: typeof map.name === "string" ? map.name : "限定祈願",
+      isLimited: true,
+      limitedIds,
+      standardIds,
+    };
+  }
+  throw new HttpsError("failed-precondition", "此卡池目前不可使用。");
+}
+
+async function performValhallaGacha(uid: string, data: Data): Promise<Data> {
+  const bannerId = requireId(data.bannerId, "bannerId", 120);
+  const pulls = requireInt(data.pulls, "pulls", 1, 10);
+  if (pulls !== 1 && pulls !== 10) {
+    throw new HttpsError("invalid-argument", "只允許單抽或十連抽。");
+  }
+  const now = new Date();
+  const year = taipeiYear(now);
+  const ref = userRef(uid);
+  const historyRef = ref.collection("valhalla_record").doc(bannerId);
+  const officialRef = db.collection("official").doc("valhalla");
+  const recordRef = oldWorldGoldRecordRef(uid, year);
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, historySnapshot, officialSnapshot, recordSnapshot] =
+      await transaction.getAll(ref, historyRef, officialRef, recordRef);
+    const current = userData(snapshot);
+    const banner = activeValhallaBanner(
+      bannerId,
+      officialSnapshot.data() ?? {},
+    );
+    const totalCost = pulls * 5;
+    const oldWorldGold = Math.max(0, safeInt(current.old_world_gold));
+    if (oldWorldGold < totalCost) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Insufficient Old World Gold!",
+      );
+    }
+    const inventory = asInventory(current.inventory);
+    const ownedFragments: Record<string, Set<number>> = {};
+    for (const avatarId of [...banner.limitedIds, ...banner.standardIds]) {
+      const raw = inventory[`[avatar_memory]${avatarId}`];
+      ownedFragments[avatarId] = new Set(
+        Array.isArray(raw) ?
+          raw.filter(
+            (value): value is number =>
+              typeof value === "number" &&
+              Number.isSafeInteger(value) &&
+              value >= 1 &&
+              value <= 50,
+          ) :
+          [],
+      );
+    }
+    let pityCounter = Math.max(
+      0,
+      safeInt(historySnapshot.data()?.pity_counter),
+    );
+    const results: Data[] = [];
+    for (let index = 0; index < pulls; index += 1) {
+      pityCounter += 1;
+      const pityPool = banner.isLimited ?
+        banner.limitedIds :
+        banner.standardIds;
+      let avatarId: string;
+      let fragmentIndex: number;
+      let isEpic = false;
+      let isPity = false;
+      if (pityCounter >= 5 && pityPool.length > 0) {
+        isPity = true;
+        isEpic = banner.isLimited;
+        const candidates = pityPool.filter(
+          (id) => (ownedFragments[id]?.size ?? 0) < 50,
+        );
+        const pool = candidates.length > 0 ? candidates : pityPool;
+        avatarId = pool[randomInt(0, pool.length)];
+        const owned = ownedFragments[avatarId] ?? new Set<number>();
+        const missing = Array.from(
+          {length: 50},
+          (_, value) => value + 1,
+        ).filter((value) => !owned.has(value));
+        fragmentIndex = missing.length > 0 ?
+          missing[randomInt(0, missing.length)] :
+          randomInt(1, 51);
+        pityCounter = 0;
+      } else {
+        const useLimited =
+          banner.isLimited &&
+          banner.limitedIds.length > 0 &&
+          randomInt(0, 1000000) < 500000;
+        const pool = useLimited ?
+          banner.limitedIds :
+          banner.standardIds;
+        if (pool.length === 0) {
+          throw new HttpsError("failed-precondition", "卡池沒有可抽取項目。");
+        }
+        avatarId = pool[randomInt(0, pool.length)];
+        fragmentIndex = randomInt(1, 51);
+        isEpic = useLimited;
+      }
+      const key = `[avatar_memory]${avatarId}`;
+      const owned = ownedFragments[avatarId] ?? new Set<number>();
+      const duplicate = owned.has(fragmentIndex);
+      if (duplicate) {
+        incrementInventory(inventory, "[material]valhalla_echo", 1);
+      } else {
+        owned.add(fragmentIndex);
+        ownedFragments[avatarId] = owned;
+        inventory[key] = [...owned].sort((a, b) => a - b);
+      }
+      results.push({
+        avatarId,
+        fragmentId: fragmentIndex,
+        isEpic,
+        isPity,
+        isDuplicate: duplicate,
+        convertedItemId: duplicate ? "[material]valhalla_echo" : null,
+        timestamp: now.toISOString(),
+      });
+    }
+    const nextGold = oldWorldGold - totalCost;
+    writeUserEconomy(transaction, ref, {
+      oldWorldGold: nextGold,
+      inventory,
+    });
+    appendOldWorldGoldRecord(transaction, recordSnapshot, recordRef, {
+      uid,
+      year,
+      category: "valhalla_gacha",
+      amount: totalCost,
+      metadata: {banner_id: banner.id, banner_name: banner.name, pulls},
+    });
+    const history = {
+      pity_counter: pityCounter,
+      last_pull_time: admin.firestore.FieldValue.serverTimestamp(),
+      pull_logs: admin.firestore.FieldValue.arrayUnion(...results),
+    };
+    if (historySnapshot.exists) transaction.update(historyRef, history);
+    else transaction.set(historyRef, history);
+    return {results, old_world_gold: nextGold, inventory};
+  });
+}
+
+type GuardianBanner = {
+  id: string;
+  name: string;
+  limited: boolean;
+  featuredIds: string[];
+  standardIds: string[];
+};
+
+function activeGuardianBanner(
+  bannerId: string,
+  official: Data,
+): GuardianBanner {
+  if (bannerId === "guardian_standard_01") {
+    return {
+      id: bannerId,
+      name: "眾神低語",
+      limited: false,
+      featuredIds: [],
+      standardIds: ["konohanasakuya_hime", "caishen"],
+    };
+  }
+  const now = new Date();
+  const banners = Array.isArray(official.active_banners) ?
+    official.active_banners :
+    [];
+  for (const raw of banners) {
+    const map = asObject(raw);
+    if (map.id !== bannerId) continue;
+    const startsAt = timestampToDate(map.start_time);
+    const endsAt = timestampToDate(map.end_time);
+    if (
+      startsAt === null ||
+      endsAt === null ||
+      now < startsAt ||
+      now >= endsAt
+    ) {
+      break;
+    }
+    const featuredIds = validStringIds(map.limited_ids);
+    const standardIds = validStringIds(map.standard_ids)
+      .filter((id) => !featuredIds.includes(id));
+    if (featuredIds.length === 0 && standardIds.length === 0) break;
+    return {
+      id: bannerId,
+      name: typeof map.name === "string" ? map.name : "神聖祈願",
+      limited: true,
+      featuredIds,
+      standardIds,
+    };
+  }
+  throw new HttpsError("failed-precondition", "此卡池目前不可使用。");
+}
+
+async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
+  const bannerId = requireId(data.bannerId, "bannerId", 120);
+  const pulls = requireInt(data.pulls, "pulls", 1, 10);
+  if (pulls !== 1 && pulls !== 10) {
+    throw new HttpsError("invalid-argument", "只允許單抽或十連抽。");
+  }
+  const year = taipeiYear(new Date());
+  const ref = userRef(uid);
+  const historyRef = ref.collection("guardian").doc(bannerId);
+  const officialRef = db.collection("official").doc("guardian");
+  const recordRef = oldWorldGoldRecordRef(uid, year);
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, historySnapshot, officialSnapshot, recordSnapshot] =
+      await transaction.getAll(ref, historyRef, officialRef, recordRef);
+    const current = userData(snapshot);
+    const banner = activeGuardianBanner(
+      bannerId,
+      officialSnapshot.data() ?? {},
+    );
+    const inventory = asInventory(current.inventory);
+    let nextGold = Math.max(0, safeInt(current.old_world_gold));
+    if (banner.limited) {
+      const cost = 10 * pulls;
+      if (nextGold < cost) {
+        throw new HttpsError(
+          "failed-precondition",
+          `舊世金不足，需要 ${cost} 枚。`,
+        );
+      }
+      nextGold -= cost;
+    } else {
+      decrementInventory(
+        inventory,
+        "[item]prayer_talisman",
+        pulls,
+        `祈願符不足，需要 ${pulls} 枚。`,
+      );
+    }
+    let pityCounter = Math.max(
+      0,
+      safeInt(historySnapshot.data()?.pity_counter),
+    );
+    const results: Data[] = [];
+    for (let index = 0; index < pulls; index += 1) {
+      pityCounter += 1;
+      const isPity = pityCounter >= 80;
+      const winsGuardian =
+        isPity || randomInt(0, 1000000) < 10000;
+      if (!winsGuardian) {
+        incrementInventory(inventory, "[item]charm", 1);
+        results.push({
+          type: "item",
+          item_id: "[item]charm",
+          amount: 1,
+        });
+        continue;
+      }
+      let pool: string[];
+      if (!banner.limited) {
+        pool = banner.standardIds;
+      } else if (banner.featuredIds.length === 0) {
+        pool = banner.standardIds;
+      } else if (banner.standardIds.length === 0) {
+        pool = banner.featuredIds;
+      } else {
+        pool = randomInt(0, 1000000) < 700000 ?
+          banner.featuredIds :
+          banner.standardIds;
+      }
+      if (pool.length === 0) {
+        throw new HttpsError("failed-precondition", "守護神卡池為空。");
+      }
+      const guardianId = pool[randomInt(0, pool.length)];
+      const summonItemId = `[item]guardian_summon_${guardianId}`;
+      incrementInventory(inventory, summonItemId, 1);
+      results.push({
+        type: "guardian_summon",
+        guardian_id: guardianId,
+        item_id: summonItemId,
+        is_pity: isPity,
+        is_featured: banner.featuredIds.includes(guardianId),
+      });
+      pityCounter = 0;
+    }
+    writeUserEconomy(transaction, ref, {
+      oldWorldGold: banner.limited ? nextGold : undefined,
+      inventory,
+    });
+    if (banner.limited) {
+      appendOldWorldGoldRecord(transaction, recordSnapshot, recordRef, {
+        uid,
+        year,
+        category: "guardian_gacha",
+        amount: 10 * pulls,
+        metadata: {banner_id: banner.id, banner_name: banner.name, pulls},
+      });
+    }
+    const history = {
+      banner_id: banner.id,
+      banner_name: banner.name,
+      pity_counter: pityCounter,
+      total_pulls: admin.firestore.FieldValue.increment(pulls),
+      last_pull_at: admin.firestore.FieldValue.serverTimestamp(),
+      last_results: results,
+    };
+    if (historySnapshot.exists) transaction.update(historyRef, history);
+    else transaction.set(historyRef, {...history, total_pulls: pulls});
+    return {results, old_world_gold: nextGold, inventory};
+  });
+}
+
+export const executeEconomyTransaction = onCall(
+  {
+    timeoutSeconds: 60,
+    memory: "256MiB",
+    maxInstances: 10,
+  },
+  async (request) => {
+    const uid = requireAuthUid(request.auth ?? undefined);
+    const data = asObject(request.data);
+    const operation = requireString(data.operation, "operation", 100);
+
+    switch (operation) {
+      case "exchange_paint_bottle":
+        return exchangePaintBottle(uid, data);
+      case "daily_check_in":
+        return dailyCheckIn(uid);
+      case "reward_mascot_feed_coin":
+        return rewardMascotFeedCoin(uid, data);
+      case "tune_radio":
+        return tuneRadio(uid, data);
+      case "deduct_coffee_coin":
+        return deductCoffeeCoin(uid, data);
+      case "consume_game_resources":
+        return consumeGameResources(uid, data);
+      case "buy_house":
+        return buyHouse(uid, data);
+      case "claim_guardian_token":
+        return claimGuardianToken(uid, data);
+      case "summon_guardian":
+        return summonGuardian(uid, data);
+      case "change_civilization_character":
+        return changeCivilizationCharacter(uid, data);
+      case "claim_redeem_code":
+        return claimRedeemCode(uid, data);
+      case "claim_achievement_reward":
+        return claimAchievementReward(uid, data);
+      case "send_private_mail":
+        return sendPrivateMail(uid, data);
+      case "claim_market_reward":
+        return claimMarketReward(uid, data);
+      case "start_gathering":
+        return startGathering(uid, data);
+      case "harvest_gathering":
+        return harvestGathering(uid, data);
+      case "start_workshop_crafting":
+        return startWorkshopCrafting(uid, data);
+      case "harvest_workshop_slot":
+        return harvestWorkshopSlot(uid, data);
+      case "start_market_selling":
+        return startMarketSelling(uid, data);
+      case "buy_market_item":
+        return buyMarketItem(uid, data);
+      case "create_station_proposal":
+        return createStationProposal(uid, data);
+      case "create_guardian_blessing":
+        return createGuardianBlessing(uid, data);
+      case "create_chat_feast":
+        return createChatFeast(uid, data);
+      case "finalize_vinyl":
+        return finalizeVinyl(uid, data);
+      case "grant_first_brew_material":
+        return grantFirstBrewMaterial(uid, data);
+      case "start_first_brew":
+        return startFirstBrew(uid, data);
+      case "claim_first_brew":
+        return claimFirstBrew(uid, data);
+      case "perform_valhalla_gacha":
+        return performValhallaGacha(uid, data);
+      case "perform_guardian_gacha":
+        return performGuardianGacha(uid, data);
+      default:
+        throw new HttpsError("invalid-argument", "不支援的交易操作。");
+    }
+  },
+);

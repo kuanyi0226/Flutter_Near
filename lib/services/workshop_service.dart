@@ -1,10 +1,8 @@
 import 'dart:math';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
-import 'game_core_service.dart';
+import 'transaction_service.dart';
 
 enum WorkshopRecipeCategory { phaseProcessing, stationSupply, other }
 
@@ -52,8 +50,6 @@ class WorkshopHarvestResult {
 }
 
 class WorkshopService {
-  static final FirebaseFirestore _db = FirebaseFirestore.instance;
-
   static final List<WorkshopRecipe> recipes = [
     WorkshopRecipe(
       id: 'process_lumen_sand',
@@ -197,69 +193,19 @@ class WorkshopService {
     if (user == null) throw Exception('未登入');
     if (quantity <= 0 || quantity > 20) throw Exception('製作數量不合法');
 
-    final userRef = _db.collection('users').doc(user.uid);
-    final slotsRef = userRef.collection('workshop').doc('slots');
-    final totalEnergy = recipe.energyCostPerUnit * quantity;
-    final totalItems = {
-      for (final entry in recipe.requiredItems.entries)
-        entry.key: entry.value * quantity,
-    };
-    final today = _todayKey();
-    var newCoin = user.coin;
-    var newEnergy = 0;
-
-    await _db.runTransaction((transaction) async {
-      final userSnapshot = await transaction.get(userRef);
-      final slotsSnapshot = await transaction.get(slotsRef);
-      if (!userSnapshot.exists || userSnapshot.data() == null) {
-        throw Exception('找不到使用者資料');
-      }
-      final slots = slotsSnapshot.data() ?? <String, dynamic>{};
-      if (slots[slotIndex.toString()] != null) {
-        throw Exception('這座共鳴爐目前正在運作');
-      }
-
-      final userData = userSnapshot.data()!;
-      final currentCoin = (userData['coin'] as num?)?.toInt() ?? 0;
-      final currentEnergy = GameCoreService.getCurrentEnergy(
-        userData['energy'] is Map
-            ? Map<String, dynamic>.from(userData['energy'] as Map)
-            : null,
-      );
-      if (currentCoin < recipe.coinCost) throw Exception('站緣幣不足');
-      if (currentEnergy < totalEnergy) throw Exception('精力不足');
-
-      final inventory = Map<String, dynamic>.from(
-        userData['inventory'] as Map? ?? const {},
-      );
-      for (final entry in totalItems.entries) {
-        final current = (inventory[entry.key] as num?)?.toInt() ?? 0;
-        if (current < entry.value) {
-          final item = InventoryDictionary.get(entry.key);
-          throw Exception('${item.nameZh}不足');
-        }
-        inventory[entry.key] = current - entry.value;
-      }
-
-      newCoin = currentCoin - recipe.coinCost;
-      newEnergy = currentEnergy - totalEnergy;
-      transaction.update(userRef, {
-        'coin': newCoin,
-        'energy': {'current': newEnergy, 'lastUpdated': today},
-        'inventory': inventory,
-      });
-      transaction.set(slotsRef, {
-        slotIndex.toString(): {
-          'state': 'crafting',
-          'recipeId': recipe.id,
-          'qty': quantity,
-          't': t,
-          'p': p,
-          'startTime': Timestamp.now(),
-          'hoursPerUnit': recipe.hoursPerUnit,
-        },
-      }, SetOptions(merge: true));
-    });
+    final result = await EconomyTransactionService.execute(
+      operation: 'start_workshop_crafting',
+      payload: <String, dynamic>{
+        'slotIndex': slotIndex,
+        'recipeId': recipe.id,
+        'quantity': quantity,
+        't': t,
+        'p': p,
+      },
+    );
+    final newCoin = (result['coin'] as num?)?.toInt() ?? user.coin;
+    final newEnergy = (result['energy'] as num?)?.toInt() ?? 0;
+    final today = result['dateKey']?.toString() ?? _todayKey();
 
     AppData.stationUser = user.copyWith(
       coin: newCoin,
@@ -274,48 +220,15 @@ class WorkshopService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
-    final userRef = _db.collection('users').doc(user.uid);
-    final slotsRef = userRef.collection('workshop').doc('slots');
-    late WorkshopHarvestResult result;
-
-    await _db.runTransaction((transaction) async {
-      final userSnapshot = await transaction.get(userRef);
-      final slotsSnapshot = await transaction.get(slotsRef);
-      if (!userSnapshot.exists || userSnapshot.data() == null) {
-        throw Exception('找不到使用者資料');
-      }
-      final remoteSlots = slotsSnapshot.data() ?? <String, dynamic>{};
-      final remoteSlot = remoteSlots[slotIndex.toString()];
-      if (remoteSlot is! Map) throw Exception('這個製作項目已經收成');
-      final data = Map<String, dynamic>.from(remoteSlot);
-
-      final recipeId = data['recipeId'] as String? ?? 'process_lumen_sand';
-      final recipe = getRecipeById(recipeId);
-      if (recipe == null) throw Exception('未知的配方');
-      final startTs = data['startTime'] as Timestamp?;
-      if (startTs == null) throw Exception('製作時間尚未同步');
-      final quantity = (data['qty'] as num?)?.toInt() ?? 0;
-      final hours = (data['hoursPerUnit'] as num?)?.toInt() ?? 4;
-      final finishTime = startTs.toDate().add(
-        Duration(hours: quantity * hours),
-      );
-      if (DateTime.now().isBefore(finishTime)) throw Exception('加工尚未完成');
-
-      final t = (data['t'] as num?)?.toDouble() ?? 0;
-      final p = (data['p'] as num?)?.toDouble() ?? 0;
-      final itemId = recipe.resolveOutputItemId(t, p);
-      final inventory = Map<String, dynamic>.from(
-        userSnapshot.data()!['inventory'] as Map? ?? const {},
-      );
-      final current = (inventory[itemId] as num?)?.toInt() ?? 0;
-      inventory[itemId] = current + quantity;
-
-      transaction.update(userRef, {'inventory': inventory});
-      transaction.update(slotsRef, {slotIndex.toString(): FieldValue.delete()});
-      result = WorkshopHarvestResult(itemId: itemId, quantity: quantity);
-    });
-
-    return result;
+    if (slotData.isEmpty) throw Exception('這個製作項目已經收成');
+    final result = await EconomyTransactionService.execute(
+      operation: 'harvest_workshop_slot',
+      payload: <String, dynamic>{'slotIndex': slotIndex},
+    );
+    return WorkshopHarvestResult(
+      itemId: result['itemId']?.toString() ?? '',
+      quantity: (result['quantity'] as num?)?.toInt() ?? 0,
+    );
   }
 
   static String _todayKey() {

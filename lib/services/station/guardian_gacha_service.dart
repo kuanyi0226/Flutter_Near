@@ -88,11 +88,9 @@ class GuardianItemResult extends GuardianPullResult {
 
 class GuardianGachaService {
   GuardianGachaService({FirebaseFirestore? firestore, Random? random})
-    : _db = firestore ?? FirebaseFirestore.instance,
-      _random = random ?? Random.secure();
+    : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
-  final Random _random;
 
   static const GuardianBanner _standardBanner = GuardianBanner(
     id: 'guardian_standard_01',
@@ -216,169 +214,36 @@ class GuardianGachaService {
     final uid = AppData.stationUser?.uid;
     if (uid == null) throw Exception('尚未登入');
 
-    final userRef = _db.collection('users').doc(uid);
-
-    final oldWorldGoldSpend =
-        banner.currency == GuardianPrayerCurrency.oldWorldGold
-        ? OldWorldGoldTransactionService.createSpendRecord(
-            category: 'guardian_gacha',
-            uid: uid,
-            amount: AppData.guardianSacredGoldCost * pulls,
-            metadata: <String, dynamic>{
-              'banner_id': banner.id,
-              'banner_name': banner.name,
-              'pulls': pulls,
-            },
-          )
-        : null;
-
-    // 與英靈殿相同：history 以卡池 ID 區分。
-    final historyRef = userRef.collection('guardian').doc(banner.id);
-
-    return _db.runTransaction((transaction) async {
-      final userSnap = await transaction.get(userRef);
-      final historySnap = await transaction.get(historyRef);
-
-      if (!userSnap.exists) throw Exception('找不到使用者資料');
-
-      final userData = userSnap.data() ?? <String, dynamic>{};
-      final inventory = Map<String, dynamic>.from(
-        userData['inventory'] as Map? ?? const <String, dynamic>{},
-      );
-
-      final currentPity =
-          (historySnap.data()?['pity_counter'] as num?)?.toInt() ?? 0;
-
-      _deductTotalCost(
-        banner: banner,
-        pulls: pulls,
-        userData: userData,
-        inventory: inventory,
-      );
-
-      var pityCounter = currentPity;
-      final results = <GuardianPullResult>[];
-
-      for (int i = 0; i < pulls; i++) {
-        pityCounter += 1;
-        final isPity = pityCounter >= AppData.guardianPityPulls;
-        final winsGuardian =
-            isPity || _random.nextDouble() < AppData.guardianBaseRate;
-
-        if (!winsGuardian) {
-          _incrementInventory(inventory, '[item]charm', 1);
-          results.add(GuardianItemResult(itemId: '[item]charm'));
-          continue;
-        }
-
-        final guardianId = _selectGuardian(banner);
-        final isFeatured = banner.featuredIds.contains(guardianId);
-        final summonItemId = '[item]guardian_summon_$guardianId';
-
-        // 抽中守護神時只發放迎神契，不直接加入 guardian_list。
-        _incrementInventory(inventory, summonItemId, 1);
-
+    final response = await EconomyTransactionService.execute(
+      operation: 'perform_guardian_gacha',
+      payload: <String, dynamic>{'bannerId': banner.id, 'pulls': pulls},
+    );
+    final results = <GuardianPullResult>[];
+    for (final raw in response['results'] as List? ?? const <dynamic>[]) {
+      if (raw is! Map) continue;
+      final value = Map<String, dynamic>.from(raw);
+      if (value['type'] == 'guardian_summon') {
         results.add(
           GuardianObtainedResult(
-            guardianId: guardianId,
-            isPity: isPity,
-            isFeatured: isFeatured,
+            guardianId: value['guardian_id'] as String? ?? '',
+            isPity: value['is_pity'] == true,
+            isFeatured: value['is_featured'] == true,
           ),
         );
-
-        pityCounter = 0;
-      }
-
-      final userUpdate = <String, dynamic>{'inventory': inventory};
-
-      if (banner.currency == GuardianPrayerCurrency.oldWorldGold) {
-        final currentGold = (userData['old_world_gold'] as num?)?.toInt() ?? 0;
-        userUpdate['old_world_gold'] =
-            currentGold - AppData.guardianSacredGoldCost * pulls;
-      }
-
-      transaction.set(userRef, userUpdate, SetOptions(merge: true));
-
-      if (oldWorldGoldSpend != null) {
-        OldWorldGoldTransactionService.appendRecordInTransaction(
-          firestore: _db,
-          transaction: transaction,
-          record: oldWorldGoldSpend,
+      } else if (value['type'] == 'item') {
+        results.add(
+          GuardianItemResult(
+            itemId: value['item_id'] as String? ?? '',
+            amount: (value['amount'] as num?)?.toInt() ?? 1,
+          ),
         );
       }
-
-      // 不保存無限成長的 pull_logs，只保存最近一批（最多 10 筆）。
-      transaction.set(historyRef, {
-        'banner_id': banner.id,
-        'banner_name': banner.name,
-        'pity_counter': pityCounter,
-        'total_pulls': FieldValue.increment(pulls),
-        'last_pull_at': FieldValue.serverTimestamp(),
-        'last_results': results.map((result) => result.toMap()).toList(),
-      }, SetOptions(merge: true));
-
-      return results;
-    });
-  }
-
-  void _deductTotalCost({
-    required GuardianBanner banner,
-    required int pulls,
-    required Map<String, dynamic> userData,
-    required Map<String, dynamic> inventory,
-  }) {
-    switch (banner.currency) {
-      case GuardianPrayerCurrency.prayerTalisman:
-        final totalCost = AppData.guardianNormalTicketCost * pulls;
-        final current =
-            (inventory['[item]prayer_talisman'] as num?)?.toInt() ?? 0;
-
-        if (current < totalCost) {
-          throw Exception('祈願符不足，需要 $totalCost 枚');
-        }
-
-        inventory['[item]prayer_talisman'] = current - totalCost;
-        return;
-
-      case GuardianPrayerCurrency.oldWorldGold:
-        final totalCost = AppData.guardianSacredGoldCost * pulls;
-        final current = (userData['old_world_gold'] as num?)?.toInt() ?? 0;
-
-        if (current < totalCost) {
-          throw Exception('舊世金不足，需要 $totalCost 枚');
-        }
-        return;
     }
-  }
-
-  void _incrementInventory(
-    Map<String, dynamic> inventory,
-    String itemId,
-    int amount,
-  ) {
-    inventory[itemId] = ((inventory[itemId] as num?)?.toInt() ?? 0) + amount;
-  }
-
-  String _selectGuardian(GuardianBanner banner) {
-    if (!banner.isLimited) {
-      return _randomFrom(banner.standardIds);
+    final oldWorldGold = (response['old_world_gold'] as num?)?.toInt();
+    final user = AppData.stationUser;
+    if (user != null && oldWorldGold != null) {
+      AppData.stationUser = user.copyWith(oldWorldGold: oldWorldGold);
     }
-
-    final featured = banner.featuredIds;
-    final standard = banner.standardIds;
-
-    if (featured.isEmpty) return _randomFrom(standard);
-    if (standard.isEmpty) return _randomFrom(featured);
-
-    if (_random.nextDouble() < AppData.guardianFeaturedShare) {
-      return _randomFrom(featured);
-    }
-
-    return _randomFrom(standard);
-  }
-
-  String _randomFrom(List<String> ids) {
-    if (ids.isEmpty) throw StateError('守護神卡池為空');
-    return ids[_random.nextInt(ids.length)];
+    return results;
   }
 }
