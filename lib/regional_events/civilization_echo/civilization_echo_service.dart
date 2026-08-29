@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../materials/app_data.dart';
+import '../../services/crash_reporting_service.dart';
 import '../regional_event_service.dart';
 import 'civilization_echo_characters.dart';
 import 'civilization_echo_config.dart';
@@ -86,9 +87,7 @@ class CivilizationEchoService {
     CivilizationDungeonDefinition? dungeon,
   }) {
     if (!dailyStatus.canStart) {
-      throw const RegionalEventException(
-        '今天的三次文明回響都已完成，明天再回應新的文明訊號。',
-      );
+      throw const RegionalEventException('今天的三次文明回響都已完成，明天再回應新的文明訊號。');
     }
 
     final uid = _auth.currentUser?.uid;
@@ -171,15 +170,11 @@ class CivilizationEchoService {
   /// 不上傳 characterId、runId 或 seed。
   Future<CivilizationEchoResult> settle(CivilizationEchoRun run) async {
     if (_settling || run.settling) {
-      throw RegionalEventException(
-        '${run.dungeon.name}的回響正在封存，請不要重複點擊。',
-      );
+      throw RegionalEventException('${run.dungeon.name}的回響正在封存，請不要重複點擊。');
     }
 
     if (!run.completed) {
-      throw RegionalEventException(
-        '${run.dungeon.name}尚未完成淨化，現在不能結算。',
-      );
+      throw RegionalEventException('${run.dungeon.name}尚未完成淨化，現在不能結算。');
     }
 
     if (_auth.currentUser == null) {
@@ -196,9 +191,7 @@ class CivilizationEchoService {
     try {
       final callable = _functions.httpsCallable(
         'settleCivilizationEcho',
-        options: HttpsCallableOptions(
-          timeout: const Duration(seconds: 30),
-        ),
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 30)),
       );
 
       final rewards = run.temporaryInventory.quantities;
@@ -206,11 +199,16 @@ class CivilizationEchoService {
         throw const RegionalEventException('沒有可結算的物資。');
       }
 
-      final response = await callable.call<dynamic>({
-        'stationId': stationId,
-        'rewards': rewards,
-        'experience': run.experience,
-      });
+      final response = await CrashReportingService.runBoundary(
+        feature: 'civilization_echo',
+        operation: 'settle_function',
+        shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+        action: () => callable.call<dynamic>({
+          'stationId': stationId,
+          'rewards': rewards,
+          'experience': run.experience,
+        }),
+      );
 
       final raw = response.data;
       if (raw is! Map) {
@@ -233,9 +231,13 @@ class CivilizationEchoService {
     } catch (error, stackTrace) {
       debugPrint('文明回響 Function 結算錯誤：$error');
       debugPrintStack(stackTrace: stackTrace);
-      throw const RegionalEventException(
-        '文明回響結算發生異常，請確認網路後再試。',
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'civilization_echo',
+        operation: 'parse_settlement_response',
       );
+      throw const RegionalEventException('文明回響結算發生異常，請確認網路後再試。');
     } finally {
       _settling = false;
       run.settling = false;
@@ -249,8 +251,7 @@ class CivilizationEchoService {
       'not-found' => '找不到使用者資料。',
       'failed-precondition' => '目前無法結算這次文明回響。',
       'resource-exhausted' => '今天的文明回響次數已用完。',
-      'deadline-exceeded' || 'unavailable' =>
-        '結算服務暫時沒有回應，請稍後重試。',
+      'deadline-exceeded' || 'unavailable' => '結算服務暫時沒有回應，請稍後重試。',
       _ => '文明回響結算失敗，請稍後重試。',
     };
 

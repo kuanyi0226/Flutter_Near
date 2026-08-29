@@ -7,6 +7,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
+import '../crash_reporting_service.dart';
 import '../station_service.dart';
 
 /// 提案類型。
@@ -211,11 +212,19 @@ class StationLawService {
         userId: userId,
         proposal: proposal,
       );
-    } catch (error) {
+    } catch (error, stackTrace) {
       try {
         await ref.delete();
       } catch (_) {
         // 不覆蓋原始錯誤。
+      }
+      if (CrashReportingService.shouldReportFirebaseBoundaryError(error)) {
+        await CrashReportingService.recordCaughtError(
+          error,
+          stackTrace,
+          feature: 'station_law',
+          operation: 'propose_stamp_upload_transaction',
+        );
       }
       rethrow;
     }

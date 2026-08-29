@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +8,7 @@ import './materials/app_colors.dart';
 import 'firebase_options.dart';
 import 'screens/init/auth_page.dart';
 import './services/app_update_service.dart';
+import './services/crash_reporting_service.dart';
 import './services/mail_notification_service.dart';
 import './widgets/app_update_gate.dart';
 
@@ -17,6 +20,10 @@ void main() async {
 
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
+  await CrashReportingService.initialize();
+  CrashReportingService.installGlobalErrorHandlers();
+  await CrashReportingService.setAppPhase('initializing_services');
+
   // 必須在 runApp 前初始化 Remote Config 預設值與抓取設定。
   await AppUpdateService.initialize();
 
@@ -27,9 +34,18 @@ void main() async {
   } catch (error, stackTrace) {
     debugPrint('MailNotificationService.initialize failed: $error');
     debugPrintStack(stackTrace: stackTrace);
+    await CrashReportingService.recordCaughtError(
+      error,
+      stackTrace,
+      feature: 'notifications',
+      operation: 'initialize',
+    );
   }
 
   runApp(const NearApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(CrashReportingService.setAppPhase('running'));
+  });
 }
 
 class NearApp extends StatelessWidget {

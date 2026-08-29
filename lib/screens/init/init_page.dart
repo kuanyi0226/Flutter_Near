@@ -15,6 +15,7 @@ import '../../home_page.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/init_lines.dart';
 import '../../limited_time_events/core/limited_time_event_manager.dart';
+import '../../services/crash_reporting_service.dart';
 import '../../services/init_content_cache_service.dart';
 import '../../services/interest_service.dart';
 import '../../services/station_service.dart';
@@ -368,6 +369,14 @@ class _InitPageState extends State<InitPage> {
       // 版本清單錯誤時退回舊行為：重新解析／下載遠端內容，不使用版本命中快取。
       debugPrint('Invalid init content versions: $error');
       debugPrintStack(stackTrace: stackTrace);
+      unawaited(
+        CrashReportingService.recordCaughtError(
+          error,
+          stackTrace,
+          feature: 'init_content',
+          operation: 'parse_version_config',
+        ),
+      );
       return const InitContentVersions();
     }
   }
@@ -528,6 +537,12 @@ class _InitPageState extends State<InitPage> {
         InitContentCacheService.limitedTimeEventsDataset,
       );
       if (_tryInitializeLimitedTimeEvents(lastSuccess)) return;
+      await CrashReportingService.recordCaughtError(
+        remoteError,
+        remoteStackTrace,
+        feature: 'limited_time_events',
+        operation: 'parse_remote_config_without_cache',
+      );
       rethrow;
     }
   }

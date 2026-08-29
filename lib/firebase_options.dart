@@ -63,7 +63,7 @@ class DefaultFirebaseOptions {
     messagingSenderId: '993697812988',
     projectId: 'near-6dcb3',
     storageBucket: 'near-6dcb3.firebasestorage.app',
-    androidClientId: '993697812988-770ji7802ov0aqgukqm0l99rbo6ehegf.apps.googleusercontent.com',
+    androidClientId: '993697812988-290qqrek9cde9i06v625lmdb4a0apjc4.apps.googleusercontent.com',
     iosClientId: '993697812988-l2p3626hbjfitkcp79ul680bsoaf4su0.apps.googleusercontent.com',
     iosBundleId: 'tw.near.social',
   );

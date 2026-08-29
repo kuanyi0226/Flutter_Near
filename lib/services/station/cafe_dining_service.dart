@@ -6,6 +6,7 @@ import '../../models/coffee/cafe_dining_room_state.dart';
 import '../../models/coffee/cafe_interaction_action.dart';
 import '../../models/coffee/cafe_menu_item.dart';
 import '../../models/coffee/cafe_topic_round_state.dart';
+import '../crash_reporting_service.dart';
 
 abstract class CafeDiningBackend {
   Future<Map<String, dynamic>> occupySeat({
@@ -45,13 +46,25 @@ class FirebaseCafeDiningBackend implements CafeDiningBackend {
   FirebaseCafeDiningBackend({FirebaseFunctions? functions})
     : functions = functions ?? FirebaseFunctions.instance;
 
+  Future<HttpsCallableResult<dynamic>> _callFunction(
+    String name,
+    Map<String, dynamic> data,
+  ) {
+    return CrashReportingService.runBoundary(
+      feature: 'cafe_dining',
+      operation: '${name}_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => functions.httpsCallable(name).call<dynamic>(data),
+    );
+  }
+
   @override
   Future<Map<String, dynamic>> occupySeat({
     required String stationId,
     required String seatId,
     required String menuItemId,
   }) async {
-    final result = await functions.httpsCallable('occupyCafeSeat').call({
+    final result = await _callFunction('occupyCafeSeat', {
       'stationId': stationId,
       'seatId': seatId,
       'menuItemId': menuItemId,
@@ -63,7 +76,7 @@ class FirebaseCafeDiningBackend implements CafeDiningBackend {
 
   @override
   Future<bool> leaveSeat({required String stationId}) async {
-    final result = await functions.httpsCallable('leaveCafeSeat').call({
+    final result = await _callFunction('leaveCafeSeat', {
       'stationId': stationId,
     });
     final data = result.data;
@@ -75,7 +88,7 @@ class FirebaseCafeDiningBackend implements CafeDiningBackend {
     required String stationId,
     required String action,
   }) async {
-    await functions.httpsCallable('interactAtCafeTable').call({
+    await _callFunction('interactAtCafeTable', {
       'stationId': stationId,
       'action': action,
     });
@@ -88,7 +101,7 @@ class FirebaseCafeDiningBackend implements CafeDiningBackend {
     required bool skipped,
     String? answer,
   }) async {
-    await functions.httpsCallable('submitCafeTopicResponse').call({
+    await _callFunction('submitCafeTopicResponse', {
       'stationId': stationId,
       'roundId': roundId,
       'skipped': skipped,
@@ -101,7 +114,7 @@ class FirebaseCafeDiningBackend implements CafeDiningBackend {
     required String stationId,
     required String roundId,
   }) async {
-    final result = await functions.httpsCallable('getCafeTopicReveal').call({
+    final result = await _callFunction('getCafeTopicReveal', {
       'stationId': stationId,
       'roundId': roundId,
     });
@@ -115,7 +128,7 @@ class FirebaseCafeDiningBackend implements CafeDiningBackend {
     required String stationId,
     required String roundId,
   }) async {
-    final result = await functions.httpsCallable('advanceCafeTopic').call({
+    final result = await _callFunction('advanceCafeTopic', {
       'stationId': stationId,
       'roundId': roundId,
     });

@@ -12,6 +12,7 @@ import 'package:sqflite/sqflite.dart';
 import '../classes/station.dart';
 import '../materials/app_data.dart';
 import 'init_content_cache_service.dart';
+import 'crash_reporting_service.dart';
 
 typedef StationLoadProgress = void Function(double progress, String status);
 
@@ -276,9 +277,21 @@ class StationService {
       _initialized = false;
 
       if (error is StationInitializationException) {
+        await CrashReportingService.recordCaughtError(
+          error,
+          stackTrace,
+          feature: 'station_data',
+          operation: 'initialize_without_cache',
+        );
         rethrow;
       }
 
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'station_data',
+        operation: 'initialize_without_cache',
+      );
       throw StationInitializationException('無法載入站點資料：$error');
     }
   }

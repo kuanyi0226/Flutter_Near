@@ -13,6 +13,7 @@ import 'package:intl/intl.dart';
 import 'package:near/classes/artifact.dart';
 import 'package:near/materials/app_data.dart';
 import 'package:near/materials/inventory_dictionary.dart';
+import 'package:near/services/crash_reporting_service.dart';
 import 'package:near/services/local_database_service.dart';
 import 'package:near/services/station_service.dart';
 
@@ -577,7 +578,13 @@ class RadioService {
         File(filePath),
         SettableMetadata(contentType: 'audio/mp4'),
       );
-    } catch (_) {
+    } catch (error, stackTrace) {
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'station_radio',
+        operation: 'upload_recording',
+      );
       throw Exception('上傳全域廣播紀錄失敗');
     }
   }

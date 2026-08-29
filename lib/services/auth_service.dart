@@ -3,12 +3,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:near/classes/station_user.dart';
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
+import 'crash_reporting_service.dart';
 import 'mail_notification_service.dart';
-import 'dart:typed_data';
 import 'package:intl/intl.dart';
 import 'dart:math' as math;
 
@@ -317,7 +318,12 @@ class AuthService {
     final callable = FirebaseFunctions.instance.httpsCallable(
       'deleteCurrentAccount',
     );
-    await callable.call<void>();
+    await CrashReportingService.runBoundary(
+      feature: 'account',
+      operation: 'delete_current_account_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => callable.call<void>(),
+    );
 
     AppData.stationUser = null;
 
@@ -401,20 +407,27 @@ class AuthService {
     final user = AppData.stationUser;
     if (user == null) return;
 
-    final storageRef = FirebaseStorage.instance.ref().child(
-      'userImg/${user.uid}.jpg',
+    await CrashReportingService.runBoundary(
+      feature: 'profile',
+      operation: 'upload_profile_image',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () async {
+        final storageRef = FirebaseStorage.instance.ref().child(
+          'userImg/${user.uid}.jpg',
+        );
+
+        final uploadTask = await storageRef.putData(
+          imageBytes,
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
+
+        final downloadUrl = await uploadTask.ref.getDownloadURL();
+
+        await _userCol.doc(user.uid).update({'imgUrl': downloadUrl});
+
+        AppData.stationUser = user.copyWith(imgUrl: downloadUrl);
+      },
     );
-
-    final uploadTask = await storageRef.putData(
-      imageBytes,
-      SettableMetadata(contentType: 'image/jpeg'),
-    );
-
-    final downloadUrl = await uploadTask.ref.getDownloadURL();
-
-    await _userCol.doc(user.uid).update({'imgUrl': downloadUrl});
-
-    AppData.stationUser = user.copyWith(imgUrl: downloadUrl);
   }
 
   /// Increments the user's station coin balance in Firestore and local AppData
@@ -429,8 +442,14 @@ class AuthService {
 
       AppData.stationUser = user.copyWith(coin: user.coin + amount);
       return AppData.stationUser!.coin;
-    } catch (e) {
-      print('Error incrementing coin: $e');
+    } catch (e, stackTrace) {
+      debugPrint('Error incrementing coin: $e');
+      await CrashReportingService.recordCaughtError(
+        e,
+        stackTrace,
+        feature: 'economy',
+        operation: 'increment_coin',
+      );
       rethrow;
     }
   }
@@ -464,7 +483,7 @@ class AuthService {
     var remainingBottles = 0;
     var paintDrops = 0;
 
-    await _db.runTransaction((transaction) async {
+    final transactionFuture = _db.runTransaction((transaction) async {
       final snapshot = await transaction.get(docRef);
       if (!snapshot.exists) throw Exception('找不到使用者資料');
 
@@ -485,6 +504,12 @@ class AuthService {
         'paintDrops': paintDrops,
       });
     });
+    await CrashReportingService.trackBoundaryFuture(
+      feature: 'economy',
+      operation: 'exchange_paint_bottle_transaction',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      future: transactionFuture,
+    );
 
     return (remainingBottles: remainingBottles, paintDrops: paintDrops);
   }
@@ -566,8 +591,14 @@ class AuthService {
         mailNotificationsEnabled: settings['mailNotification'] == true,
         knownTokens: knownTokens,
       );
-    } catch (e) {
-      print('FCM Token 獲取失敗: $e');
+    } catch (e, stackTrace) {
+      debugPrint('FCM Token 獲取失敗: $e');
+      await CrashReportingService.recordCaughtError(
+        e,
+        stackTrace,
+        feature: 'notifications',
+        operation: 'register_fcm_token',
+      );
     }
   }
 }

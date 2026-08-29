@@ -5,6 +5,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
 import 'achievement_service.dart';
+import 'crash_reporting_service.dart';
 
 /// 定義信件類型
 enum MailType { system, reward, coffeeThank, userMsg, marketReward }
@@ -38,6 +39,19 @@ class MailService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
   static const String plainEnvelopeItemId = '[item]plain_envelope';
   static const String heartEnvelopeItemId = '[item]heart_envelope';
+
+  static Future<HttpsCallableResult<T>> _callMailFunction<T>(
+    String name,
+    Map<String, dynamic> data,
+  ) {
+    return CrashReportingService.runBoundary(
+      feature: 'mail',
+      operation: '${name}_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () =>
+          FirebaseFunctions.instance.httpsCallable(name).call<T>(data),
+    );
+  }
 
   static CollectionReference<Map<String, dynamic>> _myMailboxRef(String uid) {
     return _db.collection('users').doc(uid).collection('mailbox');
@@ -74,10 +88,9 @@ class MailService {
     if (uid == null) return;
 
     if (isGlobal) {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'markOfficialMailRead',
-      );
-      await callable.call<Map<String, dynamic>>({'mailId': mailId});
+      await _callMailFunction<Map<String, dynamic>>('markOfficialMailRead', {
+        'mailId': mailId,
+      });
     } else {
       await _myMailboxRef(uid).doc(mailId).update({'isRead': true});
     }
@@ -94,16 +107,15 @@ class MailService {
     if (uid == null) throw Exception('未登入');
 
     if (isGlobal) {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'deleteOfficialMail',
-      );
-      await callable.call<Map<String, dynamic>>({'mailId': mailId});
+      await _callMailFunction<Map<String, dynamic>>('deleteOfficialMail', {
+        'mailId': mailId,
+      });
       return;
     }
 
     final mailRef = _myMailboxRef(uid).doc(mailId);
 
-    await _db.runTransaction((transaction) async {
+    final transactionFuture = _db.runTransaction((transaction) async {
       final mailSnap = await transaction.get(mailRef);
       if (!mailSnap.exists || mailSnap.data() == null) {
         throw Exception('信件不存在');
@@ -124,6 +136,12 @@ class MailService {
 
       transaction.delete(mailRef);
     });
+    await CrashReportingService.trackBoundaryFuture(
+      feature: 'mail',
+      operation: 'delete_private_mail_transaction',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      future: transactionFuture,
+    );
   }
 
   /// 驗證呼號是否有效，若有效則回傳目標 UID。
@@ -183,7 +201,7 @@ class MailService {
     final envelope = InventoryDictionary.get(envelopeItemId);
     var remainingAmount = 0;
 
-    await _db.runTransaction((transaction) async {
+    final transactionFuture = _db.runTransaction((transaction) async {
       final snapshot = await transaction.get(userRef);
       if (!snapshot.exists) throw Exception('找不到您的使用者資料');
 
@@ -210,6 +228,12 @@ class MailService {
         'createdAt': FieldValue.serverTimestamp(),
       });
     });
+    await CrashReportingService.trackBoundaryFuture(
+      feature: 'mail',
+      operation: 'send_private_mail_transaction',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      future: transactionFuture,
+    );
     return remainingAmount;
   }
 
@@ -231,7 +255,7 @@ class MailService {
     int claimedCoins = 0;
     Map<String, int> claimedItems = <String, int>{};
 
-    await _db.runTransaction((transaction) async {
+    final transactionFuture = _db.runTransaction((transaction) async {
       final mailSnap = await transaction.get(mailRef);
       final userSnap = await transaction.get(userRef);
 
@@ -286,6 +310,12 @@ class MailService {
         'claimedAt': FieldValue.serverTimestamp(),
       });
     });
+    await CrashReportingService.trackBoundaryFuture(
+      feature: 'mail',
+      operation: 'claim_market_reward_transaction',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      future: transactionFuture,
+    );
 
     // 讓依賴 AppData 的頁面立即取得新的幣值。
     AppData.stationUser = user.copyWith(coin: newCoinBalance);
@@ -312,12 +342,10 @@ class MailService {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
 
-    final callable = FirebaseFunctions.instance.httpsCallable(
+    final response = await _callMailFunction<Map<String, dynamic>>(
       'claimOfficialMailReward',
+      {'mailId': mailId},
     );
-    final response = await callable.call<Map<String, dynamic>>({
-      'mailId': mailId,
-    });
     final data = Map<String, dynamic>.from(response.data);
     final rewards = Map<String, dynamic>.from(
       data['rewards'] as Map? ?? const <String, dynamic>{},

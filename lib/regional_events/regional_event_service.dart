@@ -5,6 +5,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../materials/app_data.dart';
+import '../services/crash_reporting_service.dart';
 import 'regional_event_models.dart';
 
 abstract class RegionalEventBackend {
@@ -75,7 +76,7 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
             .doc('${dateKey}_${definition.templateId}'),
     };
 
-    return firestore.runTransaction((transaction) async {
+    final overviewTransaction = firestore.runTransaction((transaction) async {
       final userSnapshot = await transaction.get(userRef);
       final dailySnapshot = await transaction.get(dailyRef);
       final newDailyData = dailySnapshot.data() ?? const <String, dynamic>{};
@@ -192,6 +193,13 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
             (inventory['[item]guardian_summon_bastet'] ?? 0) > 0,
       };
     });
+
+    return CrashReportingService.trackBoundaryFuture(
+      feature: 'regional_event',
+      operation: 'load_overview_transaction',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      future: overviewTransaction,
+    );
   }
 
   static String _dateKey(DateTime taipeiDate) =>
@@ -256,12 +264,17 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
     required String stationId,
     required String templateId,
   }) async {
-    final result = await functions.httpsCallable('beginRegionalEvent').call({
-      'eventId': eventId,
-      'attemptId': attemptId,
-      'stationId': stationId,
-      'templateId': templateId,
-    });
+    final result = await CrashReportingService.runBoundary(
+      feature: 'regional_event',
+      operation: 'begin_event_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => functions.httpsCallable('beginRegionalEvent').call({
+        'eventId': eventId,
+        'attemptId': attemptId,
+        'stationId': stationId,
+        'templateId': templateId,
+      }),
+    );
     return _asMap(result.data);
   }
 
@@ -273,21 +286,31 @@ class FirebaseRegionalEventBackend implements RegionalEventBackend {
     required String templateId,
     required int performanceScore,
   }) async {
-    final result = await functions.httpsCallable('completeRegionalEvent').call({
-      'eventId': eventId,
-      'attemptId': attemptId,
-      'stationId': stationId,
-      'templateId': templateId,
-      'performanceScore': performanceScore,
-    });
+    final result = await CrashReportingService.runBoundary(
+      feature: 'regional_event',
+      operation: 'complete_event_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => functions.httpsCallable('completeRegionalEvent').call({
+        'eventId': eventId,
+        'attemptId': attemptId,
+        'stationId': stationId,
+        'templateId': templateId,
+        'performanceScore': performanceScore,
+      }),
+    );
     return _asMap(result.data);
   }
 
   @override
   Future<Map<String, dynamic>> exchangeShopItem(String shopItemId) async {
-    final result = await functions
-        .httpsCallable('exchangeRegionalEventShopItem')
-        .call({'shopItemId': shopItemId});
+    final result = await CrashReportingService.runBoundary(
+      feature: 'regional_event',
+      operation: 'exchange_shop_item_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => functions
+          .httpsCallable('exchangeRegionalEventShopItem')
+          .call({'shopItemId': shopItemId}),
+    );
     return _asMap(result.data);
   }
 

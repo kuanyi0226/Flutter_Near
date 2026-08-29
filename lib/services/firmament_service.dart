@@ -4,6 +4,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import '../materials/app_data.dart';
 import '../classes/station.dart';
+import 'crash_reporting_service.dart';
 import 'station_service.dart';
 import 'transaction_service.dart';
 import 'dart:math';
@@ -350,9 +351,14 @@ class MarketService {
   static Future<void> cancelSelling(String stallId) async {
     if (AppData.stationUser?.uid == null) throw Exception('未登入');
 
-    await FirebaseFunctions.instance.httpsCallable('cancelMarketStall').call({
-      'stallId': stallId,
-    });
+    await CrashReportingService.runBoundary(
+      feature: 'marketplace',
+      operation: 'cancel_market_stall_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => FirebaseFunctions.instance
+          .httpsCallable('cancelMarketStall')
+          .call({'stallId': stallId}),
+    );
   }
 
   /// 分頁讀取攤位 (1~50號，每頁10個，減少讀取成本)

@@ -6,6 +6,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../materials/app_data.dart';
+import 'crash_reporting_service.dart';
 import 'local_database_service.dart';
 
 DateTime? _interestDateTime(Object? raw) {
@@ -1149,6 +1150,18 @@ class InterestService {
   final FirebaseFunctions _functions;
   final LocalDatabaseService _localDatabase;
 
+  Future<HttpsCallableResult<dynamic>> _callMatchingFunction(
+    String name,
+    Map<String, dynamic> data,
+  ) {
+    return CrashReportingService.runBoundary(
+      feature: 'station_matching',
+      operation: '${name}_function',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => _functions.httpsCallable(name).call<dynamic>(data),
+    );
+  }
+
   DocumentReference<Map<String, dynamic>> _profileRef(String uid) => _firestore
       .collection('users')
       .doc(uid)
@@ -1420,8 +1433,7 @@ class InterestService {
     required bool matchingEnabled,
     required int lastMatchAttemptMs,
   }) async {
-    final callable = _functions.httpsCallable('enterStationPresence');
-    final result = await callable.call(<String, dynamic>{
+    final result = await _callMatchingFunction('enterStationPresence', {
       'stationId': stationId,
       'sessionId': sessionId,
       'categoryIds': categoryIds
@@ -1460,13 +1472,11 @@ class InterestService {
     required String presenceId,
     required String sessionId,
   }) async {
-    await _functions.httpsCallable('refreshStationPresence').call(
-      <String, dynamic>{
-        'stationId': stationId,
-        'presenceId': presenceId,
-        'sessionId': sessionId,
-      },
-    );
+    await _callMatchingFunction('refreshStationPresence', {
+      'stationId': stationId,
+      'presenceId': presenceId,
+      'sessionId': sessionId,
+    });
   }
 
   Future<void> leavePresence({
@@ -1475,13 +1485,11 @@ class InterestService {
     required String sessionId,
   }) async {
     try {
-      await _functions.httpsCallable('leaveStationPresence').call(
-        <String, dynamic>{
-          'stationId': stationId,
-          'presenceId': presenceId,
-          'sessionId': sessionId,
-        },
-      );
+      await _callMatchingFunction('leaveStationPresence', {
+        'stationId': stationId,
+        'presenceId': presenceId,
+        'sessionId': sessionId,
+      });
     } catch (_) {
       // 離站時 token 可能已失效；presence TTL 會負責最終清除，
       // 不讓 best-effort cleanup 變成 unhandled exception。
@@ -1489,9 +1497,9 @@ class InterestService {
   }
 
   Future<StationMatchingSnapshot> loadMatchingSnapshot(String stationId) async {
-    final result = await _functions
-        .httpsCallable('getStationPresenceSummary')
-        .call({'stationId': stationId});
+    final result = await _callMatchingFunction('getStationPresenceSummary', {
+      'stationId': stationId,
+    });
     final data = result.data is Map
         ? Map<String, dynamic>.from(result.data as Map)
         : const <String, dynamic>{};
@@ -1512,9 +1520,9 @@ class InterestService {
   }
 
   Future<MatchResult> getMatchStatus({required String stationId}) async {
-    final result = await _functions.httpsCallable('getStationMatchStatus').call(
-      {'stationId': stationId},
-    );
+    final result = await _callMatchingFunction('getStationMatchStatus', {
+      'stationId': stationId,
+    });
     return MatchResult.fromData(result.data);
   }
 
@@ -1546,7 +1554,7 @@ class InterestService {
     required String presenceId,
     required MatchingFrequency frequency,
   }) async {
-    final result = await _functions.httpsCallable('requestStationMatch').call({
+    final result = await _callMatchingFunction('requestStationMatch', {
       'stationId': stationId,
       'presenceId': presenceId,
       'frequency': frequency.name,
@@ -1559,9 +1567,11 @@ class InterestService {
     required String matchId,
     required bool accept,
   }) async {
-    final result = await _functions.httpsCallable('respondToStationMatch').call(
-      {'stationId': stationId, 'matchId': matchId, 'accept': accept},
-    );
+    final result = await _callMatchingFunction('respondToStationMatch', {
+      'stationId': stationId,
+      'matchId': matchId,
+      'accept': accept,
+    });
     return MatchResult.fromData(result.data);
   }
 
@@ -1570,7 +1580,7 @@ class InterestService {
     required StationTopic topic,
     required String option,
   }) async {
-    final result = await _functions.httpsCallable('voteStationTopic').call({
+    final result = await _callMatchingFunction('voteStationTopic', {
       'stationId': stationId,
       'topicId': topic.topicId,
       'prompt': topic.prompt,

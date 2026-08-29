@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'crash_reporting_service.dart';
+
 enum AppDistribution { android, appStore, testFlight }
 
 class AppUpdateInfo {
@@ -141,6 +143,12 @@ class AppUpdateService {
       // 設定錯誤採 fail-open，避免 Remote Config 填錯後全體無法登入。
       debugPrint('Invalid app_update config: $error');
       debugPrintStack(stackTrace: stackTrace);
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'app_update',
+        operation: 'parse_remote_config',
+      );
       return null;
     }
   }
