@@ -2967,6 +2967,8 @@ class _PurchaseStallDialog extends StatefulWidget {
 
 class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
   final RadioService _radioService = RadioService();
+  final GlobalKey<ScaffoldMessengerState> _purchaseMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
 
   String? _selectedItemId;
   int _purchaseQuantity = 1;
@@ -3164,6 +3166,12 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     return raw.isEmpty ? '購買失敗，請稍後再試。' : raw;
   }
 
+  void _showPurchaseMessage(SnackBar snackBar) {
+    _purchaseMessengerKey.currentState
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(snackBar);
+  }
+
   Future<void> _submitPurchase(int unitPrice) async {
     if (_selectedItemId == null || _isSubmitting) return;
 
@@ -3185,13 +3193,14 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
 
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      _showPurchaseMessage(
         SnackBar(
           content: Text(
             '成功購買 $_purchaseQuantity 份物品',
             style: const TextStyle(fontFamily: 'monospace'),
           ),
           backgroundColor: AppColors.primaryBlue,
+          behavior: SnackBarBehavior.floating,
         ),
       );
 
@@ -3200,21 +3209,19 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              _purchaseErrorMessage(e),
-              style: const TextStyle(
-                color: AppColors.titleText,
-                fontWeight: FontWeight.bold,
-              ),
+      _showPurchaseMessage(
+        SnackBar(
+          content: Text(
+            _purchaseErrorMessage(e),
+            style: const TextStyle(
+              color: AppColors.titleText,
+              fontWeight: FontWeight.bold,
             ),
-            backgroundColor: AppColors.cardBackground,
-            behavior: SnackBarBehavior.floating,
           ),
-        );
+          backgroundColor: AppColors.cardBackground,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -3266,70 +3273,80 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
           width: 1.4,
         ),
       ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 740),
-        child: SizedBox(
-          width: double.maxFinite,
-          height: usableHeight * 0.88,
-          child: widget.officialConfig != null
-              ? _buildSellingContent(
-                  title: OfficialMarketService.stallName,
-                  subtitle: '官方直營・永久營業',
-                  itemsMap: widget.officialConfig!.toStallItems(),
-                  isMyStall: false,
-                )
-              : StreamBuilder<DocumentSnapshot>(
-                  stream: _stallStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        !snapshot.hasData) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.primaryBlue,
-                          strokeWidth: 2,
-                        ),
-                      );
-                    }
+      child: ScaffoldMessenger(
+        key: _purchaseMessengerKey,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520, maxHeight: 740),
+            child: SizedBox(
+              width: double.maxFinite,
+              height: usableHeight * 0.88,
+              child: widget.officialConfig != null
+                  ? _buildSellingContent(
+                      title: OfficialMarketService.stallName,
+                      subtitle: '官方直營・永久營業',
+                      itemsMap: widget.officialConfig!.toStallItems(),
+                      isMyStall: false,
+                    )
+                  : StreamBuilder<DocumentSnapshot>(
+                      stream: _stallStream,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                                ConnectionState.waiting &&
+                            !snapshot.hasData) {
+                          return const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.primaryBlue,
+                              strokeWidth: 2,
+                            ),
+                          );
+                        }
 
-                    if (!snapshot.hasData || !snapshot.data!.exists) {
-                      return _buildErrorState('STALL_NOT_FOUND');
-                    }
+                        if (!snapshot.hasData || !snapshot.data!.exists) {
+                          return _buildErrorState('STALL_NOT_FOUND');
+                        }
 
-                    final data = snapshot.data!.data() as Map<String, dynamic>;
-                    final status = data['status'] as String? ?? 'empty';
-                    final sellerId = data['sellerId'] as String?;
-                    final sellerName = data['sellerName'] as String? ?? '未知賣家';
+                        final data =
+                            snapshot.data!.data() as Map<String, dynamic>;
+                        final status = data['status'] as String? ?? 'empty';
+                        final sellerId = data['sellerId'] as String?;
+                        final sellerName =
+                            data['sellerName'] as String? ?? '未知賣家';
 
-                    _expiresAt = (data['expiresAt'] as Timestamp?)?.toDate();
+                        _expiresAt =
+                            (data['expiresAt'] as Timestamp?)?.toDate();
 
-                    if (status != 'selling' ||
-                        (_expiresAt != null &&
-                            !_expiresAt!.isAfter(DateTime.now()))) {
-                      return _buildErrorState('STALL_CLOSED_OR_SETTLING');
-                    }
+                        if (status != 'selling' ||
+                            (_expiresAt != null &&
+                                !_expiresAt!.isAfter(DateTime.now()))) {
+                          return _buildErrorState('STALL_CLOSED_OR_SETTLING');
+                        }
 
-                    if (status != 'selling') {
-                      return _buildErrorState('STALL_CLOSED_OR_EXPIRED');
-                    }
+                        if (status != 'selling') {
+                          return _buildErrorState('STALL_CLOSED_OR_EXPIRED');
+                        }
 
-                    final rawItems = data['items'];
-                    if (rawItems is! Map || rawItems.isEmpty) {
-                      return _buildErrorState('NO_ITEMS_AVAILABLE');
-                    }
+                        final rawItems = data['items'];
+                        if (rawItems is! Map || rawItems.isEmpty) {
+                          return _buildErrorState('NO_ITEMS_AVAILABLE');
+                        }
 
-                    final itemsMap = Map<String, dynamic>.from(rawItems);
+                        final itemsMap = Map<String, dynamic>.from(rawItems);
 
-                    final currentUserId = AppData.stationUser?.uid;
-                    final isMyStall = sellerId == currentUserId;
+                        final currentUserId = AppData.stationUser?.uid;
+                        final isMyStall = sellerId == currentUserId;
 
-                    return _buildSellingContent(
-                      title: '第 ${widget.stallId} 號攤位',
-                      subtitle: '賣家：$sellerName',
-                      itemsMap: itemsMap,
-                      isMyStall: isMyStall,
-                    );
-                  },
-                ),
+                        return _buildSellingContent(
+                          title: '第 ${widget.stallId} 號攤位',
+                          subtitle: '賣家：$sellerName',
+                          itemsMap: itemsMap,
+                          isMyStall: isMyStall,
+                        );
+                      },
+                    ),
+            ),
+          ),
         ),
       ),
     );
