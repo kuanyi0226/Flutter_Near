@@ -177,7 +177,7 @@ export const triggerStationWeather = onCall(
         }
 
         transaction.create(messageRef, {
-          messageType: "text",
+          messageType: "weather",
           text: message.text,
           senderId: "system_mascot",
           senderName: "光精靈",
@@ -194,9 +194,32 @@ export const triggerStationWeather = onCall(
           weatherObservedAt: context.observedAt === null
             ? null
             : admin.firestore.Timestamp.fromDate(context.observedAt),
+          weatherData: {
+            currentTemperatureC: context.temperatureC,
+            currentCondition: context.currentCondition,
+            currentDescription: context.weatherDescription ?? "",
+            isDaytime: context.isDaytime,
+            hourly: context.hourlyForecast.map((item) => ({
+              at: admin.firestore.Timestamp.fromDate(item.at),
+              temperatureC: item.temperatureC,
+              condition: item.condition,
+              description: item.description ?? "",
+              rainProbability: item.rainProbability,
+              isDaytime: item.isDaytime,
+            })),
+            insights: message.selected.map((item) => ({
+              category: item.category,
+              text: item.text,
+            })),
+          },
         });
         transaction.update(statusRef, {
           lastWeatherMessageAt: sentAt,
+          weatherStatus: {
+            isRaining: context.isRaining,
+            rainKnown: context.currentRainKnown,
+            checkedAt: sentAt,
+          },
           weatherMessageLock: admin.firestore.FieldValue.delete(),
         });
         return true;

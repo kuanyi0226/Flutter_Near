@@ -6,6 +6,7 @@ class ChatMessage {
   static const String guardianBlessingType = 'guardian_blessing';
   static const String collectableType = 'collectable';
   static const String feastType = 'feast';
+  static const String weatherType = 'weather';
 
   final String messageId;
   final String messageType;
@@ -33,6 +34,9 @@ class ChatMessage {
   final List<String> cheeredBy;
   final int cheerCount;
 
+  /// Structured CWA snapshot used only by weather messages.
+  final WeatherMessageData? weatherData;
+
   const ChatMessage({
     this.messageId = '',
     this.messageType = textType,
@@ -53,6 +57,7 @@ class ChatMessage {
     this.feastEndsAt,
     this.cheeredBy = const <String>[],
     this.cheerCount = 0,
+    this.weatherData,
   });
 
   bool get isGuardianBlessing => messageType == guardianBlessingType;
@@ -60,6 +65,8 @@ class ChatMessage {
   bool get isCollectable => messageType == collectableType;
 
   bool get isFeast => messageType == feastType;
+
+  bool get isWeather => messageType == weatherType && weatherData != null;
 
   bool get isClaimed => claimedBy != null && claimedBy!.isNotEmpty;
 
@@ -98,6 +105,10 @@ class ChatMessage {
     final collectableData = rawCollectableData is Map
         ? Map<String, dynamic>.from(rawCollectableData)
         : null;
+    final rawWeatherData = json['weatherData'];
+    final weatherData = rawWeatherData is Map
+        ? WeatherMessageData.tryParse(Map<String, dynamic>.from(rawWeatherData))
+        : null;
 
     return ChatMessage(
       messageId: messageId,
@@ -119,6 +130,7 @@ class ChatMessage {
       feastEndsAt: feastEndsAt,
       cheeredBy: cheeredBy,
       cheerCount: (json['cheerCount'] as num?)?.toInt() ?? cheeredBy.length,
+      weatherData: weatherData,
     );
   }
 
@@ -140,8 +152,149 @@ class ChatMessage {
       if (collectableKey != null) 'collectableKey': collectableKey,
       if (collectableData != null) 'collectableData': collectableData,
       if (feastEndsAt != null) 'feastEndsAt': Timestamp.fromDate(feastEndsAt!),
+      if (weatherData != null) 'weatherData': weatherData!.toMap(),
     };
   }
+}
+
+class WeatherMessageData {
+  final double? currentTemperatureC;
+  final String currentCondition;
+  final String currentDescription;
+  final bool isDaytime;
+  final List<WeatherHourlyForecast> hourly;
+  final List<WeatherInsight> insights;
+
+  const WeatherMessageData({
+    required this.currentTemperatureC,
+    required this.currentCondition,
+    required this.currentDescription,
+    required this.isDaytime,
+    required this.hourly,
+    required this.insights,
+  });
+
+  static WeatherMessageData? tryParse(Map<String, dynamic> raw) {
+    final currentTemperature = raw['currentTemperatureC'];
+    final rawHourly = raw['hourly'];
+    final rawInsights = raw['insights'];
+    final hourly = rawHourly is List
+        ? rawHourly
+              .whereType<Map>()
+              .map(
+                (item) => WeatherHourlyForecast.tryParse(
+                  Map<String, dynamic>.from(item),
+                ),
+              )
+              .whereType<WeatherHourlyForecast>()
+              .take(5)
+              .toList(growable: false)
+        : const <WeatherHourlyForecast>[];
+    final insights = rawInsights is List
+        ? rawInsights
+              .whereType<Map>()
+              .map(
+                (item) =>
+                    WeatherInsight.tryParse(Map<String, dynamic>.from(item)),
+              )
+              .whereType<WeatherInsight>()
+              .take(3)
+              .toList(growable: false)
+        : const <WeatherInsight>[];
+    final temperature = currentTemperature is num
+        ? currentTemperature.toDouble()
+        : null;
+    final condition = raw['currentCondition']?.toString() ?? 'unknown';
+    final description = raw['currentDescription']?.toString() ?? '';
+    if (temperature == null && hourly.isEmpty && insights.isEmpty) return null;
+    return WeatherMessageData(
+      currentTemperatureC: temperature,
+      currentCondition: condition,
+      currentDescription: description,
+      isDaytime: raw['isDaytime'] == true,
+      hourly: hourly,
+      insights: insights,
+    );
+  }
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+    'currentTemperatureC': currentTemperatureC,
+    'currentCondition': currentCondition,
+    'currentDescription': currentDescription,
+    'isDaytime': isDaytime,
+    'hourly': hourly.map((item) => item.toMap()).toList(growable: false),
+    'insights': insights.map((item) => item.toMap()).toList(growable: false),
+  };
+}
+
+class WeatherHourlyForecast {
+  final DateTime at;
+  final double? temperatureC;
+  final String condition;
+  final String description;
+  final double? rainProbability;
+  final bool isDaytime;
+
+  const WeatherHourlyForecast({
+    required this.at,
+    required this.temperatureC,
+    required this.condition,
+    required this.description,
+    required this.rainProbability,
+    required this.isDaytime,
+  });
+
+  static WeatherHourlyForecast? tryParse(Map<String, dynamic> raw) {
+    final rawAt = raw['at'];
+    final at = rawAt is Timestamp
+        ? rawAt.toDate()
+        : rawAt is DateTime
+        ? rawAt
+        : rawAt is String
+        ? DateTime.tryParse(rawAt)
+        : null;
+    if (at == null) return null;
+    final rawTemperature = raw['temperatureC'];
+    final rawRainProbability = raw['rainProbability'];
+    return WeatherHourlyForecast(
+      at: at,
+      temperatureC: rawTemperature is num ? rawTemperature.toDouble() : null,
+      condition: raw['condition']?.toString() ?? 'unknown',
+      description: raw['description']?.toString() ?? '',
+      rainProbability: rawRainProbability is num
+          ? rawRainProbability.toDouble()
+          : null,
+      isDaytime: raw['isDaytime'] == true,
+    );
+  }
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+    'at': Timestamp.fromDate(at),
+    'temperatureC': temperatureC,
+    'condition': condition,
+    'description': description,
+    'rainProbability': rainProbability,
+    'isDaytime': isDaytime,
+  };
+}
+
+class WeatherInsight {
+  final String category;
+  final String text;
+
+  const WeatherInsight({required this.category, required this.text});
+
+  static WeatherInsight? tryParse(Map<String, dynamic> raw) {
+    final category = raw['category']?.toString() ?? '';
+    final text = raw['text']?.toString() ?? '';
+    if (category.isEmpty || text.isEmpty) return null;
+    return WeatherInsight(category: category, text: text);
+  }
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+    'category': category,
+    'text': text,
+  };
 }
 
 /// Mutable state of the single feast currently associated with a station.

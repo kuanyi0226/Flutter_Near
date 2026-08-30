@@ -4,6 +4,53 @@ import '../../classes/artifact.dart';
 import '../../classes/chat_message.dart';
 import '../transaction_service.dart';
 
+class ChatRoomStationStatus {
+  static const Duration weatherFreshness = Duration(hours: 1);
+  static const Duration allowedClockSkew = Duration(minutes: 5);
+
+  final ChatRoomFeastStatus? feast;
+  final bool rainKnown;
+  final bool isRaining;
+  final DateTime? weatherCheckedAt;
+
+  const ChatRoomStationStatus({
+    required this.feast,
+    required this.rainKnown,
+    required this.isRaining,
+    required this.weatherCheckedAt,
+  });
+
+  factory ChatRoomStationStatus.fromData(Map<String, dynamic>? data) {
+    final rawFeast = data?['chat_room_feast'];
+    final rawWeather = data?['weatherStatus'];
+    final weather = rawWeather is Map
+        ? Map<String, dynamic>.from(rawWeather)
+        : const <String, dynamic>{};
+    final rawCheckedAt = weather['checkedAt'];
+    final checkedAt = rawCheckedAt is Timestamp
+        ? rawCheckedAt.toDate()
+        : rawCheckedAt is DateTime
+        ? rawCheckedAt
+        : null;
+
+    return ChatRoomStationStatus(
+      feast: rawFeast is Map
+          ? ChatRoomFeastStatus.tryParse(Map<String, dynamic>.from(rawFeast))
+          : null,
+      rainKnown: weather['rainKnown'] == true,
+      isRaining: weather['isRaining'] == true,
+      weatherCheckedAt: checkedAt,
+    );
+  }
+
+  bool isFreshRainingAt(DateTime now) {
+    final checkedAt = weatherCheckedAt;
+    if (!rainKnown || !isRaining || checkedAt == null) return false;
+    final age = now.difference(checkedAt);
+    return age >= -allowedClockSkew && age <= weatherFreshness;
+  }
+}
+
 class ChatroomService {
   final String stationId;
   final FirebaseFirestore _firestore;
@@ -23,13 +70,12 @@ class ChatroomService {
   String _timestampMessageId(DateTime value) =>
       value.toUtc().millisecondsSinceEpoch.toString();
 
+  Stream<ChatRoomStationStatus> streamChatRoomStatus() => _stationStatusRef
+      .snapshots()
+      .map((snapshot) => ChatRoomStationStatus.fromData(snapshot.data()));
+
   Stream<ChatRoomFeastStatus?> streamChatRoomFeast() =>
-      _stationStatusRef.snapshots().map((snapshot) {
-        final raw = snapshot.data()?['chat_room_feast'];
-        return raw is Map
-            ? ChatRoomFeastStatus.tryParse(Map<String, dynamic>.from(raw))
-            : null;
-      });
+      streamChatRoomStatus().map((status) => status.feast);
 
   Future<void> createMessage({
     required String senderId,

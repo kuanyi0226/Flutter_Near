@@ -8,10 +8,37 @@ export type WeatherCategory =
   | "wind"
   | "uv"
   | "stargazing"
+  | "solar"
   | "visibility";
 
 type SkyState = "clear" | "cloudy" | "overcast" | "unknown";
 type StargazingState = "good" | "poor" | "unknown";
+type SolarViewingState = "good" | "mixed" | "poor" | "unknown";
+type SolarEvent = {
+  type: "sunrise" | "sunset";
+  at: Date;
+  viewing: SolarViewingState;
+};
+export type WeatherConditionCode =
+  | "clear"
+  | "partlyCloudy"
+  | "cloudy"
+  | "overcast"
+  | "rain"
+  | "thunderstorm"
+  | "fog"
+  | "snow"
+  | "hail"
+  | "unknown";
+
+export type HourlyWeatherForecast = {
+  at: Date;
+  temperatureC: number | null;
+  condition: WeatherConditionCode;
+  description: string | null;
+  rainProbability: number | null;
+  isDaytime: boolean;
+};
 
 export type WeatherContext = {
   datasetIds: string[];
@@ -29,6 +56,9 @@ export type WeatherContext = {
   nextRainProbability: number | null;
   maxRainProbability6h: number | null;
   weatherDescription: string | null;
+  currentCondition: WeatherConditionCode;
+  isDaytime: boolean;
+  hourlyForecast: HourlyWeatherForecast[];
   skyState: SkyState;
   uvIndex: number | null;
   localHour: number;
@@ -39,6 +69,7 @@ export type WeatherContext = {
   tonightRainProbability: number | null;
   tonightHumidityPercent: number | null;
   stargazing: StargazingState;
+  solarEvent: SolarEvent | null;
   hasThunderRisk: boolean;
   hasFogRisk: boolean;
 };
@@ -504,8 +535,206 @@ function mentionsRain(description: string | null): boolean {
   return description !== null && /雨|雷雨|雪|雹/.test(description);
 }
 
+function weatherCondition(
+  description: string | null,
+  raining = false,
+): WeatherConditionCode {
+  if (description?.includes("雷") === true) return "thunderstorm";
+  if (description?.includes("雹") === true) return "hail";
+  if (description?.includes("雪") === true) return "snow";
+  if (/霧|靄/.test(description ?? "")) return "fog";
+  if (raining || description?.includes("雨") === true) return "rain";
+  if (
+    description?.includes("晴") === true &&
+    /雲|陰/.test(description)
+  ) return "partlyCloudy";
+  if (description?.startsWith("晴") === true) return "clear";
+  if (description?.includes("多雲") === true) return "cloudy";
+  if (description?.includes("陰") === true) return "overcast";
+  return "unknown";
+}
+
 function taipeiHour(value: Date): number {
   return new Date(value.getTime() + 8 * 60 * 60 * 1000).getUTCHours();
+}
+
+function dayOfYear(year: number, month: number, day: number): number {
+  const start = Date.UTC(year, 0, 0);
+  return Math.floor((Date.UTC(year, month, day) - start) / (24 * 60 * 60 * 1000));
+}
+
+function solarTimesForTaipeiDate(
+  year: number,
+  month: number,
+  day: number,
+  latitude: number,
+  longitude: number,
+): {sunrise: Date; sunset: Date} | null {
+  const daysInYear = new Date(Date.UTC(year, 1, 29)).getUTCMonth() === 1
+    ? 366
+    : 365;
+  const gamma = 2 * Math.PI / daysInYear *
+    (dayOfYear(year, month, day) - 1);
+  const equationOfTime = 229.18 * (
+    0.000075 + 0.001868 * Math.cos(gamma) -
+    0.032077 * Math.sin(gamma) - 0.014615 * Math.cos(2 * gamma) -
+    0.040849 * Math.sin(2 * gamma)
+  );
+  const declination = 0.006918 - 0.399912 * Math.cos(gamma) +
+    0.070257 * Math.sin(gamma) - 0.006758 * Math.cos(2 * gamma) +
+    0.000907 * Math.sin(2 * gamma) - 0.002697 * Math.cos(3 * gamma) +
+    0.00148 * Math.sin(3 * gamma);
+  const latitudeRadians = radians(latitude);
+  const zenithRadians = radians(90.833);
+  const cosineHourAngle = Math.cos(zenithRadians) /
+    (Math.cos(latitudeRadians) * Math.cos(declination)) -
+    Math.tan(latitudeRadians) * Math.tan(declination);
+  if (cosineHourAngle < -1 || cosineHourAngle > 1) return null;
+  const hourAngle = Math.acos(cosineHourAngle) * 180 / Math.PI;
+  const sunriseMinutesUtc = 720 - 4 * (longitude + hourAngle) - equationOfTime;
+  const sunsetMinutesUtc = 720 - 4 * (longitude - hourAngle) - equationOfTime;
+  const baseUtc = Date.UTC(year, month, day);
+  return {
+    sunrise: new Date(baseUtc + sunriseMinutesUtc * 60 * 1000),
+    sunset: new Date(baseUtc + sunsetMinutesUtc * 60 * 1000),
+  };
+}
+
+function isDaytimeAt(
+  value: Date,
+  latitude: number,
+  longitude: number,
+): boolean {
+  const shifted = new Date(value.getTime() + 8 * 60 * 60 * 1000);
+  const times = solarTimesForTaipeiDate(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate(),
+    latitude,
+    longitude,
+  );
+  if (!times) {
+    const hour = taipeiHour(value);
+    return hour >= 6 && hour < 18;
+  }
+  return value.getTime() >= times.sunrise.getTime() &&
+    value.getTime() < times.sunset.getTime();
+}
+
+function solarViewingAt(
+  series: Map<string, ForecastValue[]>,
+  at: Date,
+): SolarViewingState {
+  const description = textValue(forecastValueAt(
+    series.get("weather") ?? [],
+    at,
+  ));
+  const rainProbability = numericValue(forecastValueAt(
+    series.get("rainProbability") ?? [],
+    at,
+  ));
+  const condition = weatherCondition(description);
+  if (
+    rainProbability !== null && rainProbability >= 50 ||
+    ["overcast", "rain", "thunderstorm", "fog", "snow", "hail"]
+      .includes(condition)
+  ) return "poor";
+  if (
+    condition === "clear" || condition === "partlyCloudy"
+  ) {
+    return rainProbability === null || rainProbability <= 20 ? "good" : "mixed";
+  }
+  if (condition === "cloudy" || (rainProbability ?? 0) >= 30) return "mixed";
+  return "unknown";
+}
+
+function nextSolarEvent(
+  now: Date,
+  latitude: number,
+  longitude: number,
+  series: Map<string, ForecastValue[]>,
+): SolarEvent | null {
+  const shifted = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth();
+  const day = shifted.getUTCDate();
+  const candidates: Array<{type: "sunrise" | "sunset"; at: Date}> = [];
+  for (let offset = 0; offset <= 1; offset += 1) {
+    const localDate = new Date(Date.UTC(year, month, day + offset));
+    const times = solarTimesForTaipeiDate(
+      localDate.getUTCFullYear(),
+      localDate.getUTCMonth(),
+      localDate.getUTCDate(),
+      latitude,
+      longitude,
+    );
+    if (!times) continue;
+    candidates.push(
+      {type: "sunrise", at: times.sunrise},
+      {type: "sunset", at: times.sunset},
+    );
+  }
+  const threeHoursMs = 3 * 60 * 60 * 1000;
+  const selected = candidates
+    .filter((event) => {
+      const untilMs = event.at.getTime() - now.getTime();
+      return untilMs >= 0 && untilMs <= threeHoursMs;
+    })
+    .sort((left, right) => left.at.getTime() - right.at.getTime())[0];
+  return selected ? {
+    ...selected,
+    viewing: solarViewingAt(series, selected.at),
+  } : null;
+}
+
+function taipeiTimeText(value: Date): string {
+  const shifted = new Date(value.getTime() + 8 * 60 * 60 * 1000);
+  return `${shifted.getUTCHours().toString().padStart(2, "0")}:` +
+    shifted.getUTCMinutes().toString().padStart(2, "0");
+}
+
+function forecastValueAt(
+  values: readonly ForecastValue[],
+  at: Date,
+): ForecastValue | null {
+  const atMs = at.getTime();
+  return values.find((value) =>
+    value.start.getTime() <= atMs &&
+      value.end !== null && value.end.getTime() > atMs,
+  ) ?? values.find((value) => value.start.getTime() === atMs) ?? null;
+}
+
+function buildHourlyForecast(
+  series: Map<string, ForecastValue[]>,
+  now: Date,
+  latitude: number,
+  longitude: number,
+): HourlyWeatherForecast[] {
+  const hourMs = 60 * 60 * 1000;
+  const firstHourMs = Math.floor(now.getTime() / hourMs) * hourMs + hourMs;
+  return Array.from({length: 5}, (_, index) => {
+    const at = new Date(firstHourMs + index * hourMs);
+    const temperatureC = numericValue(forecastValueAt(
+      series.get("temperature") ?? [],
+      at,
+    ));
+    const description = textValue(forecastValueAt(
+      series.get("weather") ?? [],
+      at,
+    ));
+    const rainProbability = numericValue(forecastValueAt(
+      series.get("rainProbability") ?? [],
+      at,
+    ));
+    return {
+      at,
+      temperatureC,
+      condition: weatherCondition(description),
+      description,
+      rainProbability,
+      isDaytime: isDaytimeAt(at, latitude, longitude),
+    };
+  });
 }
 
 function tonightWindow(now: Date): {start: Date; end: Date} {
@@ -736,6 +965,14 @@ export async function loadWeatherContext(args: {
     nextRainProbability,
     maxRainProbability6h: maximum(rainNext6),
     weatherDescription,
+    currentCondition: weatherCondition(weatherDescription, isRaining),
+    isDaytime: isDaytimeAt(now, args.latitude, args.longitude),
+    hourlyForecast: buildHourlyForecast(
+      series,
+      now,
+      args.latitude,
+      args.longitude,
+    ),
     skyState: skyState(weatherDescription),
     uvIndex: currentUv,
     localHour,
@@ -751,6 +988,12 @@ export async function loadWeatherContext(args: {
     tonightRainProbability,
     tonightHumidityPercent,
     stargazing,
+    solarEvent: nextSolarEvent(
+      now,
+      args.latitude,
+      args.longitude,
+      series,
+    ),
     hasThunderRisk: (weatherDescription?.includes("雷") ?? false) ||
       next6WeatherDescriptions.some((value) => value.includes("雷")),
     hasFogRisk: /霧|靄/.test(weatherDescription ?? "") ||
@@ -834,18 +1077,6 @@ const events: readonly WeatherEvent[] = [
     ],
   },
   {
-    id: "temperature_base",
-    category: "temperature",
-    priority: 20,
-    isBase: true,
-    condition: (context) => context.temperatureC !== null,
-    templates: [
-      {id: "temperature_now", render: (context) => `目前氣溫約 ${rounded(context.temperatureC)}°C`},
-      {id: "temperature_outside", render: (context) =>
-        `站外現在大約 ${rounded(context.temperatureC)}°C`},
-    ],
-  },
-  {
     id: "rain_thunder",
     category: "precipitation",
     priority: 120,
@@ -904,50 +1135,6 @@ const events: readonly WeatherEvent[] = [
       {id: "rain_soon_umbrella", render: (context) =>
         `接下來幾小時降雨機率最高約 ${rounded(context.maxRainProbability6h)}%，帶把傘會安心些`},
       {id: "rain_soon_clouds", render: () => "雨雲可能快靠近了，現在沒下也先替傘留個位置吧"},
-    ],
-  },
-  {
-    id: "rain_base_dry",
-    category: "precipitation",
-    priority: 18,
-    isBase: true,
-    condition: (context) => context.currentRainKnown && !context.isRaining,
-    templates: [
-      {id: "rain_none", render: () => "現在沒有下雨"},
-      {id: "rain_quiet", render: () => "目前沒有降雨訊號，離站時暫時不用躲雨"},
-    ],
-  },
-  {
-    id: "sky_clear",
-    category: "sky",
-    priority: 12,
-    isBase: true,
-    condition: (context) => context.skyState === "clear",
-    templates: [
-      {id: "sky_clear_open", render: () => "現在天空偏晴，雲不多"},
-      {id: "sky_clear_light", render: () => "站外的天空很開，光線也比較直接"},
-    ],
-  },
-  {
-    id: "sky_cloudy",
-    category: "sky",
-    priority: 12,
-    isBase: true,
-    condition: (context) => context.skyState === "cloudy",
-    templates: [
-      {id: "sky_cloudy_soft", render: () => "現在是多雲的天空，光線被雲層揉得柔和了一些"},
-      {id: "sky_cloudy_now", render: () => "站外目前多雲，天空還留著一些亮處"},
-    ],
-  },
-  {
-    id: "sky_overcast",
-    category: "sky",
-    priority: 18,
-    isBase: true,
-    condition: (context) => context.skyState === "overcast",
-    templates: [
-      {id: "sky_overcast_low", render: () => "現在雲層較厚，天空整體偏陰"},
-      {id: "sky_overcast_calm", render: () => "站外是陰天，今天的光線比較安靜"},
     ],
   },
   {
@@ -1117,6 +1304,67 @@ const events: readonly WeatherEvent[] = [
     ],
   },
   {
+    id: "solar_good",
+    category: "solar",
+    priority: 88,
+    isBase: false,
+    condition: (context) => context.solarEvent?.viewing === "good",
+    templates: [
+      {id: "solar_good_open", render: (context) => {
+        const event = context.solarEvent!;
+        const label = event.type === "sunrise" ? "日出" : "日落";
+        return `${label}約在 ${taipeiTimeText(event.at)}，雲層不厚，適合找個視野開闊的地方欣賞`;
+      }},
+      {id: "solar_good_sky", render: (context) => {
+        const event = context.solarEvent!;
+        const label = event.type === "sunrise" ? "晨光" : "晚霞";
+        return `${event.type === "sunrise" ? "日出" : "日落"}約在 ${taipeiTimeText(event.at)}，天空條件不錯，可以留意${label}`;
+      }},
+    ],
+  },
+  {
+    id: "solar_mixed",
+    category: "solar",
+    priority: 76,
+    isBase: false,
+    condition: (context) => context.solarEvent?.viewing === "mixed",
+    templates: [
+      {id: "solar_mixed_gaps", render: (context) => {
+        const event = context.solarEvent!;
+        const label = event.type === "sunrise" ? "日出" : "日落";
+        return `${label}約在 ${taipeiTimeText(event.at)}，雲量偏多，能不能看見要看當時的雲隙`;
+      }},
+    ],
+  },
+  {
+    id: "solar_poor",
+    category: "solar",
+    priority: 72,
+    isBase: false,
+    condition: (context) => context.solarEvent?.viewing === "poor",
+    templates: [
+      {id: "solar_poor_cloud", render: (context) => {
+        const event = context.solarEvent!;
+        const label = event.type === "sunrise" ? "日出" : "日落";
+        return `${label}約在 ${taipeiTimeText(event.at)}，但雲雨較多，觀賞條件可能不太理想`;
+      }},
+    ],
+  },
+  {
+    id: "solar_unknown",
+    category: "solar",
+    priority: 60,
+    isBase: false,
+    condition: (context) => context.solarEvent?.viewing === "unknown",
+    templates: [
+      {id: "solar_unknown_check", render: (context) => {
+        const event = context.solarEvent!;
+        const label = event.type === "sunrise" ? "日出" : "日落";
+        return `${label}約在 ${taipeiTimeText(event.at)}，雲況資料有限，出發前可以再看看天空`;
+      }},
+    ],
+  },
+  {
     id: "visibility_fog",
     category: "visibility",
     priority: 106,
@@ -1139,6 +1387,7 @@ const categoryEmoji: Record<WeatherCategory, string> = {
   wind: "🌬️",
   uv: "☀️",
   stargazing: "✨",
+  solar: "🌅",
   visibility: "🌫️",
 };
 
@@ -1204,11 +1453,7 @@ export function selectWeatherEvents(
   const remaining = [...categoryChoices];
   const selected: WeatherEvent[] = [];
   while (selected.length < count && remaining.length > 0) {
-    const highestRemaining = Math.max(...remaining.map((event) => event.priority));
-    const usefulBand = remaining.filter(
-      (event) => event.priority >= highestRemaining - 6,
-    );
-    const choice = weightedPick(usefulBand, (event) => event.priority, random);
+    const choice = remaining[randomIndex(remaining.length, random)];
     selected.push(choice);
     remaining.splice(remaining.indexOf(choice), 1);
   }
