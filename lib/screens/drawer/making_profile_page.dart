@@ -429,11 +429,48 @@ class _MakingProfilePageState extends State<MakingProfilePage> {
     final boundary =
         _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null) throw StateError('卡片尚未完成繪製');
-    final image = await boundary.toImage(pixelRatio: 3.0);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    if (data == null) throw StateError('卡片圖片輸出失敗');
-    return data.buffer.asUint8List();
+    const pixelRatio = 3.0;
+    final sourceImage = await boundary.toImage(pixelRatio: pixelRatio);
+    try {
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      final imageBounds = ui.Rect.fromLTWH(
+        0,
+        0,
+        sourceImage.width.toDouble(),
+        sourceImage.height.toDouble(),
+      );
+      final roundedBounds = ui.RRect.fromRectAndRadius(
+        imageBounds,
+        const ui.Radius.circular(_ProfileShareCard.cornerRadius * pixelRatio),
+      );
+      canvas.clipRRect(roundedBounds, doAntiAlias: true);
+      canvas.drawImage(
+        sourceImage,
+        ui.Offset.zero,
+        ui.Paint()
+          ..isAntiAlias = true
+          ..filterQuality = ui.FilterQuality.high,
+      );
+
+      final picture = recorder.endRecording();
+      final roundedImage = await picture.toImage(
+        sourceImage.width,
+        sourceImage.height,
+      );
+      picture.dispose();
+      try {
+        final data = await roundedImage.toByteData(
+          format: ui.ImageByteFormat.png,
+        );
+        if (data == null) throw StateError('卡片圖片輸出失敗');
+        return data.buffer.asUint8List();
+      } finally {
+        roundedImage.dispose();
+      }
+    } finally {
+      sourceImage.dispose();
+    }
   }
 
   Future<File> _writeShareFile(Uint8List bytes) async {
@@ -862,6 +899,10 @@ class _ControlCard extends StatelessWidget {
 }
 
 class _ProfileShareCard extends StatelessWidget {
+  static const double _designWidth = 440;
+  static const double _designHeight = 550;
+  static const double cornerRadius = 24;
+
   final StationUser user;
   final Map<String, dynamic> profileData;
   final ProfileCardStyle? style;
@@ -911,7 +952,7 @@ class _ProfileShareCard extends StatelessWidget {
         : '加入於 ${creationTime!.year.toString().padLeft(4, '0')}/${creationTime!.month.toString().padLeft(2, '0')}/${creationTime!.day.toString().padLeft(2, '0')}';
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: BorderRadius.circular(cornerRadius),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -921,109 +962,116 @@ class _ProfileShareCard extends StatelessWidget {
             urlLoader: backgroundUrlLoader,
           ),
           _CardToneOverlay(style: activeStyle),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildBranding(activeStyle),
-                const SizedBox(height: 12),
-                _buildIdentity(activeStyle),
-                const SizedBox(height: 8),
-                if (customText.isNotEmpty) ...[
-                  FractionallySizedBox(
-                    widthFactor: .72,
-                    alignment: Alignment.centerLeft,
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: 28,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.topLeft,
-                        child: Text(
-                          customText,
-                          maxLines: 2,
-                          style: TextStyle(
-                            color: activeStyle.mutedTextColor,
-                            fontSize: 10,
-                            height: 1.25,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                _buildStats(activeStyle),
-                const Spacer(),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+          FittedBox(
+            fit: BoxFit.contain,
+            child: SizedBox(
+              width: _designWidth,
+              height: _designHeight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: DefaultTextStyle(
-                        style: TextStyle(
-                          color: activeStyle.mutedTextColor,
-                          fontSize: 10,
-                          height: 1.5,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '在 NEAR 的第 ${days ?? '-'} 天',
+                    _buildBranding(activeStyle),
+                    const SizedBox(height: 12),
+                    _buildIdentity(activeStyle),
+                    const SizedBox(height: 8),
+                    if (customText.isNotEmpty) ...[
+                      FractionallySizedBox(
+                        widthFactor: .72,
+                        alignment: Alignment.centerLeft,
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 28,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.topLeft,
+                            child: Text(
+                              customText,
+                              maxLines: 2,
                               style: TextStyle(
-                                color: activeStyle.textColor,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
+                                color: activeStyle.mutedTextColor,
+                                fontSize: 10,
+                                height: 1.25,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
-                            Text(dateText),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
-                    if (qrData.isNotEmpty)
-                      Container(
-                        width: 84,
-                        height: 84,
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(.18),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
+                      const SizedBox(height: 8),
+                    ],
+                    _buildStats(activeStyle),
+                    const Spacer(),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: DefaultTextStyle(
+                            style: TextStyle(
+                              color: activeStyle.mutedTextColor,
+                              fontSize: 10,
+                              height: 1.5,
                             ),
-                          ],
-                        ),
-                        child: QrImageView(
-                          data: qrData,
-                          version: QrVersions.auto,
-                          errorCorrectionLevel: QrErrorCorrectLevel.H,
-                          padding: const EdgeInsets.all(3),
-                          backgroundColor: Colors.white,
-                          embeddedImage: const AssetImage(
-                            'assets/img/app_icon.png',
-                          ),
-                          embeddedImageStyle: const QrEmbeddedImageStyle(
-                            size: Size(11, 11),
-                          ),
-                          eyeStyle: QrEyeStyle(
-                            eyeShape: QrEyeShape.square,
-                            color: Colors.black,
-                          ),
-                          dataModuleStyle: QrDataModuleStyle(
-                            dataModuleShape: QrDataModuleShape.square,
-                            color: Colors.black,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '在 NEAR 的第 ${days ?? '-'} 天',
+                                  style: TextStyle(
+                                    color: activeStyle.textColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(dateText),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
+                        if (qrData.isNotEmpty)
+                          Container(
+                            width: 84,
+                            height: 84,
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(.18),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            child: QrImageView(
+                              data: qrData,
+                              version: QrVersions.auto,
+                              errorCorrectionLevel: QrErrorCorrectLevel.H,
+                              padding: const EdgeInsets.all(3),
+                              backgroundColor: Colors.white,
+                              embeddedImage: const AssetImage(
+                                'assets/img/app_icon.png',
+                              ),
+                              embeddedImageStyle: const QrEmbeddedImageStyle(
+                                size: Size(11, 11),
+                              ),
+                              eyeStyle: QrEyeStyle(
+                                eyeShape: QrEyeShape.square,
+                                color: Colors.black,
+                              ),
+                              dataModuleStyle: QrDataModuleStyle(
+                                dataModuleShape: QrDataModuleShape.square,
+                                color: Colors.black,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ],
