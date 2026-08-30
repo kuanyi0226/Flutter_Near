@@ -18,6 +18,7 @@ import '../../limited_time_events/core/limited_time_event_manager.dart';
 import '../../services/crash_reporting_service.dart';
 import '../../services/init_content_cache_service.dart';
 import '../../services/interest_service.dart';
+import '../../services/firmament_service.dart';
 import '../../services/station_service.dart';
 import 'tutorial_page.dart';
 
@@ -93,6 +94,8 @@ class _InitPageState extends State<InitPage> {
       final remoteConfig = FirebaseRemoteConfig.instance;
       await remoteConfig.setDefaults(<String, Object>{
         'all_stations': '[]',
+        OfficialMarketService.remoteConfigKey:
+            OfficialMarketService.fallbackJson,
         LimitedTimeEventManager.remoteConfigKey:
             '{"schemaVersion":1,"events":[]}',
         InitContentVersions.remoteConfigKey:
@@ -136,6 +139,12 @@ class _InitPageState extends State<InitPage> {
       await _initializeBadgeInfo(
         remoteConfig: remoteConfig,
         contentVersion: versions.badgeInfo,
+        remoteDataAvailable: remoteDataAvailable,
+      );
+
+      await _initializeOfficialMarket(
+        remoteConfig: remoteConfig,
+        contentVersion: versions.officialMarket,
         remoteDataAvailable: remoteDataAvailable,
       );
 
@@ -489,6 +498,74 @@ class _InitPageState extends State<InitPage> {
       return true;
     } catch (error, stackTrace) {
       debugPrint('Invalid interest question bank: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return false;
+    }
+  }
+
+  Future<void> _initializeOfficialMarket({
+    required FirebaseRemoteConfig remoteConfig,
+    required String? contentVersion,
+    required bool remoteDataAvailable,
+  }) async {
+    OfficialMarketService.reset();
+
+    if (remoteDataAvailable && contentVersion != null) {
+      final matchingCache = await InitContentCacheService.readExact(
+        dataset: InitContentCacheService.officialMarketDataset,
+        version: contentVersion,
+      );
+      if (_tryInitializeOfficialMarket(matchingCache)) return;
+    } else if (!remoteDataAvailable) {
+      final lastSuccess = await InitContentCacheService.readLatest(
+        InitContentCacheService.officialMarketDataset,
+      );
+      if (_tryInitializeOfficialMarket(lastSuccess)) return;
+    }
+
+    try {
+      final remoteJson = remoteConfig
+          .getString(OfficialMarketService.remoteConfigKey)
+          .trim();
+      if (!_tryInitializeOfficialMarket(remoteJson)) {
+        throw const FormatException('official_market 內容不合法');
+      }
+      await InitContentCacheService.write(
+        dataset: InitContentCacheService.officialMarketDataset,
+        version: contentVersion,
+        payload: remoteJson,
+      );
+      return;
+    } catch (error, stackTrace) {
+      debugPrint('Official market remote data unavailable: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      final lastSuccess = await InitContentCacheService.readLatest(
+        InitContentCacheService.officialMarketDataset,
+      );
+      if (_tryInitializeOfficialMarket(lastSuccess)) return;
+
+      OfficialMarketService.initializeFromJson(
+        OfficialMarketService.fallbackJson,
+      );
+      unawaited(
+        CrashReportingService.recordCaughtError(
+          error,
+          stackTrace,
+          feature: 'official_market',
+          operation: 'initialize_without_cache',
+        ),
+      );
+    }
+  }
+
+  bool _tryInitializeOfficialMarket(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+    try {
+      OfficialMarketService.initializeFromJson(raw);
+      return true;
+    } catch (error, stackTrace) {
+      debugPrint('Invalid official market config: $error');
       debugPrintStack(stackTrace: stackTrace);
       return false;
     }

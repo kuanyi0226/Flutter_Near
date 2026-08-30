@@ -8,6 +8,22 @@ const db = admin.firestore();
 type Data = Record<string, unknown>;
 type Inventory = Record<string, unknown>;
 
+type OfficialMarketCurrency = "coin" | "old_world_gold";
+type OfficialMarketItem = {
+  itemId: string;
+  price: number;
+  currency: OfficialMarketCurrency;
+};
+
+const officialMarketRemoteConfigKey = "official_market";
+const officialMarketCacheMs = 15 * 60 * 1000;
+let officialMarketCache: {
+  expiresAt: number;
+  items: Map<string, OfficialMarketItem>;
+} | null = null;
+let officialMarketRequest: Promise<Map<string, OfficialMarketItem>> | null =
+  null;
+
 const protectedInventoryItemPattern =
   /^\[(material|item|avatar_memory|collectable)\][A-Za-z0-9_-]{1,180}$/;
 
@@ -82,6 +98,71 @@ function requireInventoryId(value: unknown, field = "itemId"): string {
     throw new HttpsError("invalid-argument", `${field} 格式不合法。`);
   }
   return itemId;
+}
+
+function parseOfficialMarket(raw: string): Map<string, OfficialMarketItem> {
+  const decoded: unknown = JSON.parse(raw);
+  const root = asObject(decoded);
+  if (!Array.isArray(root.items) || root.items.length === 0) {
+    throw new Error("official_market items is empty");
+  }
+
+  const items = new Map<string, OfficialMarketItem>();
+  for (const rawItem of root.items) {
+    const item = asObject(rawItem);
+    const itemId = requireInventoryId(item.itemId);
+    const price = requireInt(item.price, "price", 1, 100000000);
+    const currency = item.currency;
+    if (currency !== "coin" && currency !== "old_world_gold") {
+      throw new Error("official_market currency is invalid");
+    }
+    if (items.has(itemId)) {
+      throw new Error("official_market item id is duplicated");
+    }
+    items.set(itemId, {itemId, price, currency});
+  }
+  return items;
+}
+
+function remoteConfigDefaultString(value: unknown): string | null {
+  const parameter = asObject(value);
+  const defaultValue = asObject(parameter.defaultValue);
+  const raw = defaultValue.value;
+  return typeof raw === "string" && raw.trim() !== "" ? raw : null;
+}
+
+async function loadOfficialMarket(): Promise<Map<string, OfficialMarketItem>> {
+  const now = Date.now();
+  if (officialMarketCache && officialMarketCache.expiresAt > now) {
+    return officialMarketCache.items;
+  }
+  if (officialMarketRequest) return officialMarketRequest;
+
+  const request = (async () => {
+    const template = await admin.remoteConfig().getTemplate();
+    const parameter =
+      template.parameterGroups?.init_data?.parameters[
+        officialMarketRemoteConfigKey
+      ] ??
+      template.parameters[officialMarketRemoteConfigKey] ??
+      Object.values(template.parameterGroups ?? {})
+        .map((group) => group.parameters[officialMarketRemoteConfigKey])
+        .find((value) => value !== undefined);
+    const raw = remoteConfigDefaultString(parameter);
+    if (!raw) throw new Error("Remote Config official_market is empty");
+    const items = parseOfficialMarket(raw);
+    officialMarketCache = {
+      expiresAt: Date.now() + officialMarketCacheMs,
+      items,
+    };
+    return items;
+  })();
+  officialMarketRequest = request;
+  try {
+    return await request;
+  } finally {
+    if (officialMarketRequest === request) officialMarketRequest = null;
+  }
 }
 
 function countInInventory(inventory: Inventory, itemId: string): number {
@@ -2127,6 +2208,83 @@ function appendOldWorldGoldRecord(
   else transaction.set(ref, document);
 }
 
+async function buyOfficialMarketItem(uid: string, data: Data): Promise<Data> {
+  const itemId = requireInventoryId(data.itemId);
+  const amount = requireInt(data.amount, "amount", 1, 99);
+  const item = (await loadOfficialMarket()).get(itemId);
+  if (!item) {
+    throw new HttpsError("not-found", "官方商棧沒有這項商品。");
+  }
+
+  const totalCost = item.price * amount;
+  if (!Number.isSafeInteger(totalCost)) {
+    throw new HttpsError("invalid-argument", "購買金額不合法。");
+  }
+  const ref = userRef(uid);
+  const year = taipeiYear(new Date());
+  const recordRef = oldWorldGoldRecordRef(uid, year);
+
+  return db.runTransaction(async (transaction) => {
+    const snapshots = item.currency === "old_world_gold" ?
+      await transaction.getAll(ref, recordRef) :
+      [await transaction.get(ref)];
+    const snapshot = snapshots[0];
+    const user = userData(snapshot);
+    const inventory = asInventory(user.inventory);
+    incrementInventory(inventory, item.itemId, amount);
+
+    let nextCoin = safeInt(user.coin);
+    let nextGold = safeInt(user.old_world_gold);
+    if (item.currency === "old_world_gold") {
+      if (nextGold < totalCost) {
+        throw new HttpsError(
+          "failed-precondition",
+          `舊世金不足，需要 ${totalCost} 枚。`,
+        );
+      }
+      nextGold -= totalCost;
+      writeUserEconomy(transaction, ref, {
+        oldWorldGold: nextGold,
+        inventory,
+      });
+      appendOldWorldGoldRecord(
+        transaction,
+        snapshots[1],
+        recordRef,
+        {
+          uid,
+          year,
+          category: "official_market_purchase",
+          amount: totalCost,
+          metadata: {
+            item_id: item.itemId,
+            item_count: amount,
+            unit_price: item.price,
+          },
+        },
+      );
+    } else {
+      if (nextCoin < totalCost) {
+        throw new HttpsError(
+          "failed-precondition",
+          `站緣幣不足，需要 ${totalCost} 枚。`,
+        );
+      }
+      nextCoin -= totalCost;
+      writeUserEconomy(transaction, ref, {coin: nextCoin, inventory});
+    }
+
+    return {
+      coin: nextCoin,
+      old_world_gold: nextGold,
+      inventory,
+      item_id: item.itemId,
+      amount,
+      currency: item.currency,
+    };
+  });
+}
+
 type ValhallaBanner = {
   id: string;
   name: string;
@@ -2425,6 +2583,14 @@ async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
       let pool: string[];
       if (!banner.limited) {
         pool = banner.standardIds;
+      } else if (isPity) {
+        if (banner.featuredIds.length === 0) {
+          throw new HttpsError(
+            "failed-precondition",
+            "限定卡池沒有機率 UP 守護神。",
+          );
+        }
+        pool = banner.featuredIds;
       } else if (banner.featuredIds.length === 0) {
         pool = banner.standardIds;
       } else if (banner.standardIds.length === 0) {
@@ -2439,15 +2605,16 @@ async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
       }
       const guardianId = pool[randomInt(0, pool.length)];
       const summonItemId = `[item]guardian_summon_${guardianId}`;
+      const isFeatured = banner.featuredIds.includes(guardianId);
       incrementInventory(inventory, summonItemId, 1);
       results.push({
         type: "guardian_summon",
         guardian_id: guardianId,
         item_id: summonItemId,
         is_pity: isPity,
-        is_featured: banner.featuredIds.includes(guardianId),
+        is_featured: isFeatured,
       });
-      pityCounter = 0;
+      if (!banner.limited || isFeatured) pityCounter = 0;
     }
     writeUserEconomy(transaction, ref, {
       oldWorldGold: banner.limited ? nextGold : undefined,
@@ -2528,6 +2695,8 @@ export const executeEconomyTransaction = onCall(
         return startMarketSelling(uid, data);
       case "buy_market_item":
         return buyMarketItem(uid, data);
+      case "buy_official_market_item":
+        return buyOfficialMarketItem(uid, data);
       case "create_station_proposal":
         return createStationProposal(uid, data);
       case "create_guardian_blessing":

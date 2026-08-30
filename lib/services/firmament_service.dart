@@ -1,4 +1,6 @@
 // lib/services/firmament_service.dart
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
@@ -150,6 +152,120 @@ class ValhallaService {
       AppData.stationUser = user.copyWith(oldWorldGold: oldWorldGold);
     }
     return results;
+  }
+}
+
+enum OfficialMarketCurrency { coin, oldWorldGold }
+
+class OfficialMarketItem {
+  final String itemId;
+  final int price;
+  final OfficialMarketCurrency currency;
+
+  const OfficialMarketItem({
+    required this.itemId,
+    required this.price,
+    required this.currency,
+  });
+
+  factory OfficialMarketItem.fromJson(Map<String, dynamic> json) {
+    final itemId = json['itemId']?.toString().trim() ?? '';
+    final price = (json['price'] as num?)?.toInt() ?? 0;
+    final currencyName = json['currency']?.toString().trim() ?? '';
+    final currency = switch (currencyName) {
+      'coin' => OfficialMarketCurrency.coin,
+      'old_world_gold' => OfficialMarketCurrency.oldWorldGold,
+      _ => throw const FormatException('官方商棧商品幣別不合法'),
+    };
+
+    if (!RegExp(
+      r'^\[(material|item|avatar_memory|collectable)\][A-Za-z0-9_-]{1,180}$',
+    ).hasMatch(itemId)) {
+      throw const FormatException('官方商棧商品 id 不合法');
+    }
+    if (price < 1 || price > 100000000) {
+      throw const FormatException('官方商棧商品價格不合法');
+    }
+
+    return OfficialMarketItem(itemId: itemId, price: price, currency: currency);
+  }
+
+  String get currencyName => switch (currency) {
+    OfficialMarketCurrency.coin => 'coin',
+    OfficialMarketCurrency.oldWorldGold => 'old_world_gold',
+  };
+
+  String get currencyLabel => switch (currency) {
+    OfficialMarketCurrency.coin => '站緣幣',
+    OfficialMarketCurrency.oldWorldGold => '舊世金',
+  };
+}
+
+class OfficialMarketConfig {
+  final int schemaVersion;
+  final List<OfficialMarketItem> items;
+
+  const OfficialMarketConfig({
+    required this.schemaVersion,
+    required this.items,
+  });
+
+  factory OfficialMarketConfig.fromJson(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('official_market 必須是 JSON object');
+    }
+    final root = Map<String, dynamic>.from(decoded);
+    final rawItems = root['items'];
+    if (rawItems is! List || rawItems.isEmpty) {
+      throw const FormatException('official_market 必須包含商品');
+    }
+
+    final items = rawItems
+        .map(
+          (item) => item is Map
+              ? OfficialMarketItem.fromJson(Map<String, dynamic>.from(item))
+              : throw const FormatException('官方商棧商品格式不合法'),
+        )
+        .toList(growable: false);
+    if (items.map((item) => item.itemId).toSet().length != items.length) {
+      throw const FormatException('官方商棧商品 id 不可重複');
+    }
+
+    return OfficialMarketConfig(
+      schemaVersion: (root['schemaVersion'] as num?)?.toInt() ?? 1,
+      items: List<OfficialMarketItem>.unmodifiable(items),
+    );
+  }
+
+  Map<String, dynamic> toStallItems() => <String, dynamic>{
+    for (final item in items)
+      item.itemId: <String, dynamic>{
+        'price': item.price,
+        'currency': item.currencyName,
+        'infiniteStock': true,
+      },
+  };
+}
+
+class OfficialMarketService {
+  OfficialMarketService._();
+
+  static const String remoteConfigKey = 'official_market';
+  static const String stallName = '公營商棧';
+  static const String fallbackJson =
+      '{"schemaVersion":1,"items":[{"itemId":"[item]grand_piano","price":2000,"currency":"old_world_gold"}]}';
+
+  static OfficialMarketConfig? _config;
+
+  static OfficialMarketConfig? get config => _config;
+
+  static void initializeFromJson(String raw) {
+    _config = OfficialMarketConfig.fromJson(raw);
+  }
+
+  static void reset() {
+    _config = null;
   }
 }
 
@@ -396,5 +512,26 @@ class MarketService {
     if (user != null && coin != null) {
       AppData.stationUser = user.copyWith(coin: coin);
     }
+  }
+
+  /// 購買官方商棧商品；價格與幣別由後端可信設定重新驗證。
+  static Future<void> buyOfficialItem(String itemId, int buyAmount) async {
+    final uid = AppData.stationUser?.uid;
+    if (uid == null) {
+      throw Exception("未登入");
+    }
+    if (buyAmount <= 0 || buyAmount > 99) {
+      throw Exception("購買數量必須介於 1 到 99");
+    }
+
+    final response = await EconomyTransactionService.execute(
+      operation: 'buy_official_market_item',
+      payload: <String, dynamic>{'itemId': itemId, 'amount': buyAmount},
+    );
+    final user = AppData.stationUser;
+    if (user == null) return;
+    final coin = (response['coin'] as num?)?.toInt();
+    final oldWorldGold = (response['old_world_gold'] as num?)?.toInt();
+    AppData.stationUser = user.copyWith(coin: coin, oldWorldGold: oldWorldGold);
   }
 }

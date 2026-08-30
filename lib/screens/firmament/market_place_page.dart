@@ -186,7 +186,12 @@ class _MarketplacePageState extends State<MarketplacePage> {
         if (!mounted || !_scrollController.hasClients) return;
 
         final leadingPortalWidth = targetPage > 1 ? 142.0 : 0.0;
-        final stallStart = leadingPortalWidth + (localIndex * 164.0);
+        final officialStallWidth =
+            targetPage == 1 && OfficialMarketService.config != null
+            ? 164.0
+            : 0.0;
+        final stallStart =
+            leadingPortalWidth + officialStallWidth + (localIndex * 164.0);
         final centeredOffset =
             stallStart -
             ((_scrollController.position.viewportDimension - 164) / 2);
@@ -222,6 +227,8 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   String _effectiveStatus(Map<String, dynamic> data) {
     final String rawStatus = data['status'] as String? ?? 'empty';
+    if (data['isOfficial'] == true) return 'selling';
+
     final now = DateTime.now();
 
     if (rawStatus == 'preparing') {
@@ -459,8 +466,14 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
                 final bool hasPrevPage = _currentPage > 1;
                 final bool hasNextPage = _currentPage < 5;
+                final officialMarket = _currentPage == 1
+                    ? OfficialMarketService.config
+                    : null;
                 final int itemCount =
-                    10 + (hasPrevPage ? 1 : 0) + (hasNextPage ? 1 : 0);
+                    10 +
+                    (hasPrevPage ? 1 : 0) +
+                    (hasNextPage ? 1 : 0) +
+                    (officialMarket == null ? 0 : 1);
 
                 return ListView.builder(
                   controller: _scrollController,
@@ -473,11 +486,23 @@ class _MarketplacePageState extends State<MarketplacePage> {
                       return _buildPortal(isLeft: true);
                     }
 
+                    if (officialMarket != null && index == 0) {
+                      return _buildStallWidget('official', <String, dynamic>{
+                        'status': 'selling',
+                        'isOfficial': true,
+                        'stallName': OfficialMarketService.stallName,
+                        'items': officialMarket.toStallItems(),
+                      });
+                    }
+
                     if (hasNextPage && index == itemCount - 1) {
                       return _buildPortal(isLeft: false);
                     }
 
-                    final int stallIndex = hasPrevPage ? index - 1 : index;
+                    final int leadingCount =
+                        (hasPrevPage ? 1 : 0) +
+                        (officialMarket == null ? 0 : 1);
+                    final int stallIndex = index - leadingCount;
                     final int stallNum =
                         (_currentPage - 1) * 10 + (stallIndex + 1);
                     final String stallId = stallNum.toString().padLeft(2, '0');
@@ -674,7 +699,10 @@ class _MarketplacePageState extends State<MarketplacePage> {
                               ],
                             ),
                             child: Text(
-                              '第 $stallId 號攤',
+                              data['stallName']?.toString().trim().isNotEmpty ==
+                                      true
+                                  ? data['stallName'].toString().trim()
+                                  : '第 $stallId 號攤',
                               textAlign: TextAlign.center,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -881,6 +909,16 @@ class _MarketplacePageState extends State<MarketplacePage> {
   ) async {
     _dismissStallJumpKeyboard();
     final messenger = ScaffoldMessenger.of(context);
+
+    if (data['isOfficial'] == true) {
+      final config = OfficialMarketService.config;
+      if (config == null) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _PurchaseStallDialog.official(config: config),
+      );
+      return;
+    }
 
     if (status == 'empty') {
       try {
@@ -1738,11 +1776,13 @@ class _MarketMetric extends StatelessWidget {
   final String label;
   final String value;
   final bool showCoinIcon;
+  final IconData? currencyIcon;
 
   const _MarketMetric({
     required this.label,
     required this.value,
     this.showCoinIcon = false,
+    this.currencyIcon,
   });
 
   @override
@@ -1768,9 +1808,9 @@ class _MarketMetric extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          if (showCoinIcon) ...[
-            const Icon(
-              Icons.monetization_on_rounded,
+          if (showCoinIcon || currencyIcon != null) ...[
+            Icon(
+              currencyIcon ?? Icons.monetization_on_rounded,
               color: Colors.amber,
               size: 14,
             ),
@@ -2913,8 +2953,13 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
 
 class _PurchaseStallDialog extends StatefulWidget {
   final String stallId;
+  final OfficialMarketConfig? officialConfig;
 
-  const _PurchaseStallDialog({required this.stallId});
+  const _PurchaseStallDialog({required this.stallId}) : officialConfig = null;
+
+  const _PurchaseStallDialog.official({required OfficialMarketConfig config})
+    : officialConfig = config,
+      stallId = 'official';
 
   @override
   State<_PurchaseStallDialog> createState() => _PurchaseStallDialogState();
@@ -2938,6 +2983,7 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
   @override
   void initState() {
     super.initState();
+    if (widget.officialConfig != null) return;
     _initStream();
 
     // 🌟 新增：每秒檢查是否過期，過期直接踢出
@@ -3124,11 +3170,18 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     setState(() => _isSubmitting = true);
 
     try {
-      await MarketService.buyItem(
-        widget.stallId,
-        _selectedItemId!,
-        _purchaseQuantity,
-      );
+      if (widget.officialConfig != null) {
+        await MarketService.buyOfficialItem(
+          _selectedItemId!,
+          _purchaseQuantity,
+        );
+      } else {
+        await MarketService.buyItem(
+          widget.stallId,
+          _selectedItemId!,
+          _purchaseQuantity,
+        );
+      }
 
       if (!mounted) return;
 
@@ -3218,122 +3271,132 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
         child: SizedBox(
           width: double.maxFinite,
           height: usableHeight * 0.88,
-          child: StreamBuilder<DocumentSnapshot>(
-            stream: _stallStream,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting &&
-                  !snapshot.hasData) {
-                return const Center(
-                  child: CircularProgressIndicator(
-                    color: AppColors.primaryBlue,
-                    strokeWidth: 2,
+          child: widget.officialConfig != null
+              ? _buildSellingContent(
+                  title: OfficialMarketService.stallName,
+                  subtitle: '官方直營・永久營業',
+                  itemsMap: widget.officialConfig!.toStallItems(),
+                  isMyStall: false,
+                )
+              : StreamBuilder<DocumentSnapshot>(
+                  stream: _stallStream,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting &&
+                        !snapshot.hasData) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primaryBlue,
+                          strokeWidth: 2,
+                        ),
+                      );
+                    }
+
+                    if (!snapshot.hasData || !snapshot.data!.exists) {
+                      return _buildErrorState('STALL_NOT_FOUND');
+                    }
+
+                    final data = snapshot.data!.data() as Map<String, dynamic>;
+                    final status = data['status'] as String? ?? 'empty';
+                    final sellerId = data['sellerId'] as String?;
+                    final sellerName = data['sellerName'] as String? ?? '未知賣家';
+
+                    _expiresAt = (data['expiresAt'] as Timestamp?)?.toDate();
+
+                    if (status != 'selling' ||
+                        (_expiresAt != null &&
+                            !_expiresAt!.isAfter(DateTime.now()))) {
+                      return _buildErrorState('STALL_CLOSED_OR_SETTLING');
+                    }
+
+                    if (status != 'selling') {
+                      return _buildErrorState('STALL_CLOSED_OR_EXPIRED');
+                    }
+
+                    final rawItems = data['items'];
+                    if (rawItems is! Map || rawItems.isEmpty) {
+                      return _buildErrorState('NO_ITEMS_AVAILABLE');
+                    }
+
+                    final itemsMap = Map<String, dynamic>.from(rawItems);
+
+                    final currentUserId = AppData.stationUser?.uid;
+                    final isMyStall = sellerId == currentUserId;
+
+                    return _buildSellingContent(
+                      title: '第 ${widget.stallId} 號攤位',
+                      subtitle: '賣家：$sellerName',
+                      itemsMap: itemsMap,
+                      isMyStall: isMyStall,
+                    );
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSellingContent({
+    required String title,
+    required String subtitle,
+    required Map<String, dynamic> itemsMap,
+    required bool isMyStall,
+  }) {
+    unawaited(_ensureArtifactNames(itemsMap.keys));
+    return Column(
+      children: [
+        _DialogHeader(
+          icon: Icons.storefront_rounded,
+          title: title,
+          subtitle: subtitle,
+          onClose: () => Navigator.pop(context),
+          isBusy: _isSubmitting || _isCancelling,
+          trailingAction: isMyStall
+              ? TextButton.icon(
+                  onPressed: _isSubmitting || _isCancelling
+                      ? null
+                      : _cancelOwnStall,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.accentPink,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 38),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                );
-              }
-
-              if (!snapshot.hasData || !snapshot.data!.exists) {
-                return _buildErrorState('STALL_NOT_FOUND');
-              }
-
-              final data = snapshot.data!.data() as Map<String, dynamic>;
-              final status = data['status'] as String? ?? 'empty';
-              final sellerId = data['sellerId'] as String?;
-              final sellerName = data['sellerName'] as String? ?? '未知賣家';
-
-              _expiresAt = (data['expiresAt'] as Timestamp?)?.toDate();
-
-              if (status != 'selling' ||
-                  (_expiresAt != null &&
-                      !_expiresAt!.isAfter(DateTime.now()))) {
-                return _buildErrorState('STALL_CLOSED_OR_SETTLING');
-              }
-
-              if (status != 'selling') {
-                return _buildErrorState('STALL_CLOSED_OR_EXPIRED');
-              }
-
-              final rawItems = data['items'];
-              if (rawItems is! Map || rawItems.isEmpty) {
-                return _buildErrorState('NO_ITEMS_AVAILABLE');
-              }
-
-              final itemsMap = Map<String, dynamic>.from(rawItems);
-              unawaited(_ensureArtifactNames(itemsMap.keys));
-
-              final currentUserId = AppData.stationUser?.uid;
-              final isMyStall = sellerId == currentUserId;
+                  icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                  label: const Text(
+                    '取消擺攤',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                  ),
+                )
+              : null,
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final double checkoutMaxHeight = (constraints.maxHeight * 0.44)
+                  .clamp(152.0, 248.0)
+                  .toDouble();
 
               return Column(
                 children: [
-                  _DialogHeader(
-                    icon: Icons.storefront_rounded,
-                    title: '第 ${widget.stallId} 號攤位',
-                    subtitle: '賣家：$sellerName',
-                    onClose: () => Navigator.pop(context),
-                    isBusy: _isSubmitting || _isCancelling,
-                    trailingAction: isMyStall
-                        ? TextButton.icon(
-                            onPressed: _isSubmitting || _isCancelling
-                                ? null
-                                : _cancelOwnStall,
-                            style: TextButton.styleFrom(
-                              foregroundColor: AppColors.accentPink,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
-                              minimumSize: const Size(0, 38),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            icon: const Icon(
-                              Icons.stop_circle_outlined,
-                              size: 16,
-                            ),
-                            label: const Text(
-                              '取消擺攤',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final double checkoutMaxHeight =
-                            (constraints.maxHeight * 0.44)
-                                .clamp(152.0, 248.0)
-                                .toDouble();
-
-                        return Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-                              child: _SectionHeader(
-                                icon: Icons.shopping_bag_rounded,
-                                title: '商品陳列',
-                                trailing: '${itemsMap.length} 種',
-                              ),
-                            ),
-                            Expanded(child: _buildItemsList(itemsMap)),
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight: checkoutMaxHeight,
-                              ),
-                              child: _buildCheckoutPanel(itemsMap, isMyStall),
-                            ),
-                          ],
-                        );
-                      },
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                    child: _SectionHeader(
+                      icon: Icons.shopping_bag_rounded,
+                      title: '商品陳列',
+                      trailing: '${itemsMap.length} 種',
                     ),
+                  ),
+                  Expanded(child: _buildItemsList(itemsMap)),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: checkoutMaxHeight),
+                    child: _buildCheckoutPanel(itemsMap, isMyStall),
                   ),
                 ],
               );
             },
           ),
         ),
-      ),
+      ],
     );
   }
 
@@ -3387,8 +3450,12 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
         final itemId = entries[index].key;
         final itemData = entries[index].value as Map<String, dynamic>;
 
-        final stock = (itemData['stock'] as num?)?.toInt() ?? 0;
+        final bool infiniteStock = itemData['infiniteStock'] == true;
+        final stock = infiniteStock
+            ? 99
+            : (itemData['stock'] as num?)?.toInt() ?? 0;
         final price = (itemData['price'] as num?)?.toInt() ?? 0;
+        final currency = itemData['currency']?.toString() ?? 'coin';
 
         final itemDef = _marketDisplayDef(itemId, _artifactByInventoryKey);
         final bool isSelected = _selectedItemId == itemId;
@@ -3465,7 +3532,11 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                         ),
                         const SizedBox(height: 5),
                         Text(
-                          isOutOfStock ? '已售罄' : '庫存 $stock',
+                          isOutOfStock
+                              ? '已售罄'
+                              : infiniteStock
+                              ? '庫存 ∞'
+                              : '庫存 $stock',
                           style: TextStyle(
                             color: AppColors.bodyText.withOpacity(
                               isOutOfStock ? 0.42 : 0.72,
@@ -3513,15 +3584,17 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.monetization_on_rounded,
+                        Icon(
+                          currency == 'old_world_gold'
+                              ? Icons.toll_rounded
+                              : Icons.monetization_on_rounded,
                           color: Colors.amber,
                           size: 13,
                         ),
                         const SizedBox(width: 5),
                         Flexible(
                           child: Text(
-                            '$price',
+                            currency == 'old_world_gold' ? '$price' : '$price',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -3563,8 +3636,12 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
     final itemData = itemsMap[_selectedItemId] as Map<String, dynamic>?;
     if (itemData == null) return const SizedBox.shrink();
 
-    final stock = (itemData['stock'] as num?)?.toInt() ?? 0;
+    final bool infiniteStock = itemData['infiniteStock'] == true;
+    final stock = infiniteStock
+        ? 99
+        : (itemData['stock'] as num?)?.toInt() ?? 0;
     final unitPrice = (itemData['price'] as num?)?.toInt() ?? 0;
+    final currency = itemData['currency']?.toString() ?? 'coin';
 
     if (_purchaseQuantity > stock) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3597,7 +3674,7 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
             _SectionHeader(
               icon: Icons.receipt_long_rounded,
               title: itemDef.nameZh,
-              trailing: '庫存 $stock',
+              trailing: infiniteStock ? '庫存 ∞' : '庫存 $stock',
             ),
             const SizedBox(height: 10),
             _MarketStepper(
@@ -3615,7 +3692,10 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                   child: _MarketMetric(
                     label: '單價',
                     value: '$unitPrice',
-                    showCoinIcon: true,
+                    showCoinIcon: currency == 'coin',
+                    currencyIcon: currency == 'old_world_gold'
+                        ? Icons.toll_rounded
+                        : null,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -3623,7 +3703,10 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                   child: _MarketMetric(
                     label: '總花費',
                     value: '$totalCost',
-                    showCoinIcon: true,
+                    showCoinIcon: currency == 'coin',
+                    currencyIcon: currency == 'old_world_gold'
+                        ? Icons.toll_rounded
+                        : null,
                   ),
                 ),
               ],

@@ -15,6 +15,7 @@ class InitContentVersions {
   final String? limitedTimeEvents;
   final String? interestQuestions;
   final String? badgeInfo;
+  final String? officialMarket;
 
   const InitContentVersions({
     this.schemaVersion = 1,
@@ -22,6 +23,7 @@ class InitContentVersions {
     this.limitedTimeEvents,
     this.interestQuestions,
     this.badgeInfo,
+    this.officialMarket,
   });
 
   factory InitContentVersions.fromRemoteConfig(String raw) {
@@ -60,6 +62,12 @@ class InitContentVersions {
             root['badge_info'] ??
             root['badgeInfo'],
       ),
+      officialMarket: _readVersion(
+        datasets['official_market'] ??
+            datasets['officialMarket'] ??
+            root['official_market'] ??
+            root['officialMarket'],
+      ),
     );
   }
 
@@ -82,12 +90,14 @@ class InitContentCacheService {
   static const String limitedTimeEventsDataset = 'limited_time_events';
   static const String interestQuestionsDataset = 'interest_questions';
   static const String badgeInfoDataset = 'badge_info';
+  static const String officialMarketDataset = 'official_market';
   static const int _cacheSchemaVersion = 1;
   static const Set<String> _supportedDatasets = <String>{
     stationsDataset,
     limitedTimeEventsDataset,
     interestQuestionsDataset,
     badgeInfoDataset,
+    officialMarketDataset,
   };
 
   static Future<String?> readExact({
