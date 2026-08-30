@@ -32,6 +32,7 @@ export {
   respondToStationMatch,
   voteStationTopic,
 } from "./interest_matching_functions";
+export {triggerStationWeather} from "./weather_functions";
 
 // 初始化 Admin SDK
 if (!admin.apps.length) {

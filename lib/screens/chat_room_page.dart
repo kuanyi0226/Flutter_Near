@@ -19,6 +19,7 @@ import '../services/station/chatroom_service.dart';
 import '../services/station/radio_service.dart';
 import '../services/location_service.dart';
 import '../services/interest_service.dart';
+import '../services/weather_service.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 import '../services/station/mascot_service.dart';
@@ -85,6 +86,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   final Set<String> _cheeringFeastIds = <String>{};
 
   late ChatroomService _chatroomService;
+  late final WeatherService _weatherService;
   StreamSubscription<List<ChatMessage>>? _messageSubscription;
   List<ChatMessage> _cachedMessages = const <ChatMessage>[];
   bool _messagesLoading = true;
@@ -165,6 +167,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _chatroomService = ChatroomService(stationId: widget.station.id);
+    _weatherService = WeatherService();
     _radioService = RadioService();
     _chatInventoryFuture = _loadChatInventory();
     _loadStream();
@@ -209,8 +212,26 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
     if (!widget.isDimensionalConnection) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_initializeInterestPresence());
+        if (!mounted) return;
+        final stationEntryFuture = _initializeInterestPresence();
+        unawaited(stationEntryFuture);
+        unawaited(_triggerWeatherAfterStationTopic(stationEntryFuture));
       });
+    }
+  }
+
+  Future<void> _triggerWeatherAfterStationTopic(
+    Future<void> stationEntryFuture,
+  ) async {
+    // 人數與話題沿用原本的初始化 Future；天氣只等待它完成，不參與也不影響
+    // 既有進站流程。話題處理完成後再等 3 秒，避免光精靈訊息同時出現。
+    await stationEntryFuture;
+    await Future<void>.delayed(const Duration(seconds: 3));
+    if (!mounted || _routeExitInProgress) return;
+    try {
+      await _weatherService.triggerStationWeather(widget.station);
+    } catch (_) {
+      // 天氣情報是非必要進站功能；失敗時不影響聊天室、定位與配對流程。
     }
   }
 
