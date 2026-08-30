@@ -2577,6 +2577,7 @@ async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
           type: "item",
           item_id: "[item]charm",
           amount: 1,
+          timestamp: new Date().toISOString(),
         });
         continue;
       }
@@ -2613,6 +2614,7 @@ async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
         item_id: summonItemId,
         is_pity: isPity,
         is_featured: isFeatured,
+        timestamp: new Date().toISOString(),
       });
       if (!banner.limited || isFeatured) pityCounter = 0;
     }
@@ -2629,6 +2631,12 @@ async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
         metadata: {banner_id: banner.id, banner_name: banner.name, pulls},
       });
     }
+    const historyData = historySnapshot.data() ?? {};
+    const existingPullLogs = Array.isArray(historyData.pull_logs)
+      ? historyData.pull_logs
+      : Array.isArray(historyData.last_results)
+      ? historyData.last_results
+      : [];
     const history = {
       banner_id: banner.id,
       banner_name: banner.name,
@@ -2636,6 +2644,7 @@ async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
       total_pulls: admin.firestore.FieldValue.increment(pulls),
       last_pull_at: admin.firestore.FieldValue.serverTimestamp(),
       last_results: results,
+      pull_logs: [...existingPullLogs, ...results],
     };
     if (historySnapshot.exists) transaction.update(historyRef, history);
     else transaction.set(historyRef, {...history, total_pulls: pulls});

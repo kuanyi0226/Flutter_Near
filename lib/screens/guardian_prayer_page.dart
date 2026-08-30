@@ -207,7 +207,9 @@ class _GuardianPrayerPageState extends State<GuardianPrayerPage>
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    '${AppData.guardianPityPulls} 抽以內必定迎來守護神',
+                    banner.isLimited
+                        ? '${AppData.guardianPityPulls}抽以內必定迎來機率UP的守護神'
+                        : '${AppData.guardianPityPulls} 抽以內必定迎來守護神',
                     style: const TextStyle(color: Colors.white54, fontSize: 11),
                   ),
                 ),
@@ -223,6 +225,151 @@ class _GuardianPrayerPageState extends State<GuardianPrayerPage>
         );
       },
     );
+  }
+
+  Future<void> _showHistoryDialog() async {
+    if (_banners.isEmpty) return;
+
+    final uid = AppData.stationUser?.uid;
+    if (uid == null) return;
+
+    final banner = _activeBanner;
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('guardian')
+          .doc(banner.id)
+          .get();
+      if (!mounted) return;
+
+      final data = snapshot.data() ?? <String, dynamic>{};
+      final pityCounter = (data['pity_counter'] as num?)?.toInt() ?? 0;
+      final pityLimit = AppData.guardianPityPulls;
+      final remainingPity = (pityLimit - pityCounter).clamp(0, pityLimit);
+      final rawRecords = data['pull_logs'] as List? ??
+          data['last_results'] as List? ??
+          const <dynamic>[];
+      final records = rawRecords
+          .whereType<Map>()
+          .map((record) => Map<String, dynamic>.from(record))
+          .toList()
+          .reversed
+          .toList();
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF0F172A),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Colors.cyanAccent, width: 1),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.history, color: Colors.amber),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${banner.name}・歷史記錄',
+                  style: const TextStyle(color: Colors.amber, fontSize: 18),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: (MediaQuery.of(context).size.height * 0.55).clamp(
+              220.0,
+              460.0,
+            ),
+            child: Column(
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '尚有 $remainingPity 抽保底',
+                    style: const TextStyle(
+                      color: Colors.cyanAccent,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const Divider(color: Colors.white24),
+                Expanded(
+                  child: records.isEmpty
+                      ? const Center(
+                          child: Text(
+                            '目前沒有歷史記錄',
+                            style: TextStyle(color: Colors.white54),
+                          ),
+                        )
+                      : Column(
+                          children: [
+                            _HistoryTableHeader(
+                              timeWidth: 92,
+                              accentColor: Colors.amber,
+                            ),
+                            const SizedBox(height: 4),
+                            Expanded(
+                              child: ListView.separated(
+                                itemCount: records.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 4),
+                                itemBuilder: (context, index) {
+                                  final record = records[index];
+                                  final type = record['type']?.toString() ?? '';
+                                  final isGuardian = type == 'guardian_summon';
+                                  final itemId = record['item_id']?.toString() ?? '';
+                                  final name = isGuardian
+                                      ? GuardianDictionary.get(
+                                          record['guardian_id']?.toString() ?? '',
+                                        ).nameZh
+                                      : InventoryDictionary.get(itemId).nameZh;
+                                  final isPity = record['is_pity'] == true;
+
+                                  return _HistoryTableRow(
+                                    accentColor: Colors.amber,
+                                    isPity: isPity,
+                                    timeWidth: 92,
+                                    name: name,
+                                    timestamp: _formatHistoryTimestamp(
+                                      record['timestamp'],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('關閉'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnackBar('讀取歷史記錄失敗：$error');
+    }
+  }
+
+  String _formatHistoryTimestamp(dynamic raw) {
+    final date = raw is Timestamp
+        ? raw.toDate()
+        : DateTime.tryParse(raw?.toString() ?? '');
+    if (date == null) return '-';
+
+    final local = date.toLocal();
+    String twoDigits(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}/${twoDigits(local.month)}/${twoDigits(local.day)} '
+        '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
   }
 
   List<Widget> _buildGuardianRateRows(
@@ -615,6 +762,14 @@ class _GuardianPrayerPageState extends State<GuardianPrayerPage>
                         ),
                         tooltip: '詳細機率',
                       ),
+                      IconButton(
+                        onPressed: _showHistoryDialog,
+                        icon: const Icon(
+                          Icons.history,
+                          color: Colors.white70,
+                        ),
+                        tooltip: '歷史記錄',
+                      ),
                       _buildPullButton(
                         banner: activeBanner,
                         title: '祈願 1 次',
@@ -729,6 +884,115 @@ class _GuardianPrayerPageState extends State<GuardianPrayerPage>
         ),
       ),
     );
+  }
+}
+
+class _HistoryTableHeader extends StatelessWidget {
+  const _HistoryTableHeader({
+    required this.timeWidth,
+    required this.accentColor,
+  });
+
+  final double timeWidth;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: BoxDecoration(
+        color: accentColor.withOpacity(0.08),
+        border: Border.all(color: accentColor.withOpacity(0.28)),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Row(
+        children: [
+          const _HistoryTableCell(text: '名稱', flex: 2),
+          _HistoryTableCell(text: '時間', width: timeWidth, align: TextAlign.right),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryTableRow extends StatelessWidget {
+  const _HistoryTableRow({
+    required this.accentColor,
+    required this.isPity,
+    required this.timeWidth,
+    required this.name,
+    required this.timestamp,
+  });
+
+  final Color accentColor;
+  final bool isPity;
+  final double timeWidth;
+  final String name;
+  final String timestamp;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+      decoration: BoxDecoration(
+        color: isPity ? accentColor.withOpacity(0.08) : Colors.transparent,
+        border: Border.all(
+          color: isPity ? accentColor : Colors.white12,
+          width: isPity ? 1.4 : 0.6,
+        ),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Row(
+        children: [
+          _HistoryTableCell(text: name, flex: 2),
+          _HistoryTableCell(
+            text: timestamp,
+            width: timeWidth,
+            align: TextAlign.right,
+            fontSize: 10,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryTableCell extends StatelessWidget {
+  const _HistoryTableCell({
+    required this.text,
+    this.flex = 1,
+    this.width,
+    this.align = TextAlign.left,
+    this.fontSize = 12,
+  });
+
+  final String text;
+  final int flex;
+  final double? width;
+  final TextAlign align;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: align == TextAlign.right
+            ? Alignment.centerRight
+            : Alignment.centerLeft,
+        child: Text(
+          text,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(color: Colors.white70, fontSize: fontSize),
+        ),
+      ),
+    );
+
+    return width == null
+        ? Expanded(flex: flex, child: child)
+        : SizedBox(width: width, child: child);
   }
 }
 
