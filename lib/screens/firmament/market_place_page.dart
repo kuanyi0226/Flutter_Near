@@ -2252,11 +2252,23 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
+          content: Text(
+            _saleErrorMessage(e),
+            style: const TextStyle(
+              color: AppColors.titleText,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           backgroundColor: AppColors.cardBackground,
+          behavior: SnackBarBehavior.floating,
         ),
       );
     }
+  }
+
+  String _saleErrorMessage(Object error) {
+    final raw = error.toString().replaceFirst('Exception: ', '').trim();
+    return raw.isEmpty ? '上架失敗，請稍後再試。' : raw;
   }
 
   @override

@@ -1244,7 +1244,7 @@ function requireMarketListings(value: unknown): MarketListing[] {
 
 async function startMarketSelling(uid: string, data: Data): Promise<Data> {
   const stallId = requireId(data.stallId, "stallId", 100);
-  const listings = requireMarketListings(data.listingItems);
+  const listings = requireMarketListings(data.items ?? data.listingItems);
   const ref = userRef(uid);
   const stallRef = db.collection("marketplace").doc(stallId);
   const settlementId = randomUUID().replace(/-/g, "");
@@ -1303,7 +1303,12 @@ async function startMarketSelling(uid: string, data: Data): Promise<Data> {
 async function buyMarketItem(uid: string, data: Data): Promise<Data> {
   const stallId = requireId(data.stallId, "stallId", 100);
   const itemId = requireInventoryId(data.itemId);
-  const buyAmount = requireInt(data.buyAmount, "buyAmount", 1, 9999);
+  const buyAmount = requireInt(
+    data.amount ?? data.buyAmount,
+    "amount",
+    1,
+    9999,
+  );
   const ref = userRef(uid);
   const stallRef = db.collection("marketplace").doc(stallId);
   return db.runTransaction(async (transaction) => {
