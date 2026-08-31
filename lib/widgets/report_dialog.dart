@@ -1,6 +1,8 @@
 // lib/widgets/report_dialog.dart
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 import '../services/report_service.dart';
 
 class ReportDialog extends StatefulWidget {
@@ -28,7 +30,8 @@ class ReportDialog extends StatefulWidget {
     required String contentId,
     required String contentSummary,
   }) async {
-    return showDialog(
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final submitted = await showDialog<bool>(
       context: context,
       builder: (context) => ReportDialog(
         reportedUserId: reportedUserId,
@@ -38,6 +41,14 @@ class ReportDialog extends StatefulWidget {
         contentSummary: contentSummary,
       ),
     );
+    if (submitted == true && messenger != null && messenger.mounted) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('✅ 檢舉已送出，我們將盡快審核'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    }
   }
 
   @override
@@ -48,6 +59,7 @@ class _ReportDialogState extends State<ReportDialog> {
   String _selectedReason = '惡意攻擊與謾罵';
   final TextEditingController _detailsController = TextEditingController();
   bool _isSubmitting = false;
+  String? _submitError;
 
   final List<String> _reasons = [
     '惡意攻擊與謾罵',
@@ -57,6 +69,27 @@ class _ReportDialogState extends State<ReportDialog> {
     '其他',
   ];
 
+  String _errorMessage(Object error) {
+    if (error is FirebaseFunctionsException) {
+      final message = error.message?.trim();
+      if (message != null &&
+          message.isNotEmpty &&
+          const <String>{
+            'unauthenticated',
+            'invalid-argument',
+            'permission-denied',
+            'resource-exhausted',
+          }.contains(error.code)) {
+        return message;
+      }
+      return '檢舉送出失敗，請檢查網路後再試';
+    }
+    if (error is FirebaseException && error.code == 'permission-denied') {
+      return '目前無法送出檢舉，請稍後再試';
+    }
+    return '檢舉送出失敗，請檢查網路後再試';
+  }
+
   @override
   void dispose() {
     _detailsController.dispose();
@@ -64,7 +97,10 @@ class _ReportDialogState extends State<ReportDialog> {
   }
 
   Future<void> _submitReport() async {
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _submitError = null;
+    });
     try {
       await ReportService.submitReport(
         reportedUserId: widget.reportedUserId,
@@ -77,19 +113,13 @@ class _ReportDialogState extends State<ReportDialog> {
       );
 
       if (mounted) {
-        Navigator.pop(context); // 關閉檢舉框
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ 檢舉已送出，我們將盡快審核'),
-            backgroundColor: Colors.green,
-          ),
-        );
+        Navigator.pop(context, true); // 關閉檢舉框
       }
-    } catch (e) {
+    } catch (error, stackTrace) {
+      debugPrint('ReportDialog._submitReport failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('檢舉送出失敗，請稍後再試')));
+        setState(() => _submitError = _errorMessage(error));
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -153,6 +183,13 @@ class _ReportDialogState extends State<ReportDialog> {
                 ),
               ),
             ),
+            if (_submitError != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _submitError!,
+                style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+              ),
+            ],
           ],
         ),
       ),

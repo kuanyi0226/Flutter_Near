@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/material.dart';
 
+import '../../classes/station_user.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../services/auth_service.dart';
@@ -55,6 +56,13 @@ class _AuthenticatedInitGate extends StatefulWidget {
 class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
   Future<void>? _prepareFuture;
   bool _showTutorial = false;
+  Timer? _banExpiryTimer;
+
+  @override
+  void dispose() {
+    _banExpiryTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -138,6 +146,15 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
       }
     }
 
+    final stationUser = AppData.stationUser;
+    if (stationUser?.isBanActive() == true) {
+      _scheduleBanExpiry(stationUser?.banExpiresAt);
+      return;
+    }
+
+    _banExpiryTimer?.cancel();
+    _banExpiryTimer = null;
+
     if (!mounted) return;
 
     /*
@@ -161,6 +178,23 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
      * 完成後 FutureBuilder 才會改為建立 InitPage。
      */
     await WidgetsBinding.instance.endOfFrame;
+  }
+
+  void _scheduleBanExpiry(DateTime? expiresAt) {
+    _banExpiryTimer?.cancel();
+    _banExpiryTimer = null;
+
+    if (expiresAt == null) return;
+
+    final delay = expiresAt.difference(DateTime.now());
+    if (delay <= Duration.zero) return;
+
+    _banExpiryTimer = Timer(delay, () {
+      if (!mounted) return;
+      setState(() {
+        _prepareFuture = _prepareInitPage();
+      });
+    });
   }
 
   bool _isNetworkFailure(Object error) {
@@ -214,12 +248,115 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
           return _AuthLoadError(onRetry: _retry);
         }
 
+        final stationUser = AppData.stationUser;
+        if (stationUser?.isBanActive() == true) {
+          return _BannedAccountPage(user: stationUser!);
+        }
+
         /*
          * 到這裡時 init_background.webp 已經完成解碼。
          * InitPage 第一幀會直接顯示背景，不會露出後方 HomePage。
          */
         return InitPage(showTutorial: _showTutorial);
       },
+    );
+  }
+}
+
+class _BannedAccountPage extends StatelessWidget {
+  final StationUser user;
+
+  const _BannedAccountPage({required this.user});
+
+  String _formatDateTime(BuildContext context, DateTime? value) {
+    if (value == null) return '未設定（永久封鎖）';
+
+    final local = value.toLocal();
+    final localizations = MaterialLocalizations.of(context);
+    final date = localizations.formatFullDate(local);
+    final time = localizations.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: true,
+    );
+    return '$date $time';
+  }
+
+  Widget _detailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(color: AppColors.textBody, fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: const TextStyle(
+              color: AppColors.textTitle,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reason = user.banReason?.trim();
+
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: AppColors.backgroundDark,
+        body: Stack(
+          children: [
+            const Positioned.fill(
+              child: ColoredBox(color: AppColors.backgroundDark),
+            ),
+            const ModalBarrier(dismissible: false, color: Colors.black54),
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: AlertDialog(
+                  title: const Row(
+                    children: [
+                      Icon(Icons.block_rounded, color: Colors.redAccent),
+                      SizedBox(width: 10),
+                      Expanded(child: Text('帳號已被封鎖')),
+                    ],
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('你的帳號目前無法使用 Near。'),
+                      _detailRow(
+                        '封鎖原因',
+                        reason == null || reason.isEmpty ? '未提供' : reason,
+                      ),
+                      _detailRow(
+                        '封鎖時間',
+                        user.bannedAt == null
+                            ? '未提供'
+                            : _formatDateTime(context, user.bannedAt),
+                      ),
+                      _detailRow(
+                        '解除日期時間',
+                        _formatDateTime(context, user.banExpiresAt),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

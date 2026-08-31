@@ -2009,6 +2009,15 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
+  bool _canReportMessage(ChatMessage message, bool isMe) {
+    final isLightSpiritMessage =
+        message.senderId == 'system_mascot' || message.isWeather;
+    return !isMe &&
+        !isLightSpiritMessage &&
+        !message.isFeast &&
+        !message.isGuardianBlessing;
+  }
+
   // 長按訊息時跳出的小工具清單
   void _showMessageMenu(ChatMessage message, bool isMe) {
     showModalBottomSheet(
@@ -2047,7 +2056,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               ),
 
               // 功能 2：檢舉訊息 (只能檢舉別人的)
-              if (!isMe)
+              if (_canReportMessage(message, isMe))
                 ListTile(
                   leading: const Icon(
                     Icons.report_rounded,

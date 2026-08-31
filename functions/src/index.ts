@@ -33,6 +33,7 @@ export {
   voteStationTopic,
 } from "./interest_matching_functions";
 export {triggerStationWeather} from "./weather_functions";
+export {submitUserReport} from "./report_functions";
 
 // 初始化 Admin SDK
 if (!admin.apps.length) {
@@ -799,53 +800,7 @@ export const advanceCafeTopic = onCall(async (request) => {
 });
 
 // ============================================================================
-// 功能一：檢舉達標自動封鎖 (防禦惡意玩家)
-// ============================================================================
-export const checkAutoBanThreshold = onDocumentCreated("reports/{reportId}", async (event) => {
-  const snap = event.data;
-  if (!snap) return;
-
-  const newReport = snap.data();
-  const reportedUserId = newReport.reportedUserId;
-  
-  if (!reportedUserId) return;
-
-  try {
-    const now = new Date();
-    // 抓取過去 24 小時的時間點
-    const oneDayAgo = new Date(now.getTime() - (24 * 60 * 60 * 1000));
-
-    const reportsSnapshot = await db.collection("reports")
-      .where("reportedUserId", "==", reportedUserId)
-      .where("timestamp", ">=", oneDayAgo)
-      .get();
-
-    const uniqueReporters = new Set<string>();
-    
-    reportsSnapshot.docs.forEach((doc) => {
-      const data = doc.data();
-      if (data.reporterId) {
-        uniqueReporters.add(data.reporterId);
-      }
-    });
-
-    const threshold = 3;
-    if (uniqueReporters.size >= threshold) {
-      await db.collection("users").doc(reportedUserId).update({
-        isBanned: true,
-        bannedAt: admin.firestore.FieldValue.serverTimestamp(),
-        banReason: `系統自動封鎖：24小時內遭 ${uniqueReporters.size} 名不同使用者檢舉`,
-      });
-      console.log(`[Auto-Ban] 用戶 ${reportedUserId} 已被自動封鎖。`);
-    }
-
-  } catch (error) {
-    console.error("執行自動封鎖檢查時發生錯誤:", error);
-  }
-});
-
-// ============================================================================
-// 功能二：防洗版攻擊監控 (30 分鐘內超過 180 則訊息)
+// 防洗版攻擊監控 (30 分鐘內超過 180 則訊息)
 // ============================================================================
 export const checkSpamBehavior = onDocumentCreated("stations/{stationId}/messages/{messageId}", async (event) => {
   const snap = event.data;

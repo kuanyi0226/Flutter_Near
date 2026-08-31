@@ -1,13 +1,12 @@
 // lib/services/report_service.dart
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import '../materials/app_data.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+
+import 'crash_reporting_service.dart';
 
 class ReportService {
-  static final FirebaseFirestore _db = FirebaseFirestore.instance;
-
-  // 建議將檢舉資料統一放在根目錄的 'reports' 集合，方便後台管理員一次拉取所有站點的檢舉
-  static CollectionReference get _reportsCol => _db.collection('reports');
+  static final FirebaseFunctions _functions = FirebaseFunctions.instance;
 
   /// 提交一筆檢舉
   ///
@@ -27,21 +26,28 @@ class ReportService {
     required String reportReason,
     String reportDetails = '',
   }) async {
-    final currentUser = AppData.stationUser;
-    if (currentUser == null) throw Exception('使用者未登入');
+    final authenticatedUser = FirebaseAuth.instance.currentUser;
+    if (authenticatedUser == null) {
+      throw Exception('使用者未登入');
+    }
 
-    await _reportsCol.add({
-      'reporterId': currentUser.uid, // 檢舉人
-      'reportedUserId': reportedUserId, // 被檢舉人
-      'stationId': stationId, // 發生站點
-      'contentType': contentType, // 內容類型
-      'contentId': contentId, // 內容ID
-      'contentSummary': contentSummary, // 證據快照 (Snapshot)
-      'reportReason': reportReason, // 檢舉分類
-      'reportDetails': reportDetails, // 詳細說明
-      'status':
-          'pending', // 處理狀態: pending (待處理), resolved (已解決), dismissed (駁回)
-      'timestamp': FieldValue.serverTimestamp(), // 檢舉時間
-    });
+    await CrashReportingService.runBoundary<void>(
+      feature: 'report',
+      operation: 'submit',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () async {
+        await _functions
+            .httpsCallable('submitUserReport')
+            .call<Map<String, dynamic>>(<String, dynamic>{
+              'reportedUserId': reportedUserId,
+              'stationId': stationId,
+              'contentType': contentType,
+              'contentId': contentId,
+              'contentSummary': contentSummary,
+              'reportReason': reportReason,
+              'reportDetails': reportDetails,
+            });
+      },
+    );
   }
 }
