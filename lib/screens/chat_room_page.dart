@@ -584,98 +584,119 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final sharedCategories = _matchCategoryLabels(result.sharedCategoryIds);
     final commonTopics = _matchTopicPreviewLabels(result);
     bool? accepted;
+    Timer? matchExpiryTimer;
+    BuildContext? matchDialogContext;
     try {
       accepted = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          backgroundColor: AppColors.cardBackground,
-          title: const Text(
-            '遇見了頻率相近的人',
-            style: TextStyle(color: AppColors.titleText),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '雙方都同意交換呼號後，才會顯示對方資料。',
-                  style: TextStyle(color: AppColors.bodyText),
-                ),
-                if (sharedCategories.isNotEmpty) ...[
-                  const SizedBox(height: 14),
+        builder: (dialogContext) {
+          matchDialogContext = dialogContext;
+          final expiresAt = result.expiresAt;
+          if (expiresAt != null && matchExpiryTimer == null) {
+            final remaining = expiresAt.difference(DateTime.now());
+            matchExpiryTimer = Timer(
+              remaining > Duration.zero ? remaining : Duration.zero,
+              () {
+                final activeDialogContext = matchDialogContext;
+                if (!_matchDialogVisible ||
+                    activeDialogContext == null ||
+                    !activeDialogContext.mounted) {
+                  return;
+                }
+                Navigator.of(activeDialogContext).pop();
+              },
+            );
+          }
+          return AlertDialog(
+            backgroundColor: AppColors.cardBackground,
+            title: const Text(
+              '遇見了頻率相近的人',
+              style: TextStyle(color: AppColors.titleText),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   const Text(
-                    '共同興趣',
-                    style: TextStyle(
-                      color: AppColors.titleText,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    '雙方都同意交換呼號後，才會顯示對方資料。',
+                    style: TextStyle(color: AppColors.bodyText),
                   ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: sharedCategories
-                        .map(
-                          (label) => Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.backgroundDark,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: AppColors.primaryBlue.withOpacity(.55),
-                              ),
-                            ),
-                            child: Text(
-                              label,
-                              style: const TextStyle(
-                                color: AppColors.bodyText,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        )
-                        .toList(growable: false),
-                  ),
-                ],
-                if (commonTopics.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  const Text(
-                    '對方回答過的話題',
-                    style: TextStyle(
-                      color: AppColors.titleText,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  ...commonTopics.map(
-                    (prompt) => Padding(
-                      padding: const EdgeInsets.only(bottom: 5),
-                      child: Text(
-                        '・$prompt',
-                        style: const TextStyle(color: AppColors.bodyText),
+                  if (sharedCategories.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    const Text(
+                      '共同興趣',
+                      style: TextStyle(
+                        color: AppColors.titleText,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: sharedCategories
+                          .map(
+                            (label) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.backgroundDark,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: AppColors.primaryBlue.withOpacity(.55),
+                                ),
+                              ),
+                              child: Text(
+                                label,
+                                style: const TextStyle(
+                                  color: AppColors.bodyText,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ],
+                  if (commonTopics.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    const Text(
+                      '對方回答過的話題',
+                      style: TextStyle(
+                        color: AppColors.titleText,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...commonTopics.map(
+                      (prompt) => Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: Text(
+                          '・$prompt',
+                          style: const TextStyle(color: AppColors.bodyText),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('先不用'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('同意交換'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('先不用'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('同意交換'),
+              ),
+            ],
+          );
+        },
       );
       if (!mounted || accepted == null) return;
       // showDialog 已經在這裡關閉；後續回應結果不可再 pop root route，
@@ -688,6 +709,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           accept: accepted,
         );
         if (mounted && !_routeExitInProgress) {
+          if (accepted && response.status == 'pending') {
+            _chatMessengerKey.currentState?.showSnackBar(
+              const SnackBar(content: Text('等待對方回應')),
+            );
+          }
           await _handleMatchResult(response);
         }
       } catch (_) {
@@ -699,6 +725,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         }
       }
     } finally {
+      matchExpiryTimer?.cancel();
       _matchDialogVisible = false;
       final queued = _queuedMatchResult;
       _queuedMatchResult = null;
@@ -2121,7 +2148,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final presenceLabel = activeCount == null
         ? (_presenceLoadFailed ? '目前人數暫時無法取得' : '目前人數讀取中')
         : isFreshRaining
-        ? '目前有$activeCount人在此躲雨'
+        ? '目前有 $activeCount 人在此躲雨'
         : '目前 $activeCount 人';
 
     return ScaffoldMessenger(
