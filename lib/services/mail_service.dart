@@ -149,17 +149,12 @@ class MailService {
     String userName,
     String callSign,
   ) async {
-    final snap = await _db
-        .collection('users')
-        .where('userName', isEqualTo: userName)
-        .where('callSign', isEqualTo: callSign)
-        .limit(1)
-        .get();
-
-    if (snap.docs.isNotEmpty) {
-      return snap.docs.first.id;
-    }
-    return null;
+    final response = await _callMailFunction<Map<String, dynamic>>(
+      'verifyPrivateMailRecipient',
+      {'userName': userName, 'callSign': callSign},
+    );
+    final uid = response.data['uid'];
+    return uid is String && uid.isNotEmpty ? uid : null;
   }
 
   /// 通訊局開啟時一次讀取兩種信封庫存，不建立額外 listener。
