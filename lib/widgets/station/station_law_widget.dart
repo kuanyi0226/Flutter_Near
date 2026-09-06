@@ -70,6 +70,7 @@ class _StationLawWidgetState extends State<StationLawWidget> {
       return;
     }
 
+    final messenger = ScaffoldMessenger.of(context);
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -83,6 +84,7 @@ class _StationLawWidgetState extends State<StationLawWidget> {
         darkBg: _darkBg,
         isRepeal: isRepeal,
         targetLaw: targetLaw,
+        messenger: messenger,
       ),
     );
   }
@@ -1047,6 +1049,7 @@ class _ProposalDialog extends StatefulWidget {
   final Color darkBg;
   final bool isRepeal;
   final Map<String, dynamic>? targetLaw;
+  final ScaffoldMessengerState messenger;
 
   const _ProposalDialog({
     required this.service,
@@ -1056,6 +1059,7 @@ class _ProposalDialog extends StatefulWidget {
     required this.darkBg,
     required this.isRepeal,
     required this.targetLaw,
+    required this.messenger,
   });
 
   @override
@@ -1136,9 +1140,7 @@ class _ProposalDialogState extends State<_ProposalDialog> {
       setState(() => _processedPreviewBytes = processed);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('$error')));
+      widget.messenger.showSnackBar(SnackBar(content: Text('$error')));
     } finally {
       if (mounted) {
         setState(() => _isProcessingImage = false);
@@ -1155,14 +1157,14 @@ class _ProposalDialogState extends State<_ProposalDialog> {
 
     if (_selectedType == StationProposalType.stampAmendment &&
         _originalImageBytes == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('請先選擇紀念章圖片。')));
+      widget.messenger.showSnackBar(
+        const SnackBar(content: Text('請先選擇紀念章圖片。')),
+      );
       return;
     }
 
     setState(() => _isSubmitting = true);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = widget.messenger;
 
     try {
       final user = AppData.stationUser!;

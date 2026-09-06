@@ -14,11 +14,13 @@ class CollectableInfoWidget extends StatefulWidget {
   final String collectableId;
   final RadioService radioService;
   final CraftedArtifact? fallbackArtifact;
+  final ScaffoldMessengerState? messenger;
 
   const CollectableInfoWidget({
     super.key,
     required this.collectableId,
     required this.radioService,
+    this.messenger,
     this.fallbackArtifact,
   });
 
@@ -33,6 +35,9 @@ class _CollectableInfoWidgetState extends State<CollectableInfoWidget> {
   bool _isPreparingPreview = false;
   bool _bgmPausedForPreview = false;
   String? _error;
+
+  ScaffoldMessengerState get _messenger =>
+      widget.messenger ?? ScaffoldMessenger.of(context);
 
   @override
   void initState() {
@@ -133,7 +138,7 @@ class _CollectableInfoWidgetState extends State<CollectableInfoWidget> {
         _isPreparingPreview = false;
         _isPlaying = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
+      _messenger.showSnackBar(
         SnackBar(
           content: Text('試聽失敗：$error'),
           backgroundColor: AppColors.cardBackground,
@@ -204,11 +209,13 @@ Future<void> showCollectableInfoDialog({
   required RadioService radioService,
   CraftedArtifact? fallbackArtifact,
 }) async {
+  final messenger = ScaffoldMessenger.of(context);
   await showDialog<void>(
     context: context,
     builder: (_) => CollectableInfoWidget(
       collectableId: collectableId,
       radioService: radioService,
+      messenger: messenger,
       fallbackArtifact: fallbackArtifact,
     ),
   );

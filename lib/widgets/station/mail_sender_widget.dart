@@ -170,6 +170,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
 
   Future<void> _showCurrentStationStamp() async {
     final dialogContext = context;
+    final messenger = ScaffoldMessenger.of(context);
 
     showDialog<void>(
       context: dialogContext,
@@ -178,6 +179,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
         database: _db,
         urlCache: _stampUrlCache,
         maximumCollectedStamps: _maximumCollectedStamps,
+        messenger: messenger,
       ),
     );
   }
@@ -932,12 +934,14 @@ class _CurrentStationStampDialog extends StatefulWidget {
   final FirebaseFirestore database;
   final Map<String, Future<String>> urlCache;
   final int maximumCollectedStamps;
+  final ScaffoldMessengerState messenger;
 
   const _CurrentStationStampDialog({
     required this.stationId,
     required this.database,
     required this.urlCache,
     required this.maximumCollectedStamps,
+    required this.messenger,
   });
 
   @override
@@ -1177,7 +1181,7 @@ class _CurrentStationStampDialogState
 
   void _showMessage(String message, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
+    widget.messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(

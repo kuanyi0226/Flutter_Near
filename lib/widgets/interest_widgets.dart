@@ -492,8 +492,9 @@ class _StationTopicBannerState extends State<StationTopicBanner> {
 
 class ResonanceCard extends StatefulWidget {
   final Map<String, dynamic> data;
+  final ScaffoldMessengerState? messenger;
 
-  const ResonanceCard({super.key, required this.data});
+  const ResonanceCard({super.key, required this.data, this.messenger});
 
   @override
   State<ResonanceCard> createState() => _ResonanceCardState();
@@ -504,6 +505,9 @@ class _ResonanceCardState extends State<ResonanceCard> {
   bool _saving = false;
   bool _downloaded = false;
   bool _hideCopyButton = false;
+
+  ScaffoldMessengerState get _messenger =>
+      widget.messenger ?? ScaffoldMessenger.of(context);
 
   Future<void> _saveImage() async {
     if (_saving) return;
@@ -533,15 +537,13 @@ class _ResonanceCardState extends State<ResonanceCard> {
       if (mounted) {
         setState(() => _downloaded = true);
 
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('共鳴卡片已保存到相簿')));
+        _messenger.showSnackBar(const SnackBar(content: Text('共鳴卡片已保存到相簿')));
       }
     } on GalException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('無法保存卡片：${error.type}')));
+        _messenger.showSnackBar(
+          SnackBar(content: Text('無法保存卡片：${error.type}')),
+        );
       }
     } finally {
       if (mounted) {
@@ -749,9 +751,7 @@ class _ResonanceCardState extends State<ResonanceCard> {
 
                                             if (!mounted) return;
 
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
+                                            _messenger.showSnackBar(
                                               const SnackBar(
                                                 content: Text('已複製對方暱稱與呼號'),
                                                 duration: Duration(seconds: 1),

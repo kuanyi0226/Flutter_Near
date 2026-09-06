@@ -737,6 +737,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   void _showResonanceCard(Map<String, dynamic> cardData) {
     if (cardData.isEmpty || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -745,7 +746,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: ResonanceCard(data: cardData),
+        child: ResonanceCard(data: cardData, messenger: messenger),
       ),
     );
   }
@@ -2047,6 +2048,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   // 長按訊息時跳出的小工具清單
   void _showMessageMenu(ChatMessage message, bool isMe) {
+    final messenger = ScaffoldMessenger.of(context);
+    final chatRoomContext = context;
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.cardBackground, // 💡 改用深色卡片背景
@@ -2073,7 +2076,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 onTap: () {
                   Clipboard.setData(ClipboardData(text: message.text));
                   Navigator.pop(context); // 關閉面板
-                  ScaffoldMessenger.of(context).showSnackBar(
+                  messenger.showSnackBar(
                     const SnackBar(
                       content: Text('訊息已複製'),
                       backgroundColor: AppColors.primaryBlue,
@@ -2099,7 +2102,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                     Navigator.pop(context); // 先關閉面板
                     // 呼叫原有的檢舉視窗
                     ReportDialog.show(
-                      context: context,
+                      context: chatRoomContext,
                       reportedUserId: message.senderId,
                       stationId: widget.station.id,
                       contentType: 'chat_message',
