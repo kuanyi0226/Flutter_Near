@@ -81,6 +81,7 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
     int maxQty = (currentEnergy ~/ GatheringService.energyPerUnit).clamp(0, 20);
     int selectedQty = maxQty > 0 ? 1 : 0;
     bool isDeploying = false;
+    final messenger = ScaffoldMessenger.of(context);
 
     showDialog(
       context: context,
@@ -257,6 +258,7 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
                             onPressed: isDeploying
                                 ? null
                                 : () async {
+                                    final navigator = Navigator.of(ctx);
                                     setDialogState(() => isDeploying = true);
                                     try {
                                       await GatheringService.startGathering(
@@ -265,10 +267,8 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
                                         quantity: selectedQty,
                                       );
                                       if (mounted) {
-                                        Navigator.pop(ctx);
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
+                                        navigator.pop();
+                                        messenger.showSnackBar(
                                           const SnackBar(
                                             content: Text(
                                               '採集器放置成功！',
@@ -284,9 +284,7 @@ class _GatheringFieldWidgetState extends State<GatheringFieldWidget> {
                                         setDialogState(
                                           () => isDeploying = false,
                                         );
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
+                                        messenger.showSnackBar(
                                           SnackBar(
                                             content: Text(
                                               e.toString().replaceAll(

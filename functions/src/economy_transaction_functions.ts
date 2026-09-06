@@ -942,10 +942,19 @@ async function startGathering(uid: string, data: Data): Promise<Data> {
     const gathering = gatheringSnapshot.data() ?? {};
     const slots = asObject(gathering.slots);
     const rawSlot = asObject(slots[slotIndex.toString()]);
-    if (
-      Object.keys(rawSlot).length > 0 &&
-      rawSlot.state !== "empty"
-    ) {
+    // 採收或過期後槽位欄位仍會保留，不能用欄位是否存在判斷占用。
+    const slotStartTime = timestampToDate(rawSlot.startTime);
+    const slotQuantity = safeInt(rawSlot.qty);
+    const slotExpireTime = slotStartTime === null ? null : new Date(
+      slotStartTime.getTime() +
+      (slotQuantity * 2 + 24) * 60 * 60 * 1000,
+    );
+    const slotIsInUse =
+      rawSlot.state !== "empty" &&
+      slotStartTime !== null &&
+      slotExpireTime !== null &&
+      new Date() <= slotExpireTime;
+    if (slotIsInUse) {
       throw new HttpsError("failed-precondition", "這個採集槽目前正在使用。");
     }
     const coin = Math.max(0, safeInt(current.coin));
