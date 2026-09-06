@@ -13,7 +13,7 @@ import '../../materials/inventory_dictionary.dart';
 import '../../materials/collectable_catalog.dart';
 import '../../classes/artifact.dart';
 import '../../services/mail_service.dart';
-import '../../services/mail_notification_service.dart';
+import '../../services/notification_service.dart';
 import '../../services/local_database_service.dart';
 import '../../services/badge_service.dart';
 import '../../services/init_content_cache_service.dart';
@@ -190,7 +190,7 @@ class _MailboxPageState extends State<MailboxPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(MailNotificationService.pauseUnreadWatcherForMailbox());
+    unawaited(NotificationService.pauseUnreadWatcherForMailbox());
     unawaited(_loadBadgeInfo());
   }
 
@@ -210,7 +210,7 @@ class _MailboxPageState extends State<MailboxPage> {
   @override
   void dispose() {
     _officialActivationTimer?.cancel();
-    unawaited(MailNotificationService.resumeUnreadWatcherAfterMailbox());
+    unawaited(NotificationService.resumeUnreadWatcherAfterMailbox());
     super.dispose();
   }
 
@@ -479,7 +479,7 @@ class _MailboxPageState extends State<MailboxPage> {
                   // 直接使用本頁既有的兩個 Firestore streams 計算結果，
                   // 只同步到記憶體快取，不增加任何 Firestore read。
                   WidgetsBinding.instance.addPostFrameCallback((_) {
-                    MailNotificationService.setUnreadStatusFromMailbox(
+                    NotificationService.setUnreadStatusFromMailbox(
                       uid: uid,
                       hasUnread: hasUnread,
                     );

@@ -8,7 +8,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:near/classes/station_user.dart';
 import '../materials/app_data.dart';
 import 'crash_reporting_service.dart';
-import 'mail_notification_service.dart';
+import 'notification_service.dart';
 import 'transaction_service.dart';
 import 'dart:math' as math;
 
@@ -293,7 +293,7 @@ class AuthService {
 
     final uid = _auth.currentUser?.uid;
     if (uid != null) {
-      await MailNotificationService.unregisterForUser(uid);
+      await NotificationService.unregisterForUser(uid);
     }
     AppData.stationUser = null;
     await GoogleSignIn().signOut();
@@ -315,7 +315,7 @@ class AuthService {
 
     await _reauthenticateForAccountDeletion(firebaseUser, password: password);
 
-    await MailNotificationService.unregisterForUser(firebaseUser.uid);
+    await NotificationService.unregisterForUser(firebaseUser.uid);
 
     final callable = FirebaseFunctions.instance.httpsCallable(
       'deleteCurrentAccount',
@@ -502,7 +502,7 @@ class AuthService {
             .whereType<String>(),
         if (userData['fcmToken'] is String) userData['fcmToken'] as String,
       };
-      await MailNotificationService.registerForUser(
+      await NotificationService.registerForUser(
         uid: uid,
         mailNotificationsEnabled: settings['mailNotification'] == true,
         knownTokens: knownTokens,

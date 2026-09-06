@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../services/interest_service.dart';
-import '../../services/mail_notification_service.dart';
+import '../../services/notification_service.dart';
 import '../../widgets/interest_widgets.dart';
 
 class OtherSettingsPage extends StatefulWidget {
@@ -252,7 +252,7 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
 
     try {
       final notificationReady =
-          await MailNotificationService.setMailNotificationsEnabled(
+          await NotificationService.setMailNotificationsEnabled(
             uid: user.uid,
             enabled: _mailNotifEnabled,
           );
@@ -276,7 +276,7 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
       _updateLocalSettingsImmediately();
 
       unawaited(
-        MailNotificationService.setMailNotificationsEnabled(
+        NotificationService.setMailNotificationsEnabled(
           uid: user.uid,
           enabled: _persistedSettings['mailNotification'] == true,
         ),

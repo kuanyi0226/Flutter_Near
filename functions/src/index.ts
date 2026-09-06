@@ -42,6 +42,7 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 
 const mailNotificationChannelId = "near_mail";
+const systemNotificationChannelId = "near_system";
 
 type OfficialMailReward = {
   coin: number;
@@ -1447,6 +1448,210 @@ function chunkValues<T>(values: T[], size: number): T[][] {
   }
   return result;
 }
+
+type SystemNotificationTaskPayload = {
+  uid: string;
+  notificationType: string;
+  title: string;
+  body: string;
+  scheduledAtMs: number;
+};
+
+function requireSystemNotificationText(
+  value: unknown,
+  fieldName: string,
+  maximumLength: number,
+): string {
+  if (typeof value !== "string") {
+    throw new HttpsError("invalid-argument", `${fieldName} 格式不合法。`);
+  }
+  const normalized = value.trim();
+  if (normalized.length === 0 || normalized.length > maximumLength) {
+    throw new HttpsError(
+      "invalid-argument",
+      `${fieldName} 長度必須是 1 到 ${maximumLength} 字。`,
+    );
+  }
+  return normalized;
+}
+
+function systemNotificationTaskId(
+  payload: SystemNotificationTaskPayload,
+): string {
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify(payload))
+    .digest("hex")
+    .slice(0, 40);
+  return `system-notification-${fingerprint}`;
+}
+
+/**
+ * 通用的單一使用者系統通知排程入口。
+ *
+ * 通知類型、文字與排程時間都由呼叫端提供；收件者固定取登入身分，
+ * 不接受 client 傳入 uid，也不建立任何 mailbox 文件。
+ */
+export const scheduleSystemNotification = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "請先登入。");
+
+  const notificationType = requireSystemNotificationText(
+    request.data?.notificationType,
+    "notificationType",
+    80,
+  );
+  if (!/^[A-Za-z0-9_-]+$/.test(notificationType)) {
+    throw new HttpsError("invalid-argument", "notificationType 格式不合法。");
+  }
+  const title = requireSystemNotificationText(request.data?.title, "title", 80);
+  const body = requireSystemNotificationText(request.data?.body, "body", 240);
+  const scheduledAtMs = request.data?.scheduledAtMs;
+  const nowMs = Date.now();
+  const maxScheduleMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+  if (
+    typeof scheduledAtMs !== "number" ||
+    !Number.isSafeInteger(scheduledAtMs) ||
+    scheduledAtMs < nowMs - 5 * 60 * 1000 ||
+    scheduledAtMs > maxScheduleMs
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "scheduledAtMs 必須是目前時間至 30 天內的時間。",
+    );
+  }
+
+  const payload: SystemNotificationTaskPayload = {
+    uid,
+    notificationType,
+    title,
+    body,
+    scheduledAtMs,
+  };
+  const taskId = systemNotificationTaskId(payload);
+  const queue = getFunctions().taskQueue<SystemNotificationTaskPayload>(
+    "deliverSystemNotification",
+  );
+
+  try {
+    await queue.enqueue(payload, {
+      id: taskId,
+      scheduleTime: new Date(Math.max(scheduledAtMs, nowMs)),
+      dispatchDeadlineSeconds: 60,
+    });
+  } catch (error) {
+    const code = taskErrorCode(error);
+    if (
+      code === "task-already-exists" ||
+      code === "functions/task-already-exists" ||
+      code === "6"
+    ) {
+      return {scheduled: true, scheduledAtMs};
+    }
+    console.error(`[SystemNotification] 建立 Cloud Task 失敗 taskId=${taskId}`, error);
+    throw new HttpsError("internal", "無法建立系統通知排程。");
+  }
+
+  console.log(
+    `[SystemNotification] Cloud Task 已建立 taskId=${taskId}, ` +
+    `scheduledAt=${new Date(scheduledAtMs).toISOString()}`,
+  );
+  return {scheduled: true, scheduledAtMs};
+});
+
+/** 到達排程時間後，直接推播至該使用者目前登記的裝置。 */
+export const deliverSystemNotification = onTaskDispatched(
+  {
+    timeoutSeconds: 60,
+    retryConfig: {
+      maxAttempts: 5,
+      minBackoffSeconds: 30,
+    },
+    rateLimits: {
+      maxConcurrentDispatches: 20,
+    },
+  },
+  async (request) => {
+    const raw = objectValue(request.data);
+    const uid = typeof raw.uid === "string" ? raw.uid : "";
+    const notificationType =
+      typeof raw.notificationType === "string" ? raw.notificationType : "";
+    const title = typeof raw.title === "string" ? raw.title : "";
+    const body = typeof raw.body === "string" ? raw.body : "";
+    const scheduledAtMs = raw.scheduledAtMs;
+
+    if (
+      uid.length === 0 ||
+      uid.length > 128 ||
+      !/^[A-Za-z0-9_-]{1,80}$/.test(notificationType) ||
+      title.length === 0 ||
+      title.length > 80 ||
+      body.length === 0 ||
+      body.length > 240 ||
+      typeof scheduledAtMs !== "number" ||
+      !Number.isSafeInteger(scheduledAtMs)
+    ) {
+      console.error("[SystemNotification] Cloud Task payload 不合法");
+      return;
+    }
+
+    const earlyByMs = scheduledAtMs - Date.now();
+    if (earlyByMs > 5000) {
+      throw new Error(`Cloud Task 被過早派送：earlyByMs=${earlyByMs}`);
+    }
+
+    const userDoc = await db.collection("users").doc(uid).get();
+    if (!userDoc.exists) return;
+    const userData = userDoc.data() ?? {};
+    const tokens = notificationTokens(userData);
+    if (tokens.length === 0) return;
+
+    const response = await admin.messaging().sendEachForMulticast({
+      notification: {title, body},
+      data: {
+        kind: "system",
+        notificationType,
+      },
+      android: {
+        priority: "high",
+        notification: {
+          channelId: systemNotificationChannelId,
+          sound: "default",
+        },
+      },
+      apns: {
+        headers: {"apns-priority": "10"},
+        payload: {aps: {sound: "default"}},
+      },
+      tokens,
+    });
+
+    const invalidTokens = response.responses
+      .map((result, index) => ({result, token: tokens[index]}))
+      .filter(({result}) =>
+        result.error?.code === "messaging/registration-token-not-registered" ||
+        result.error?.code === "messaging/invalid-registration-token"
+      )
+      .map(({token}) => token);
+
+    if (invalidTokens.length > 0) {
+      const cleanup: Record<string, admin.firestore.FieldValue> = {
+        fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens),
+      };
+      if (
+        typeof userData.fcmToken === "string" &&
+        invalidTokens.includes(userData.fcmToken)
+      ) {
+        cleanup.fcmToken = admin.firestore.FieldValue.delete();
+      }
+      await userDoc.ref.update(cleanup);
+    }
+
+    console.log(
+      `[SystemNotification] ${notificationType}: ` +
+      `${response.successCount} 成功，${response.failureCount} 失敗`,
+    );
+  },
+);
 
 async function specifiedOfficialMailUsers(
   mailId: string,

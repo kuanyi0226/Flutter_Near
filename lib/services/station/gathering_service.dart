@@ -1,5 +1,7 @@
 // lib/services/gathering_service.dart
 import '../../materials/app_data.dart';
+import '../notification_service.dart';
+import '../station_service.dart';
 import '../transaction_service.dart';
 
 class GatheringService {
@@ -31,6 +33,17 @@ class GatheringService {
     AppData.stationUser = user.copyWith(
       coin: coin,
       energy: <String, dynamic>{'current': energy, 'lastUpdated': dateKey},
+    );
+
+    final station = StationService.getStationById(stationId);
+    final stationName = station?.nameZh.trim().isNotEmpty == true
+        ? station!.nameZh.trim()
+        : stationId;
+    await NotificationService.scheduleSystemNotification(
+      notificationType: 'gathering_complete',
+      title: '採集已完成',
+      body: '請於24小時內回到$stationName的採集場收集資源',
+      scheduledAt: DateTime.now().add(Duration(hours: quantity * hoursPerUnit)),
     );
   }
 

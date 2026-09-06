@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../materials/app_data.dart';
+import 'crash_reporting_service.dart';
 import 'official_mail_eligibility.dart';
 
 /// 統一處理：
@@ -20,9 +22,12 @@ import 'official_mail_eligibility.dart';
 /// - 同一登入工作階段重複開關 Drawer 直接使用記憶體快取。
 /// - MailboxPage 原本已有的 streams 會把結果同步回此服務，不增加讀取。
 /// - App 從背景回來只會讓快取失效；直到 Drawer 再次開啟才讀取。
-class MailNotificationService {
+class NotificationService {
   static const String officialMailTopic = 'official_mail';
   static const String _channelId = 'near_mail';
+  static const String _systemChannelId = 'near_system';
+  static const String _systemNotificationFunctionName =
+      'scheduleSystemNotification';
 
   /// 未讀狀態快取最長保留時間。
   ///
@@ -34,6 +39,15 @@ class MailNotificationService {
         _channelId,
         '信箱通知',
         description: '私人信件、咖啡感謝信、交易所與官方信件通知',
+        importance: Importance.high,
+        playSound: true,
+      );
+
+  static const AndroidNotificationChannel _systemAndroidChannel =
+      AndroidNotificationChannel(
+        _systemChannelId,
+        '系統通知',
+        description: '採集、釀造、製作與其他系統任務完成提醒',
         importance: Importance.high,
         playSound: true,
       );
@@ -100,6 +114,11 @@ class MailNotificationService {
             AndroidFlutterLocalNotificationsPlugin
           >()
           ?.createNotificationChannel(_androidChannel);
+      await _localNotifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.createNotificationChannel(_systemAndroidChannel);
 
       await _messaging.setAutoInitEnabled(true);
 
@@ -376,7 +395,15 @@ class MailNotificationService {
     return kind == null || kind.isEmpty || kind == 'mail';
   }
 
+  static bool _isSystemMessage(RemoteMessage message) =>
+      message.data['kind']?.toString() == 'system';
+
   static void _handleForegroundMessage(RemoteMessage message) {
+    if (_isSystemMessage(message)) {
+      unawaited(_showForegroundSystemNotification(message));
+      return;
+    }
+
     if (!_isMailMessage(message)) {
       debugPrint('忽略非信件前景訊息：kind=${message.data['kind']}');
       return;
@@ -391,11 +418,114 @@ class MailNotificationService {
     markHasUnreadMail();
   }
 
+  static Future<void> _showForegroundSystemNotification(
+    RemoteMessage message,
+  ) async {
+    final notification = message.notification;
+    if (notification == null) return;
+
+    try {
+      await _localNotifications.show(
+        id:
+            (message.messageId?.hashCode ??
+                DateTime.now().millisecondsSinceEpoch) &
+            0x7fffffff,
+        title: notification.title,
+        body: notification.body,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _systemChannelId,
+            '系統通知',
+            channelDescription: '採集、釀造、製作與其他系統任務完成提醒',
+            importance: Importance.high,
+            priority: Priority.high,
+            playSound: true,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentSound: true,
+          ),
+        ),
+        payload: message.data['notificationType']?.toString(),
+      );
+    } catch (error, stackTrace) {
+      debugPrint('顯示前景系統通知失敗：$error\n$stackTrace');
+    }
+  }
+
   static void _handleOpenedMessage(RemoteMessage message) {
     if (!_isMailMessage(message)) return;
 
     markHasUnreadMail();
     invalidateUnreadCache();
+  }
+
+  /// 建立一筆只推送到目前使用者裝置的系統排程通知。
+  ///
+  /// 通知類型、內容與時間全部由呼叫端提供，方便其他功能共用。
+  /// 此方法不建立 App 信箱資料；排程失敗也不會回滾已開始的遊戲任務。
+  static Future<bool> scheduleSystemNotification({
+    required String notificationType,
+    required String title,
+    required String body,
+    required DateTime scheduledAt,
+    FirebaseFunctions? functions,
+  }) async {
+    final normalizedType = notificationType.trim();
+    final normalizedTitle = title.trim();
+    final normalizedBody = body.trim();
+    if (normalizedType.isEmpty ||
+        normalizedTitle.isEmpty ||
+        normalizedBody.isEmpty) {
+      return false;
+    }
+
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null || !await _ensureSystemNotificationToken(uid)) {
+        return false;
+      }
+
+      final callable = (functions ?? FirebaseFunctions.instance).httpsCallable(
+        _systemNotificationFunctionName,
+      );
+      await CrashReportingService.runBoundary(
+        feature: 'notification',
+        operation: 'schedule_system_notification',
+        shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+        action: () => callable.call<Map<String, dynamic>>(<String, dynamic>{
+          'notificationType': normalizedType,
+          'title': normalizedTitle,
+          'body': normalizedBody,
+          'scheduledAtMs': scheduledAt.toUtc().millisecondsSinceEpoch,
+        }),
+      );
+      return true;
+    } catch (error, stackTrace) {
+      debugPrint('建立系統通知排程失敗：$error\n$stackTrace');
+      return false;
+    }
+  }
+
+  static Future<bool> _ensureSystemNotificationToken(String uid) async {
+    if (_registeredUid == uid && _currentToken?.isNotEmpty == true) {
+      return true;
+    }
+    if (!await _canUseFirebaseMessaging()) return false;
+
+    final settings = await _messaging.getNotificationSettings();
+    final authorized =
+        settings.authorizationStatus == AuthorizationStatus.authorized ||
+        settings.authorizationStatus == AuthorizationStatus.provisional;
+    if (!authorized) return false;
+
+    final token = await _getFcmTokenWhenReady();
+    if (token == null || token.isEmpty) return false;
+
+    _registeredUid = uid;
+    _currentToken = token;
+    await _saveToken(uid, token);
+    return true;
   }
 
   /// 登入／App 啟動時註冊裝置。

@@ -13,7 +13,7 @@ import '../limited_time_events/core/limited_time_event_manager.dart';
 import '../limited_time_events/core/limited_time_event_page.dart';
 import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
-import '../services/mail_notification_service.dart';
+import '../services/notification_service.dart';
 import 'init/auth_page.dart';
 import './drawer/profile_page.dart';
 import './drawer/my_houses_page.dart';
@@ -158,14 +158,14 @@ class _HomeDrawerPageState extends State<HomeDrawerPage> {
 
                         ValueListenableBuilder<bool>(
                           valueListenable:
-                              MailNotificationService.hasUnreadMail,
+                              NotificationService.hasUnreadMail,
                           builder: (context, hasUnread, _) {
                             final uid = AppData.stationUser?.uid ?? '';
 
                             // 這個呼叫具有單例快取與 10 分鐘 TTL。
                             // 反覆開關 Drawer 不會累積 Firestore 讀取。
                             unawaited(
-                              MailNotificationService.ensureUnreadMailStatus(
+                              NotificationService.ensureUnreadMailStatus(
                                 uid: uid,
                               ),
                             );

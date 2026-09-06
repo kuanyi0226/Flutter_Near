@@ -9,7 +9,7 @@ import 'firebase_options.dart';
 import 'screens/init/auth_page.dart';
 import './services/app_update_service.dart';
 import './services/crash_reporting_service.dart';
-import './services/mail_notification_service.dart';
+import './services/notification_service.dart';
 import './widgets/app_update_gate.dart';
 
 void main() async {
@@ -30,9 +30,9 @@ void main() async {
   // 初始化前景通知、登入狀態同步、FCM token 與官方信件 topic。
   // 推播初始化失敗不應阻止更新檢查與 App 啟動。
   try {
-    await MailNotificationService.initialize();
+    await NotificationService.initialize();
   } catch (error, stackTrace) {
-    debugPrint('MailNotificationService.initialize failed: $error');
+    debugPrint('NotificationService.initialize failed: $error');
     debugPrintStack(stackTrace: stackTrace);
     await CrashReportingService.recordCaughtError(
       error,

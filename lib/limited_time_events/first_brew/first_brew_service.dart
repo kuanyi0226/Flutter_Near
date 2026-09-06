@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../classes/artifact.dart';
 import '../../materials/inventory_dictionary.dart';
 import '../../services/local_database_service.dart';
+import '../../services/notification_service.dart';
 import '../../services/station_service.dart';
 import '../../services/transaction_service.dart';
 import '../core/limited_time_event_config.dart';
@@ -388,6 +389,18 @@ class FirstBrewService {
 
     _inventoryCache[userId] = Map<String, dynamic>.from(updatedInventory);
     _cellarCache.remove(stationId);
+
+    final station = StationService.getStationById(stationId);
+    final stationName = station?.nameZh.trim().isNotEmpty == true
+        ? station!.nameZh.trim()
+        : stationId;
+    await NotificationService.scheduleSystemNotification(
+      notificationType: 'brewing_complete',
+      title: '佳釀已完成',
+      body: '請於24小時內回到$stationName的釀酒地窖收集佳釀',
+      scheduledAt:
+          slot.readyAt ?? DateTime.now().add(Duration(hours: brewHours)),
+    );
 
     return FirstBrewStartResult(updatedInventory: updatedInventory, slot: slot);
   }

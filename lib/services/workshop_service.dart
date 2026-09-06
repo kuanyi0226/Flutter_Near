@@ -2,6 +2,7 @@ import 'dart:math';
 
 import '../materials/app_data.dart';
 import '../materials/inventory_dictionary.dart';
+import 'notification_service.dart';
 import 'transaction_service.dart';
 
 enum WorkshopRecipeCategory { phaseProcessing, stationSupply, other }
@@ -210,6 +211,15 @@ class WorkshopService {
     AppData.stationUser = user.copyWith(
       coin: newCoin,
       energy: {'current': newEnergy, 'lastUpdated': today},
+    );
+
+    await NotificationService.scheduleSystemNotification(
+      notificationType: 'workshop_crafting_complete',
+      title: '製作已完成',
+      body: '請到個人工作坊收集完成品',
+      scheduledAt: DateTime.now().add(
+        Duration(hours: quantity * recipe.hoursPerUnit),
+      ),
     );
   }
 
