@@ -144,6 +144,27 @@ function safeInventory(value: unknown): Record<string, number> {
   );
 }
 
+function updateInventoryTargets(
+  transaction: admin.firestore.Transaction,
+  userRef: admin.firestore.DocumentReference,
+  inventory: Record<string, number>,
+  itemIds: Iterable<string>,
+): void {
+  const targets = [...new Set(itemIds)];
+  if (targets.length === 0) return;
+  const [firstItemId, ...remainingItemIds] = targets;
+  const remainingFieldsAndValues = remainingItemIds.flatMap((itemId) => [
+    new admin.firestore.FieldPath("inventory", itemId),
+    inventory[itemId] ?? 0,
+  ]);
+  transaction.update(
+    userRef,
+    new admin.firestore.FieldPath("inventory", firstItemId),
+    inventory[firstItemId] ?? 0,
+    ...remainingFieldsAndValues,
+  );
+}
+
 function eventInventoryCounts(
   inventory: Record<string, number>,
 ): Record<string, number> {
@@ -572,7 +593,15 @@ export const completeRegionalEvent = onCall(async (request) => {
       awardedCoins: identity.template.coinReward,
       receivedDrop,
     };
-    transaction.update(userRef, {coin: newCoins, inventory});
+    transaction.update(userRef, {coin: newCoins});
+    if (receivedDrop) {
+      updateInventoryTargets(
+        transaction,
+        userRef,
+        inventory,
+        [identity.template.dropItemId],
+      );
+    }
     transaction.set(
       dailyRef,
       dailyDocument(identity.dateKey, states, now),
@@ -679,7 +708,12 @@ export const completeRegionalExploration = onCall(async (request) => {
         completedAt: now,
       },
     };
-    transaction.update(userRef, {inventory});
+    updateInventoryTargets(
+      transaction,
+      userRef,
+      inventory,
+      Object.keys(rewards),
+    );
     transaction.set(
       dailyRef,
       {
@@ -725,7 +759,12 @@ export const exchangeRegionalEventShopItem = onCall(async (request) => {
     inventory[shopItem.costItemId] -= shopItem.costAmount;
     inventory[shopItem.rewardItemId] =
       (inventory[shopItem.rewardItemId] ?? 0) + shopItem.rewardAmount;
-    transaction.update(userRef, {inventory});
+    updateInventoryTargets(
+      transaction,
+      userRef,
+      inventory,
+      [shopItem.costItemId, shopItem.rewardItemId],
+    );
     return {
       brokenSistrumCount: inventory[brokenSistrumItemId] ?? 0,
       ownsBastetContract: (inventory[bastetContractItemId] ?? 0) > 0,

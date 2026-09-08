@@ -163,8 +163,7 @@ export const settleCivilizationEcho = onCall(
         );
       }
 
-      // 直接讀出現有 inventory，把這次獲得的物資加上去後寫回。
-      // 物資 ID 即使包含 [] 也只是 Map key，不會被 Firestore 當成欄位路徑。
+      // 僅計算本次獎勵的目標 key；其他 inventory 欄位不可被結算覆寫。
       const inventory = safeObject(userData.inventory);
       const nextInventory: Record<string, unknown> = {...inventory};
 
@@ -178,12 +177,25 @@ export const settleCivilizationEcho = onCall(
         safeCount(civilizationEcho.experience) + experienceAwarded;
 
       transaction.update(userRef, {
-        inventory: nextInventory,
         civilizationEcho: {
           ...civilizationEcho,
           experience: totalExperience,
         },
       });
+      const rewardItemIds = Object.keys(rewards);
+      if (rewardItemIds.length > 0) {
+        const [firstItemId, ...remainingItemIds] = rewardItemIds;
+        const remainingFieldsAndValues = remainingItemIds.flatMap((itemId) => [
+          new admin.firestore.FieldPath("inventory", itemId),
+          nextInventory[itemId],
+        ]);
+        transaction.update(
+          userRef,
+          new admin.firestore.FieldPath("inventory", firstItemId),
+          nextInventory[firstItemId],
+          ...remainingFieldsAndValues,
+        );
+      }
 
       transaction.set(
         dailyRef,

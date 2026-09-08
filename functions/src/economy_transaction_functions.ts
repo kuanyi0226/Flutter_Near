@@ -8,6 +8,8 @@ const db = admin.firestore();
 type Data = Record<string, unknown>;
 type Inventory = Record<string, unknown>;
 
+const changedInventoryKeys = new WeakMap<Inventory, Set<string>>();
+
 type OfficialMarketCurrency = "coin" | "old_world_gold";
 type OfficialMarketItem = {
   itemId: string;
@@ -39,7 +41,19 @@ function asObject(value: unknown): Data {
 }
 
 function asInventory(value: unknown): Inventory {
-  return asObject(value);
+  const changedKeys = new Set<string>();
+  const inventory = new Proxy(asObject(value), {
+    set(target, property, nextValue): boolean {
+      if (typeof property === "string") changedKeys.add(property);
+      return Reflect.set(target, property, nextValue);
+    },
+    deleteProperty(target, property): boolean {
+      if (typeof property === "string") changedKeys.add(property);
+      return Reflect.deleteProperty(target, property);
+    },
+  });
+  changedInventoryKeys.set(inventory, changedKeys);
+  return inventory;
 }
 
 function safeInt(value: unknown): number {
@@ -208,6 +222,11 @@ function taipeiDateKey(date: Date): string {
   return `${values.year}${values.month}${values.day}`;
 }
 
+function taipeiDateString(date: Date): string {
+  const dateKey = taipeiDateKey(date);
+  return `${dateKey.substring(0, 4)}-${dateKey.substring(4, 6)}-${dateKey.substring(6, 8)}`;
+}
+
 function timestampToDate(value: unknown): Date | null {
   return value instanceof admin.firestore.Timestamp ? value.toDate() : null;
 }
@@ -240,10 +259,30 @@ function writeUserEconomy(
   if (values.oldWorldGold !== undefined) {
     update.old_world_gold = values.oldWorldGold;
   }
-  if (values.inventory !== undefined) {
-    update.inventory = values.inventory;
+  if (Object.keys(update).length > 0) transaction.update(ref, update);
+  if (values.inventory === undefined) return;
+
+  const targetKeys = changedInventoryKeys.get(values.inventory);
+  if (targetKeys === undefined) {
+    throw new Error("inventory must be created by asInventory");
   }
-  transaction.update(ref, update);
+  const targets = [...targetKeys];
+  if (targets.length === 0) return;
+  const valueFor = (itemId: string): unknown =>
+    Object.prototype.hasOwnProperty.call(values.inventory, itemId) ?
+      values.inventory?.[itemId] :
+      admin.firestore.FieldValue.delete();
+  const [firstItemId, ...remainingItemIds] = targets;
+  const remainingFieldsAndValues = remainingItemIds.flatMap((itemId) => [
+    new admin.firestore.FieldPath("inventory", itemId),
+    valueFor(itemId),
+  ]);
+  transaction.update(
+    ref,
+    new admin.firestore.FieldPath("inventory", firstItemId),
+    valueFor(firstItemId),
+    ...remainingFieldsAndValues,
+  );
 }
 
 const achievementRewards: Record<
@@ -371,48 +410,91 @@ async function dailyCheckIn(uid: string): Promise<Data> {
 
 async function rewardMascotFeedCoin(uid: string, data: Data): Promise<Data> {
   const stationId = requireId(data.stationId, "stationId", 120);
-  const dateKey = taipeiDateKey(new Date());
+  const today = taipeiDateString(new Date());
+  const rawEmotions = asObject(data.emotions);
+  const emotionColors = [
+    "blue",
+    "red",
+    "yellow",
+    "green",
+    "white",
+    "purple",
+  ] as const;
+  const emotions: Record<typeof emotionColors[number], number> = {
+    blue: 0,
+    red: 0,
+    yellow: 0,
+    green: 0,
+    white: 0,
+    purple: 0,
+  };
+  for (const color of emotionColors) {
+    emotions[color] = requireInt(rawEmotions[color], `emotions.${color}`, 0, 10);
+  }
+  if (
+    Object.values(emotions).reduce((sum, value) => sum + value, 0) !== 10 ||
+    Object.values(emotions).filter((value) => value > 0).length !== 1
+  ) {
+    throw new HttpsError("invalid-argument", "光精靈注入情緒不合法。");
+  }
   const mascotRef = db.collection("stations").doc(stationId)
     .collection("mascot").doc("current");
-  const claimRef = userRef(uid).collection("economy_claims")
-    .doc(`mascot_feed_${dateKey}_${stationId}`);
   const ref = userRef(uid);
 
   return db.runTransaction(async (transaction) => {
-    const [mascotSnapshot, claimSnapshot, snapshot] =
-      await transaction.getAll(mascotRef, claimRef, ref);
+    const [mascotSnapshot, snapshot] =
+      await transaction.getAll(mascotRef, ref);
     const current = userData(snapshot);
     const coin = Math.max(0, safeInt(current.coin));
-    if (claimSnapshot.exists) return {coin, awarded: false};
     const mascot = mascotSnapshot.data() ?? {};
-    const fedUsers = Array.isArray(mascot.fedUsers) ? mascot.fedUsers : [];
-    if (
-      mascot.lastFeedDate !==
-        `${dateKey.substring(0, 4)}-${dateKey.substring(4, 6)}-${dateKey.substring(6, 8)}` ||
-      !fedUsers.includes(uid)
-    ) {
-      throw new HttpsError(
-        "failed-precondition",
-        "尚未完成今天的光精靈注入。",
-      );
+    const isSameDay = mascot.lastFeedDate === today;
+    const fedUsers = Array.isArray(mascot.fedUsers) ?
+      mascot.fedUsers.filter(
+        (value): value is string => typeof value === "string",
+      ) :
+      [];
+    const dailyFeeds = isSameDay ?
+      Math.max(0, safeInt(mascot.dailyFeeds)) :
+      0;
+    if (isSameDay && fedUsers.includes(uid)) {
+      return {coin, awarded: false, dailyFeeds};
     }
+
+    const nextDailyFeeds = dailyFeeds + 1;
+    const nextMascot: Data = {
+      totalFeeds: Math.max(0, safeInt(mascot.totalFeeds)) + 1,
+      dailyFeeds: nextDailyFeeds,
+      lastFeedDate: today,
+      fedUsers: isSameDay ? [...fedUsers, uid] : [uid],
+      fedHistory: {
+        ...asObject(mascot.fedHistory),
+        [uid]: Math.max(0, safeInt(asObject(mascot.fedHistory)[uid])) + 1,
+      },
+    };
+    for (const color of emotionColors) {
+      const currentEmotion = typeof mascot[`emo_${color}`] === "number" &&
+        Number.isFinite(mascot[`emo_${color}`]) ?
+        mascot[`emo_${color}`] as number :
+        0;
+      const addedEmotion = emotions[color];
+      nextMascot[`emo_${color}`] = mascotSnapshot.exists ?
+        currentEmotion * 0.95 + addedEmotion :
+        addedEmotion;
+    }
+
+    if (mascotSnapshot.exists) transaction.update(mascotRef, nextMascot);
+    else transaction.set(mascotRef, nextMascot);
     const nextCoin = coin + 1;
     writeUserEconomy(transaction, ref, {coin: nextCoin});
-    transaction.set(claimRef, {
-      stationId,
-      dateKey,
-      awardedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    return {coin: nextCoin, awarded: true};
+    return {coin: nextCoin, awarded: true, dailyFeeds: nextDailyFeeds};
   });
 }
 
 async function tuneRadio(uid: string, data: Data): Promise<Data> {
   const stationId = requireId(data.stationId, "stationId", 120);
-  const dateKey = taipeiDateKey(new Date());
-  const claimRef = userRef(uid).collection("economy_claims")
-    .doc(`radio_${dateKey}_${stationId}`);
   const ref = userRef(uid);
+  const today = taipeiDateString(new Date());
+  const tuneRef = ref.collection("radio_tunes").doc(stationId);
   const roll = randomInt(0, 100);
   const signalType = roll < 25 ? "memory" : roll < 40 ? "official" : "stations";
   const avatarIds = [
@@ -426,8 +508,10 @@ async function tuneRadio(uid: string, data: Data): Promise<Data> {
     null;
   const fragmentIndex = signalType === "memory" ? randomInt(1, 51) : null;
   return db.runTransaction(async (transaction) => {
-    const claimSnapshot = await transaction.get(claimRef);
-    const currentCount = Math.max(0, safeInt(claimSnapshot.data()?.count));
+    const tuneSnapshot = await transaction.get(tuneRef);
+    const currentCount = tuneSnapshot.data()?.lastTuneDate === today ?
+      Math.max(0, safeInt(tuneSnapshot.data()?.tuneCount)) :
+      0;
     if (currentCount >= 10) return {canTune: false};
     let fragmentCount: number | null = null;
     if (avatarId !== null && fragmentIndex !== null) {
@@ -447,14 +531,12 @@ async function tuneRadio(uid: string, data: Data): Promise<Data> {
       fragmentCount = fragments.length;
       writeUserEconomy(transaction, ref, {inventory});
     }
-    const claim = {
-      count: currentCount + 1,
-      dateKey,
-      stationId,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    const tuneRecord = {
+      lastTuneDate: today,
+      tuneCount: currentCount + 1,
     };
-    if (claimSnapshot.exists) transaction.update(claimRef, claim);
-    else transaction.set(claimRef, claim);
+    if (tuneSnapshot.exists) transaction.update(tuneRef, tuneRecord);
+    else transaction.set(tuneRef, tuneRecord);
     return {
       canTune: true,
       signalType,

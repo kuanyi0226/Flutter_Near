@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../screens/guardian_prayer_page.dart';
 import '../../services/achievement_service.dart';
-import '../../services/transaction_service.dart';
 import '../../services/station/mascot_service.dart';
 import '../../materials/app_data.dart';
 import '../../limited_time_events/core/limited_time_event_manager.dart';
@@ -486,10 +485,9 @@ class _MascotWidgetState extends State<MascotWidget>
   ) async {
     setState(() => _isFeeding = true);
     try {
-      await _mascotService.feedMascot(currentUserId, emotions);
-      final economyResult = await EconomyTransactionService.execute(
-        operation: 'reward_mascot_feed_coin',
-        payload: <String, dynamic>{'stationId': widget.stationId},
+      final economyResult = await _mascotService.feedMascot(
+        currentUserId,
+        emotions,
       );
       final newBalance =
           (economyResult['coin'] as num?)?.toInt() ??

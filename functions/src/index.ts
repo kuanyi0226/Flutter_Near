@@ -2050,12 +2050,24 @@ export const claimOfficialMailReward = onCall(async (request) => {
     const userUpdates: Record<string, unknown> = {
       coin: nextCoin,
       old_world_gold: nextOldWorldGold,
-      inventory: updatedInventory,
     };
     if (reward.title !== null) userUpdates.titles = nextTitles;
     if (reward.badge !== null) userUpdates.badges = nextBadges;
-    // 完整替換 inventory；禁止使用 merge，避免已不存在的 key 被保留。
     transaction.update(userRef, userUpdates);
+    const rewardItemIds = Object.keys(reward.inventory);
+    if (rewardItemIds.length > 0) {
+      const [firstItemId, ...remainingItemIds] = rewardItemIds;
+      const remainingFieldsAndValues = remainingItemIds.flatMap((itemId) => [
+        new admin.firestore.FieldPath("inventory", itemId),
+        updatedInventory[itemId],
+      ]);
+      transaction.update(
+        userRef,
+        new admin.firestore.FieldPath("inventory", firstItemId),
+        updatedInventory[firstItemId],
+        ...remainingFieldsAndValues,
+      );
+    }
 
     const nextList = [...rawList];
     nextList[index] = {

@@ -7,6 +7,7 @@ import '../../materials/app_data.dart';
 import '../station_service.dart';
 import '../../classes/station.dart';
 import 'canvas_service.dart';
+import '../transaction_service.dart';
 
 class MascotService {
   final String stationId;
@@ -30,105 +31,20 @@ class MascotService {
   }
 
   // 加入 emotions 參數 (例如 {'blue': 20, 'red': 10...})
-  Future<void> feedMascot(String userId, Map<String, int> emotions) async {
-    final today = todayString;
-    bool shouldTriggerMigration = false;
-
-    try {
-      await _firestore.runTransaction((transaction) async {
-        final snapshot = await transaction.get(_mascotDoc);
-
-        // 定義情緒鍵值
-        final List<String> emoKeys = [
-          'emo_blue',
-          'emo_red',
-          'emo_yellow',
-          'emo_green',
-          'emo_white',
-          'emo_purple',
-        ];
-
-        if (!snapshot.exists) {
-          Map<String, dynamic> newData = {
-            'totalFeeds': 1,
-            'dailyFeeds': 1,
-            'lastFeedDate': today,
-            'fedUsers': [userId],
-            'fedHistory': {userId: 1}, // 🌟 新增：文件建立時，初始化個人的歷史紀錄為 1
-          };
-          // 寫入初始情緒
-          for (var key in emoKeys) {
-            String color = key.split('_')[1];
-            newData[key] = (emotions[color] ?? 0).toDouble();
-          }
-
-          transaction.set(_mascotDoc, newData);
-
-          if (AppData.MascotFullLimit == 1) {
-            shouldTriggerMigration = true;
-          }
-          return;
-        }
-
-        final data = snapshot.data() as Map<String, dynamic>;
-        final String lastFeedDate = data['lastFeedDate'] ?? '';
-        final List<dynamic> fedUsers = data['fedUsers'] ?? [];
-        final int totalFeeds = data['totalFeeds'] ?? 0;
-        final int currentDailyFeeds = data['dailyFeeds'] ?? 0;
-
-        // 計算 5% 衰減並加入新情緒
-        Map<String, dynamic> updatedEmotions = {};
-        for (var key in emoKeys) {
-          String color = key.split('_')[1];
-          double currentVal = (data[key] ?? 0.0).toDouble();
-          double newVal =
-              (currentVal * 0.95) + (emotions[color] ?? 0); // 衰減 5% + 注入量
-          updatedEmotions[key] = newVal;
-        }
-
-        if (lastFeedDate != today) {
-          updatedEmotions.addAll({
-            'totalFeeds': totalFeeds + 1,
-            'dailyFeeds': 1,
-            'lastFeedDate': today,
-            'fedUsers': [userId],
-            'fedHistory.$userId': FieldValue.increment(
-              1,
-            ), // 跨日第一餵，直接對 Map 裡特定的 userId 進行 +1
-          });
-          transaction.update(_mascotDoc, updatedEmotions);
-
-          if (AppData.MascotFullLimit == 1) {
-            shouldTriggerMigration = true;
-          }
-        } else {
-          if (!fedUsers.contains(userId)) {
-            int newDailyFeeds = currentDailyFeeds + 1;
-
-            updatedEmotions.addAll({
-              'totalFeeds': totalFeeds + 1,
-              'dailyFeeds': FieldValue.increment(1),
-              'fedUsers': FieldValue.arrayUnion([userId]),
-              'fedHistory.$userId': FieldValue.increment(
-                1,
-              ), // 同日新餵食，直接對 Map 裡特定的 userId 進行 +1
-            });
-            transaction.update(_mascotDoc, updatedEmotions);
-
-            if (newDailyFeeds == AppData.MascotFullLimit) {
-              shouldTriggerMigration = true;
-            }
-          }
-        }
-      });
-
-      if (shouldTriggerMigration) {
-        await _processLocalMigration();
-      }
-    } catch (e) {
-      debugPrint("Error feeding mascot: $e");
-      rethrow;
+  Future<Map<String, dynamic>> feedMascot(
+    String userId,
+    Map<String, int> emotions,
+  ) async {
+    if (userId.isEmpty) throw Exception('使用者未登入');
+    final result = await EconomyTransactionService.execute(
+      operation: 'reward_mascot_feed_coin',
+      payload: <String, dynamic>{'stationId': stationId, 'emotions': emotions},
+    );
+    final dailyFeeds = (result['dailyFeeds'] as num?)?.toInt() ?? 0;
+    if (result['awarded'] == true && dailyFeeds == AppData.MascotFullLimit) {
+      await _processLocalMigration();
     }
+    return result;
   }
 
   Future<void> _processLocalMigration() async {
