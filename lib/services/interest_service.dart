@@ -1137,10 +1137,8 @@ class InterestService {
   static const String lastMatchAttemptKey = 'interest_last_match_attempt_ms';
   static const String _resonanceCardSeenKeyPrefix =
       'interest_resonance_card_seen_';
-  static const String questionBankRemoteConfigKey =
-      'interest_question_bank_json';
-  static const String questionBankVersionRemoteConfigKey =
-      'interest_question_bank_version';
+  static const String questionBankStoragePath =
+      'resources/interest/question_bank.json';
   static const Duration presenceRefreshInterval = Duration(minutes: 20);
   static const Duration stationCountRefreshInterval = Duration(minutes: 10);
   static const Duration presenceTtl = Duration(minutes: 35);

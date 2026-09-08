@@ -11,6 +11,7 @@ const lowCooldownMs = 24 * 60 * 60 * 1000;
 const recentMatchWindowMs = 12 * 60 * 60 * 1000;
 const topicRefreshMs = 60 * 60 * 1000;
 const topicBankCacheMs = 5 * 60 * 1000;
+const topicBankStoragePath = "resources/interest/station_topic_bank.json";
 const maxInterestCategories = 50;
 
 type JsonMap = Record<string, unknown>;
@@ -342,18 +343,12 @@ async function loadTopicBank(): Promise<TopicBank> {
   const now = Date.now();
   if (topicBankCache && topicBankCache.expiresAt > now) return topicBankCache.bank;
   try {
-    const template = await admin.remoteConfig().getTemplate();
-    const parameter =
-      template.parameters["interest_station_topic_bank_json"] ??
-      Object.values(template.parameterGroups ?? {})
-        .map((group) => group.parameters["interest_station_topic_bank_json"])
-        .find((candidate) => candidate != null);
-    const raw = (parameter?.defaultValue as {value?: unknown} | undefined)?.value;
-    const bank = parseTopicBank(raw);
+    const [bytes] = await admin.storage().bucket().file(topicBankStoragePath).download();
+    const bank = parseTopicBank(bytes.toString("utf8"));
     topicBankCache = {expiresAt: now + topicBankCacheMs, bank};
     return bank;
   } catch (error) {
-    console.error("Unable to load station topic bank from Remote Config", error);
+    console.error("Unable to load station topic bank from Storage", error);
     const bank = emergencyTopic();
     topicBankCache = {expiresAt: now + topicBankCacheMs, bank};
     return bank;

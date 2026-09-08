@@ -36,6 +36,7 @@ class InitPage extends StatefulWidget {
 class _InitPageState extends State<InitPage> {
   static const String _beginnerTutorialRemoteConfigKey = 'beginner_tutorial';
   static const int _maxTutorialImageBytes = 20 * 1024 * 1024;
+  static const int _maxInterestQuestionBankBytes = 5 * 1024 * 1024;
 
   final Random _random = Random();
 
@@ -149,7 +150,6 @@ class _InitPageState extends State<InitPage> {
       );
 
       await _initializeInterestQuestionBank(
-        remoteConfig: remoteConfig,
         contentVersion: versions.interestQuestions,
         remoteDataAvailable: remoteDataAvailable,
       );
@@ -391,7 +391,6 @@ class _InitPageState extends State<InitPage> {
   }
 
   Future<void> _initializeInterestQuestionBank({
-    required FirebaseRemoteConfig remoteConfig,
     required String? contentVersion,
     required bool remoteDataAvailable,
   }) async {
@@ -410,21 +409,43 @@ class _InitPageState extends State<InitPage> {
       if (_tryInitializeInterestQuestionBank(lastSuccess)) return;
     }
 
-    final remoteJson = remoteConfig
-        .getString(InterestService.questionBankRemoteConfigKey)
-        .trim();
-    if (_tryInitializeInterestQuestionBank(remoteJson)) {
+    try {
+      final bytes = await FirebaseStorage.instance
+          .ref(InterestService.questionBankStoragePath)
+          .getData(_maxInterestQuestionBankBytes);
+      if (bytes == null || bytes.isEmpty) {
+        throw const FormatException('Storage interest question bank is empty');
+      }
+
+      final storageJson = utf8.decode(bytes);
+      if (!_tryInitializeInterestQuestionBank(storageJson)) {
+        throw const FormatException(
+          'Storage interest question bank is invalid',
+        );
+      }
+
       try {
         await InitContentCacheService.write(
           dataset: InitContentCacheService.interestQuestionsDataset,
           version: contentVersion,
-          payload: remoteJson,
+          payload: storageJson,
         );
       } catch (error, stackTrace) {
         debugPrint('Interest question bank cache write skipped: $error');
         debugPrintStack(stackTrace: stackTrace);
       }
       return;
+    } catch (error, stackTrace) {
+      debugPrint('Interest question bank Storage load failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      unawaited(
+        CrashReportingService.recordCaughtError(
+          error,
+          stackTrace,
+          feature: 'interest_questions',
+          operation: 'load_question_bank_from_storage',
+        ),
+      );
     }
 
     try {
@@ -437,7 +458,7 @@ class _InitPageState extends State<InitPage> {
       debugPrintStack(stackTrace: stackTrace);
     }
 
-    // Keep the embedded fallback so an invalid remote payload never blocks
+    // Keep the embedded fallback so an invalid downloaded payload never blocks
     // the rest of the app initialization.
     InterestBank.resetToFallback();
   }
