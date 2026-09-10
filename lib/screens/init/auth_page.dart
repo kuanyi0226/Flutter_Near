@@ -77,6 +77,14 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
     final firebaseUser = FirebaseAuth.instance.currentUser;
 
     if (firebaseUser != null) {
+      // Google 的 authStateChanges 可能先於 users/{uid} 初始化完成。
+      // 等待目前這一輪 Google 流程，避免把首次註冊誤判為失效帳號。
+      final pendingGoogleInitialization =
+          AuthService.pendingGoogleUserInitialization;
+      if (pendingGoogleInitialization != null) {
+        await pendingGoogleInitialization;
+      }
+
       /*
        * AuthPage 是登入後唯一決定是否播放新手教學的入口。
        *

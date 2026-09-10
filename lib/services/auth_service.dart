@@ -20,6 +20,14 @@ class AuthService {
   // 當 users/{uid} 原本不存在、並由本次登入流程建立時設為 true。
   static bool _shouldShowNewUserTutorial = false;
 
+  // Google 完成 Firebase Auth 後，authStateChanges 可能早於 users/{uid}
+  // 的載入或建立。讓 AuthPage 等待同一輪初始化，避免把新帳號誤判為
+  // 後端使用者資料遺失而登出。
+  static Future<StationUser>? _pendingGoogleUserInitialization;
+
+  static Future<StationUser>? get pendingGoogleUserInitialization =>
+      _pendingGoogleUserInitialization;
+
   /// 讀取並立即清除新手教學狀態，確保同一次註冊只播放一次。
   static bool consumeNewUserTutorialFlag() {
     final value = _shouldShowNewUserTutorial;
@@ -209,14 +217,25 @@ class AuthService {
       accessToken: googleAuth.accessToken,
     );
 
-    final cred = await _auth.signInWithCredential(credential);
-    final user = cred.user!;
+    final initialization = () async {
+      final cred = await _auth.signInWithCredential(credential);
+      final user = cred.user!;
 
-    return _loadOrCreateUserInfo(
-      firebaseUser: user,
-      userName: '匿名用戶',
-      imgUrl: user.photoURL,
-    );
+      return _loadOrCreateUserInfo(
+        firebaseUser: user,
+        userName: '匿名用戶',
+        imgUrl: user.photoURL,
+      );
+    }();
+    _pendingGoogleUserInitialization = initialization;
+
+    try {
+      return await initialization;
+    } finally {
+      if (identical(_pendingGoogleUserInitialization, initialization)) {
+        _pendingGoogleUserInitialization = null;
+      }
+    }
   }
 
   /// Load user info when the app starts if already authenticated

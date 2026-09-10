@@ -118,7 +118,9 @@ class _LimitedTimeEventCard extends StatelessWidget {
       child: InkWell(
         onTap: () {
           Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => module.buildOverviewPage(context)),
+            MaterialPageRoute(
+              builder: (_) => module.buildOverviewPage(context),
+            ),
           );
         },
         child: Column(
@@ -246,7 +248,11 @@ class _BannerFallback extends StatelessWidget {
         ),
       ),
       child: const Center(
-        child: Icon(Icons.local_bar_rounded, color: Color(0xFFC88A65), size: 54),
+        child: Icon(
+          Icons.local_bar_rounded,
+          color: Color(0xFFC88A65),
+          size: 54,
+        ),
       ),
     );
   }
