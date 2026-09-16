@@ -370,9 +370,6 @@ class StationLawService {
     final lawId =
         proposalId ?? _newProposalId(prefix: 'law', userId: userId, now: now);
 
-    final noticeEndTime = now.add(const Duration(days: 7));
-    final votingEndTime = noticeEndTime.add(const Duration(days: 3));
-
     return <String, dynamic>{
       'id': lawId,
       'proposalType': proposalType.firestoreValue,
@@ -383,9 +380,6 @@ class StationLawService {
       'isRepeal': isRepeal,
       'targetLawId': targetLawId ?? '',
       'status': 'pending',
-      'proposeTime': Timestamp.fromDate(now),
-      'noticeEndTime': Timestamp.fromDate(noticeEndTime),
-      'votingEndTime': Timestamp.fromDate(votingEndTime),
       'supportVotes': 0,
       'opposeVotes': 0,
       'votedUsers': <String>[],
