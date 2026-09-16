@@ -235,6 +235,17 @@ function userRef(uid: string): admin.firestore.DocumentReference {
   return db.collection("users").doc(uid);
 }
 
+function blockListRef(uid: string): admin.firestore.DocumentReference {
+  return userRef(uid).collection("data").doc("block_list");
+}
+
+function blockedUidSet(value: unknown): Set<string> {
+  if (!Array.isArray(value)) return new Set();
+  return new Set(value.filter((item): item is string =>
+    typeof item === "string" && item.length > 0 && item.length <= 128,
+  ));
+}
+
 function userData(
   snapshot: admin.firestore.DocumentSnapshot,
 ): Data {
@@ -915,12 +926,34 @@ async function sendPrivateMail(uid: string, data: Data): Promise<Data> {
     "plain";
   const ref = userRef(uid);
   const targetRef = userRef(targetUserId);
+  const senderBlockListRef = blockListRef(uid);
+  const recipientBlockListRef = blockListRef(targetUserId);
   const mailRef = targetRef.collection("mailbox").doc();
   return db.runTransaction(async (transaction) => {
-    const [snapshot, targetSnapshot] = await transaction.getAll(ref, targetRef);
+    const [
+      snapshot,
+      targetSnapshot,
+      senderBlockListSnapshot,
+      recipientBlockListSnapshot,
+    ] = await transaction.getAll(
+      ref,
+      targetRef,
+      senderBlockListRef,
+      recipientBlockListRef,
+    );
     const current = userData(snapshot);
     if (!targetSnapshot.exists) {
       throw new HttpsError("not-found", "找不到收件者。");
+    }
+    const senderBlockedUserIds = blockedUidSet(
+      senderBlockListSnapshot.data()?.block_list,
+    );
+    const recipientBlockedUserIds = blockedUidSet(
+      recipientBlockListSnapshot.data()?.block_list,
+    );
+    if (senderBlockedUserIds.has(targetUserId) ||
+        recipientBlockedUserIds.has(uid)) {
+      throw new HttpsError("permission-denied", "目前無法寄送信件給此使用者。");
     }
     const inventory = asInventory(current.inventory);
     const remainingAmount = decrementInventory(

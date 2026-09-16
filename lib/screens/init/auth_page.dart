@@ -77,12 +77,17 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
     final firebaseUser = FirebaseAuth.instance.currentUser;
 
     if (firebaseUser != null) {
-      // Google 的 authStateChanges 可能先於 users/{uid} 初始化完成。
-      // 等待目前這一輪 Google 流程，避免把首次註冊誤判為失效帳號。
+      // Google / Apple 的 authStateChanges 可能先於 users/{uid} 初始化完成。
+      // 等待目前這一輪第三方登入流程，避免把首次註冊誤判為失效帳號。
       final pendingGoogleInitialization =
           AuthService.pendingGoogleUserInitialization;
       if (pendingGoogleInitialization != null) {
         await pendingGoogleInitialization;
+      }
+      final pendingAppleInitialization =
+          AuthService.pendingAppleUserInitialization;
+      if (pendingAppleInitialization != null) {
+        await pendingAppleInitialization;
       }
 
       /*

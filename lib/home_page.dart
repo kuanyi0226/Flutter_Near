@@ -130,146 +130,170 @@ class _HomePageState extends State<HomePage> {
                 horizontal: 24.0,
                 vertical: 20.0,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // ── Top Bar：Menu + App Name + 訊號狀態 ──
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Builder(
-                        builder: (context) => IconButton(
-                          icon: const Icon(
-                            Icons.menu_rounded,
-                            color: AppColors.primaryBlue,
-                            size: 30,
-                          ),
-                          padding: EdgeInsets.zero,
-                          alignment: Alignment.centerLeft,
-                          onPressed: () {
-                            Scaffold.of(context).openDrawer();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Text(
-                        'near.',
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          color: AppColors.primaryBlue,
-                          letterSpacing: -1.0,
-                        ),
-                      ),
-                      const Spacer(),
-                      // 右上角的訊號狀態燈，暗示「介面正在運作」
-                      const _PulsingDot(
-                        color: Color.fromARGB(255, 94, 164, 54),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'ONLINE',
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
-                          letterSpacing: 1.5,
-                          color: AppColors.primaryBlue.withOpacity(0.85),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // ── Illustration / Hero Banner ──
-                  _HudFrame(
-                    color: AppColors.primaryBlue,
-                    child: PromoCarouselWidget(),
-                  ),
-                  const SizedBox(height: 40),
-
-                  // ── Welcome Text ──
-                  const Text(
-                    '與鄰近的人相遇',
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.titleText,
-                      height: 1.2,
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    '分享所聞、提問題，或者，只說句Hi',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: AppColors.bodyText,
-                      height: 1.5,
-                    ),
-                  ),
-
-                  const Spacer(),
-
-                  // ── Call to Action Button - 搜尋附近站點（主要按鈕）──
-                  _PrimaryGlowButton(
-                    icon: Icons.radar,
-                    label: '搜尋附近站點',
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        PageRouteBuilder<void>(
-                          transitionDuration: const Duration(milliseconds: 220),
-                          reverseTransitionDuration: Duration.zero,
-                          pageBuilder:
-                              (context, animation, secondaryAnimation) =>
-                                  const StationSelectionPage(),
-                          transitionsBuilder:
-                              (context, animation, secondaryAnimation, child) {
-                                return FadeTransition(
-                                  opacity: CurvedAnimation(
-                                    parent: animation,
-                                    curve: Curves.easeOut,
+                    child: IntrinsicHeight(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // ── Top Bar：Menu + App Name + 訊號狀態 ──
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Builder(
+                                builder: (context) => IconButton(
+                                  icon: const Icon(
+                                    Icons.menu_rounded,
+                                    color: AppColors.primaryBlue,
+                                    size: 30,
                                   ),
-                                  child: child,
-                                );
-                              },
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
+                                  padding: EdgeInsets.zero,
+                                  alignment: Alignment.centerLeft,
+                                  onPressed: () {
+                                    Scaffold.of(context).openDrawer();
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Text(
+                                'near.',
+                                style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppColors.primaryBlue,
+                                  letterSpacing: -1.0,
+                                ),
+                              ),
+                              const Spacer(),
+                              // 右上角的訊號狀態燈，暗示「介面正在運作」
+                              const _PulsingDot(
+                                color: Color.fromARGB(255, 94, 164, 54),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'ONLINE',
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 11,
+                                  letterSpacing: 1.5,
+                                  color: AppColors.primaryBlue.withOpacity(
+                                    0.85,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
 
-                  // ── 個人工作坊 Button（終端機外框按鈕）──
-                  _TerminalActionButton(
-                    tag: 'WKS',
-                    icon: Icons.construction_rounded,
-                    label: '個人工作坊',
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const WorkshopPage(),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
+                          // ── Illustration / Hero Banner ──
+                          _HudFrame(
+                            color: AppColors.primaryBlue,
+                            child: PromoCarouselWidget(),
+                          ),
+                          const SizedBox(height: 40),
 
-                  // ── 蒼穹空間站（終端機外框按鈕）──
-                  _TerminalActionButton(
-                    tag: 'FSS',
-                    icon: Icons.satellite_alt_rounded,
-                    label: '蒼穹空間站',
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const FirmamentStationPage(),
-                        ),
-                      );
-                    },
+                          // ── Welcome Text ──
+                          const Text(
+                            '與鄰近的人相遇',
+                            style: TextStyle(
+                              fontSize: 32,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.titleText,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            '分享所聞、提問題，或者，只說句Hi',
+                            style: TextStyle(
+                              fontSize: 16,
+                              color: AppColors.bodyText,
+                              height: 1.5,
+                            ),
+                          ),
+
+                          const Spacer(),
+
+                          // ── Call to Action Button - 搜尋附近站點（主要按鈕）──
+                          _PrimaryGlowButton(
+                            icon: Icons.radar,
+                            label: '搜尋附近站點',
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                PageRouteBuilder<void>(
+                                  transitionDuration: const Duration(
+                                    milliseconds: 220,
+                                  ),
+                                  reverseTransitionDuration: Duration.zero,
+                                  pageBuilder:
+                                      (
+                                        context,
+                                        animation,
+                                        secondaryAnimation,
+                                      ) => const StationSelectionPage(),
+                                  transitionsBuilder:
+                                      (
+                                        context,
+                                        animation,
+                                        secondaryAnimation,
+                                        child,
+                                      ) {
+                                        return FadeTransition(
+                                          opacity: CurvedAnimation(
+                                            parent: animation,
+                                            curve: Curves.easeOut,
+                                          ),
+                                          child: child,
+                                        );
+                                      },
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 16),
+
+                          // ── 個人工作坊 Button（終端機外框按鈕）──
+                          _TerminalActionButton(
+                            tag: 'WKS',
+                            icon: Icons.construction_rounded,
+                            label: '個人工作坊',
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => const WorkshopPage(),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 16),
+
+                          // ── 蒼穹空間站（終端機外框按鈕）──
+                          _TerminalActionButton(
+                            tag: 'FSS',
+                            icon: Icons.satellite_alt_rounded,
+                            label: '蒼穹空間站',
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      const FirmamentStationPage(),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 20),
-                ],
+                ),
               ),
             ),
           ),

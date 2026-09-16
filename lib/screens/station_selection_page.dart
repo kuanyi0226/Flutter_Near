@@ -179,7 +179,40 @@ class _StationSelectionPageState extends State<StationSelectionPage>
     }
   }
 
-  /// Manually trigger a refresh, request permission, or open settings if permanently denied
+  Future<void> _offerLocationSettings() async {
+    if (!mounted) return;
+    final shouldOpenSettings = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          title: const Text(
+            '定位權限目前已關閉',
+            style: TextStyle(color: AppColors.titleText),
+          ),
+          content: const Text(
+            'Near 會尊重你的選擇，不會自動開啟系統設定。若你想使用附近站點功能，可以自行前往設定開啟定位權限。',
+            style: TextStyle(color: AppColors.bodyText, height: 1.5),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('稍後再說'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('前往設定'),
+            ),
+          ],
+        );
+      },
+    );
+    if (shouldOpenSettings == true) {
+      await Geolocator.openAppSettings();
+    }
+  }
+
+  /// Manually trigger a refresh, request permission, or offer a Settings link.
   Future<void> _retryFetchingLocation() async {
     setState(() {
       _isLoading = true;
@@ -195,14 +228,14 @@ class _StationSelectionPageState extends State<StationSelectionPage>
       }
 
       if (permission == LocationPermission.deniedForever) {
-        await Geolocator.openAppSettings();
         if (mounted) {
           setState(() {
             _hasPermission = false;
-            _errorMessage = '權限已被永久拒絕。請至系統設定中開啟定位權限並重試。';
+            _errorMessage = '定位權限目前已關閉；你可以稍後再試，或自行前往系統設定開啟。';
           });
           _nearbyStationsListenable.value = const [];
         }
+        await _offerLocationSettings();
         return;
       }
 

@@ -62,6 +62,10 @@ function summaryRef(stationId: string) {
   return stationRef(stationId).doc("summary");
 }
 
+function blockListRef(uid: string) {
+  return db.collection("users").doc(uid).collection("data").doc("block_list");
+}
+
 function matchInboxRef(
   matching: ReturnType<typeof stationRef>,
   uid: string,
@@ -78,6 +82,13 @@ function stringList(value: unknown, max: number): string[] {
   return [...new Set(value.filter((item): item is string =>
     typeof item === "string" && item.length > 0 && item.length <= 80,
   ))].slice(0, max);
+}
+
+function blockedUidSet(value: unknown): Set<string> {
+  if (!Array.isArray(value)) return new Set();
+  return new Set(value.filter((item): item is string =>
+    typeof item === "string" && item.length > 0 && item.length <= 128,
+  ));
 }
 
 function answerMap(value: unknown): Record<string, string> {
@@ -930,7 +941,10 @@ export const requestStationMatch = onCall(async (request) => {
   const nowMs = now.toMillis();
   const requesterHash = ownerKey(uid);
   return db.runTransaction(async (transaction) => {
-    const stateSnapshot = await transaction.get(stateRef(stationId));
+    const [stateSnapshot, requesterBlockSnapshot] = await transaction.getAll(
+      stateRef(stationId),
+      blockListRef(uid),
+    );
     const state = cleanMatchingState(stateSnapshot.data() ?? {}, nowMs);
     const requester = state.presences[presenceId];
     if (!requester || requester.ownerKey !== requesterHash || !isLive(requester, nowMs)) {
@@ -951,6 +965,9 @@ export const requestStationMatch = onCall(async (request) => {
     }
 
     const requesterAnswers = answerMap(requester.answers);
+    const requesterBlockedUserIds = blockedUidSet(
+      requesterBlockSnapshot.data()?.block_list,
+    );
     const requesterCategories = stringList(
       requester.categoryIds,
       maxInterestCategories,
@@ -960,7 +977,12 @@ export const requestStationMatch = onCall(async (request) => {
         if (candidateId === presenceId || candidate.ownerKey === requesterHash) return false;
         if (candidate.matchingEnabled !== true || candidate.matchingAvailable !== true) return false;
         const hash = typeof candidate.ownerKey === "string" ? candidate.ownerKey : "";
-        return Boolean(hash) && !state.locks[hash] && !state.recentPairs[pairKey(requesterHash, hash)];
+        const candidateUid = typeof candidate.ownerUid === "string" ? candidate.ownerUid : "";
+        return Boolean(hash) &&
+          Boolean(candidateUid) &&
+          !requesterBlockedUserIds.has(candidateUid) &&
+          !state.locks[hash] &&
+          !state.recentPairs[pairKey(requesterHash, hash)];
       })
       .map(([candidateId, candidate]) => {
         const answers = answerMap(candidate.answers);
@@ -990,6 +1012,30 @@ export const requestStationMatch = onCall(async (request) => {
       .sort((left, right) => right.score - left.score)
       .slice(0, 8);
 
+    let remainingCandidates = candidates;
+    let selected: (typeof candidates)[number] | null = null;
+    while (remainingCandidates.length > 0) {
+      const proposed = weightedTopMatch(remainingCandidates);
+      const proposedUid = typeof proposed.presence.ownerUid === "string" ?
+        proposed.presence.ownerUid :
+        "";
+      if (proposedUid) {
+        const candidateBlockSnapshot = await transaction.get(
+          blockListRef(proposedUid),
+        );
+        const candidateBlockedUserIds = blockedUidSet(
+          candidateBlockSnapshot.data()?.block_list,
+        );
+        if (!candidateBlockedUserIds.has(uid)) {
+          selected = proposed;
+          break;
+        }
+      }
+      remainingCandidates = remainingCandidates.filter(
+        (candidate) => candidate.presenceId !== proposed.presenceId,
+      );
+    }
+
     requester.matchAttempted = true;
     requester.lastMatchAttemptAt = now;
     if (requesterFrequency !== "high") {
@@ -999,12 +1045,11 @@ export const requestStationMatch = onCall(async (request) => {
       );
     }
     state.presences[presenceId] = requester;
-    if (candidates.length === 0) {
+    if (selected == null) {
       transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
       return {status: "none"};
     }
 
-    const selected = weightedTopMatch(candidates);
     const recipientHash = typeof selected.presence.ownerKey === "string"
       ? selected.presence.ownerKey
       : "";
@@ -1138,10 +1183,42 @@ export const respondToStationMatch = onCall(async (request) => {
       return viewerMatchResult(match, uid);
     }
 
-    const [requesterUser, recipientUser] = await transaction.getAll(
+    const [
+      requesterUser,
+      recipientUser,
+      requesterBlockSnapshot,
+      recipientBlockSnapshot,
+    ] = await transaction.getAll(
       db.collection("users").doc(requesterUid),
       db.collection("users").doc(recipientUid),
+      blockListRef(requesterUid),
+      blockListRef(recipientUid),
     );
+    const requesterBlockedUserIds = blockedUidSet(
+      requesterBlockSnapshot.data()?.block_list,
+    );
+    const recipientBlockedUserIds = blockedUidSet(
+      recipientBlockSnapshot.data()?.block_list,
+    );
+    if (requesterBlockedUserIds.has(recipientUid) ||
+        recipientBlockedUserIds.has(requesterUid)) {
+      const expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + matchTtlMs);
+      match.status = "rejected";
+      match.expiresAt = expiresAt;
+      state.activeMatches[matchId] = match;
+      delete state.locks[String(match.requesterUidHash ?? "")];
+      delete state.locks[String(match.recipientUidHash ?? "")];
+      transaction.set(stateRef(stationId), matchingStateData(state, nowMs));
+      transaction.set(
+        matchInboxRef(matching, requesterUid),
+        inboxData(match, requesterUid, "rejected", expiresAt, now),
+      );
+      transaction.set(
+        matchInboxRef(matching, recipientUid),
+        inboxData(match, recipientUid, "rejected", expiresAt, now),
+      );
+      return {status: "rejected", matchId};
+    }
     const sharedCategoryIds = stringList(
       match.sharedCategoryIds,
       maxInterestCategories,

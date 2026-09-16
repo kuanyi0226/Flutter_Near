@@ -13,6 +13,7 @@ import '../classes/station.dart';
 import '../classes/chat_message.dart';
 import '../classes/artifact.dart';
 import '../services/achievement_service.dart';
+import '../services/auth_service.dart';
 import '../services/avatar_cache_manager.dart';
 import '../services/badge_service.dart';
 import '../services/station/chatroom_service.dart';
@@ -2046,6 +2047,54 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         !message.isGuardianBlessing;
   }
 
+  Future<void> _blockMessageSender(ChatMessage message) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          title: const Text(
+            '封鎖這位使用者？',
+            style: TextStyle(color: AppColors.titleText),
+          ),
+          content: const Text(
+            '封鎖後將不再顯示對方的聊天室訊息與幻象字條，也不會再與對方配對。',
+            style: TextStyle(color: AppColors.bodyText, height: 1.5),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('確認封鎖'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await AuthService.blockUser(message.senderId);
+      if (!mounted) return;
+      setState(() {
+        _cachedMessages = _cachedMessages
+            .where((item) => item.senderId != message.senderId)
+            .toList(growable: false);
+      });
+      _chatMessengerKey.currentState?.showSnackBar(
+        const SnackBar(content: Text('已封鎖此使用者')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _chatMessengerKey.currentState?.showSnackBar(
+        const SnackBar(content: Text('目前無法封鎖，請稍後再試')),
+      );
+    }
+  }
+
   // 長按訊息時跳出的小工具清單
   void _showMessageMenu(ChatMessage message, bool isMe) {
     final messenger = ScaffoldMessenger.of(context);
@@ -2109,6 +2158,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                       contentId: '',
                       contentSummary: message.text,
                     );
+                  },
+                ),
+              if (_canReportMessage(message, isMe))
+                ListTile(
+                  leading: const Icon(
+                    Icons.block_rounded,
+                    color: Colors.redAccent,
+                  ),
+                  title: const Text(
+                    '封鎖此使用者',
+                    style: TextStyle(color: Colors.redAccent),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    unawaited(_blockMessageSender(message));
                   },
                 ),
             ],

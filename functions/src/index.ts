@@ -960,7 +960,7 @@ export const sendMailNotification = onDocumentCreated("users/{userId}/mailbox/{m
 
     const userData = userDoc.data();
     if (!userData) return;
-    
+
     // 2. 檢查設定與裝置 token。相容舊版單一 fcmToken。
     const wantsMailNotif = wantsMailNotification(userData);
     const tokens = notificationTokens(userData);

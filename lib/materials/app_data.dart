@@ -5,6 +5,7 @@ class AppData {
   static const String email = 'near.taiwan@gmail.com';
 
   static StationUser? stationUser;
+  static Set<String> blockedUserIds = <String>{};
   static String? checkinDate; // for daliy check in
 
   static int MascotFullLimit = 2;

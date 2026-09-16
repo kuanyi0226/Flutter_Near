@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../classes/artifact.dart';
 import '../../classes/chat_message.dart';
+import '../../materials/app_data.dart';
 import '../transaction_service.dart';
 
 class ChatRoomStationStatus {
@@ -309,6 +310,9 @@ class ChatroomService {
         .map(
           (snapshot) => snapshot.docs
               .map((doc) => ChatMessage.fromJson(doc.data(), messageId: doc.id))
+              .where(
+                (message) => !AppData.blockedUserIds.contains(message.senderId),
+              )
               .toList(growable: false),
         );
   }

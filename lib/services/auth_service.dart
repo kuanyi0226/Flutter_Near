@@ -24,9 +24,26 @@ class AuthService {
   // 的載入或建立。讓 AuthPage 等待同一輪初始化，避免把新帳號誤判為
   // 後端使用者資料遺失而登出。
   static Future<StationUser>? _pendingGoogleUserInitialization;
+  static Future<StationUser>? _pendingAppleUserInitialization;
 
   static Future<StationUser>? get pendingGoogleUserInitialization =>
       _pendingGoogleUserInitialization;
+
+  static Future<StationUser>? get pendingAppleUserInitialization =>
+      _pendingAppleUserInitialization;
+
+  static void _loadBlockedUserIds(
+    DocumentSnapshot<Map<String, dynamic>> snapshot,
+  ) {
+    final rawBlockedUserIds = snapshot.data()?['block_list'];
+    AppData.blockedUserIds = rawBlockedUserIds is List
+        ? rawBlockedUserIds
+              .whereType<String>()
+              .map((uid) => uid.trim())
+              .where((uid) => uid.isNotEmpty)
+              .toSet()
+        : <String>{};
+  }
 
   /// 讀取並立即清除新手教學狀態，確保同一次註冊只播放一次。
   static bool consumeNewUserTutorialFlag() {
@@ -40,6 +57,9 @@ class AuthService {
 
   static DocumentReference<Map<String, dynamic>> _guardianListRef(String uid) =>
       _userCol.doc(uid).collection('guardian').doc('guardian_list');
+
+  static DocumentReference<Map<String, dynamic>> _blockListRef(String uid) =>
+      _userCol.doc(uid).collection('data').doc('block_list');
 
   static List<String> _readGuardianIds(
     DocumentSnapshot<Map<String, dynamic>> snapshot,
@@ -61,9 +81,11 @@ class AuthService {
     final snapshots = await Future.wait([
       docRef.get(),
       _guardianListRef(uid).get(),
+      _blockListRef(uid).get(),
     ]);
     final snap = snapshots[0];
     final guardianSnapshot = snapshots[1];
+    final blockListSnapshot = snapshots[2];
     final guardianIds = _readGuardianIds(guardianSnapshot);
 
     if (snap.exists) {
@@ -109,6 +131,7 @@ class AuthService {
       }
 
       data['guardian_ids'] = guardianIds;
+      _loadBlockedUserIds(blockListSnapshot);
 
       final info = StationUser.fromJson(data);
       AppData.stationUser = info;
@@ -152,6 +175,7 @@ class AuthService {
 
       await docRef.set(payload);
       AppData.stationUser = info;
+      AppData.blockedUserIds = <String>{};
       await _updateFcmToken(uid, payload);
       return info;
     }
@@ -238,6 +262,35 @@ class AuthService {
     }
   }
 
+  /// Sign in with Apple，沿用 Google 的使用者初始化與新手教學判斷。
+  static Future<StationUser> signInWithApple() async {
+    _shouldShowNewUserTutorial = false;
+
+    final appleProvider = AppleAuthProvider()
+      ..addScope('email')
+      ..addScope('name');
+
+    final initialization = () async {
+      final cred = await _auth.signInWithProvider(appleProvider);
+      final user = cred.user!;
+
+      return _loadOrCreateUserInfo(
+        firebaseUser: user,
+        userName: '匿名用戶',
+        imgUrl: user.photoURL,
+      );
+    }();
+    _pendingAppleUserInitialization = initialization;
+
+    try {
+      return await initialization;
+    } finally {
+      if (identical(_pendingAppleUserInitialization, initialization)) {
+        _pendingAppleUserInitialization = null;
+      }
+    }
+  }
+
   /// Load user info when the app starts if already authenticated
   static Future<StationUser?> loadCurrentUserInfo() async {
     // 這裡不能清除 _shouldShowNewUserTutorial。
@@ -249,9 +302,11 @@ class AuthService {
     final snapshots = await Future.wait([
       _userCol.doc(user.uid).get(),
       _guardianListRef(user.uid).get(),
+      _blockListRef(user.uid).get(),
     ]);
     final doc = snapshots[0];
     final guardianSnapshot = snapshots[1];
+    final blockListSnapshot = snapshots[2];
 
     if (!doc.exists) return null;
 
@@ -290,6 +345,7 @@ class AuthService {
 
     data['settings'] = settings;
     data.remove('notification');
+    _loadBlockedUserIds(blockListSnapshot);
 
     if (migration.isNotEmpty) {
       await _userCol.doc(user.uid).update(migration);
@@ -315,6 +371,7 @@ class AuthService {
       await NotificationService.unregisterForUser(uid);
     }
     AppData.stationUser = null;
+    AppData.blockedUserIds = <String>{};
     await GoogleSignIn().signOut();
     await _auth.signOut();
   }
@@ -347,6 +404,7 @@ class AuthService {
     );
 
     AppData.stationUser = null;
+    AppData.blockedUserIds = <String>{};
 
     try {
       await GoogleSignIn().signOut();
@@ -407,8 +465,69 @@ class AuthService {
       return;
     }
 
+    if (providerIds.contains(AppleAuthProvider.PROVIDER_ID)) {
+      final appleProvider = AppleAuthProvider()
+        ..addScope('email')
+        ..addScope('name');
+      final credential = await firebaseUser.reauthenticateWithProvider(
+        appleProvider,
+      );
+      final authorizationCode =
+          credential.additionalUserInfo?.authorizationCode;
+      if (authorizationCode == null || authorizationCode.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'missing-authorization-code',
+          message: 'Apple 未回傳撤銷登入授權所需的代碼',
+        );
+      }
+      await _auth.revokeTokenWithAuthorizationCode(authorizationCode);
+      return;
+    }
+
     // 其他登入供應商仍交由 Firebase 嘗試刪除；若登入時間過久，
     // Firebase 會回傳 requires-recent-login。
+  }
+
+  static bool isUserBlocked(String userId) {
+    return AppData.blockedUserIds.contains(userId.trim());
+  }
+
+  static Future<void> blockUser(String userId) async {
+    final currentUser = _auth.currentUser;
+    final blockedUserId = userId.trim();
+    if (currentUser == null) {
+      throw StateError('尚未登入');
+    }
+    if (blockedUserId.isEmpty || blockedUserId == currentUser.uid) {
+      throw StateError('無法封鎖這個使用者');
+    }
+    if (AppData.blockedUserIds.contains(blockedUserId)) return;
+
+    await CrashReportingService.runBoundary<void>(
+      feature: 'user_safety',
+      operation: 'block_user',
+      shouldReport: CrashReportingService.shouldReportFirebaseBoundaryError,
+      action: () => _db.runTransaction<void>((transaction) async {
+        final blockListRef = _blockListRef(currentUser.uid);
+        final snapshot = await transaction.get(blockListRef);
+        final rawBlockedUserIds = snapshot.data()?['block_list'];
+        final blockedUserIds = rawBlockedUserIds is List
+            ? rawBlockedUserIds
+                  .whereType<String>()
+                  .map((uid) => uid.trim())
+                  .where((uid) => uid.isNotEmpty)
+                  .toSet()
+            : <String>{};
+        if (blockedUserIds.contains(blockedUserId)) return;
+        final updatedBlockList = <String>[...blockedUserIds, blockedUserId];
+        if (snapshot.exists) {
+          transaction.update(blockListRef, {'block_list': updatedBlockList});
+        } else {
+          transaction.set(blockListRef, {'block_list': updatedBlockList});
+        }
+      }),
+    );
+    AppData.blockedUserIds = <String>{...AppData.blockedUserIds, blockedUserId};
   }
 
   /// 更新使用者暱稱

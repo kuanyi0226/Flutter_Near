@@ -1,6 +1,7 @@
 // lib/screens/login_page.dart
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../materials/app_colors.dart';
@@ -115,6 +116,35 @@ class _LoginPageState extends State<LoginPage> {
     return 'Google 登入失敗，請稍後再試';
   }
 
+  String _getAppleLoginErrorMessage(Object error) {
+    if (error is FirebaseAuthException) {
+      switch (error.code) {
+        case 'account-exists-with-different-credential':
+          return '這個 Email 已使用其他登入方式註冊';
+        case 'credential-already-in-use':
+          return '這個 Apple 帳號已被其他帳號使用';
+        case 'user-disabled':
+          return '這個帳號已被停用';
+        case 'network-request-failed':
+          return '網路連線失敗，請確認網路後重試';
+        case 'too-many-requests':
+          return '嘗試登入次數過多，請稍後再試';
+        case 'web-context-cancelled':
+        case 'canceled':
+          return '已取消 Apple 登入';
+        default:
+          debugPrint(
+            'Apple login FirebaseAuthException: '
+            'code=${error.code}, message=${error.message}',
+          );
+          return 'Apple 登入失敗，請稍後再試';
+      }
+    }
+
+    debugPrint('Apple login error: $error');
+    return 'Apple 登入失敗，請稍後再試';
+  }
+
   Future<void> _handleEmailLogin() async {
     final email = _emailC.text.trim();
 
@@ -189,6 +219,34 @@ class _LoginPageState extends State<LoginPage> {
       debugPrintStack(stackTrace: stackTrace);
 
       _showError(_getGoogleLoginErrorMessage(error));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleAppleLogin() async {
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _loading = true;
+    });
+
+    try {
+      await AuthService.signInWithApple();
+
+      /*
+       * Apple 與 Google 使用相同的 AuthPage 入口、users/{uid} 初始化，
+       * 並由同一個新使用者 flag 決定是否顯示新手教學。
+       */
+    } catch (error, stackTrace) {
+      debugPrint('Apple login failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      _showError(_getAppleLoginErrorMessage(error));
     } finally {
       if (mounted) {
         setState(() {
@@ -388,6 +446,35 @@ class _LoginPageState extends State<LoginPage> {
                             ),
                           ),
                         ),
+
+                        if (defaultTargetPlatform == TargetPlatform.iOS) ...[
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 56,
+                            child: ElevatedButton.icon(
+                              onPressed: _loading ? null : _handleAppleLogin,
+                              icon: const Icon(Icons.apple, size: 24),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: Colors.black,
+                                disabledBackgroundColor: Colors.white24,
+                                disabledForegroundColor: Colors.black45,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                              ),
+                              label: const Text(
+                                '使用 Apple 登入',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
 
                         const Spacer(),
 

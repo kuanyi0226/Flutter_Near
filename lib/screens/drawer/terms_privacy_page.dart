@@ -138,7 +138,7 @@ final _privacySections = <_LegalSectionData>[
   _LegalSectionData(
     '02',
     '定位資料',
-    'Near 使用定位資料判斷你是否位於站點範圍，以及提供附近站點功能。我們原則上不向其他使用者顯示你的精確座標。你可以在裝置設定中關閉定位權限，但站點功能將無法使用。',
+    'Near 使用定位資料判斷你是否位於站點範圍，以及提供附近站點功能。精確座標只在你的裝置上用來計算與固定站點的距離，不會上傳、顯示給其他使用者或用於自動報到。你每次都必須主動點選站點才會進入。你可以拒絕或在裝置設定中關閉定位權限；其他不需要定位的功能仍可使用。',
   ),
   _LegalSectionData(
     '03',
@@ -227,7 +227,7 @@ class _LegalHeader extends StatelessWidget {
                 ),
                 SizedBox(height: 8),
                 Text(
-                  'LAST UPDATED  ·  2026/08/26',
+                  'LAST UPDATED  ·  2026/09/16',
                   style: TextStyle(
                     color: AppColors.primaryBlue,
                     fontFamily: 'monospace',
