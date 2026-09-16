@@ -45,6 +45,7 @@ class FirstBrewSlot {
   final Map<String, int> ingredients;
   final int brewHours;
   final int intensity;
+  final FirstBrewAttributes? attributes;
   final int attributeSeed;
   final String state;
 
@@ -58,6 +59,7 @@ class FirstBrewSlot {
     this.ingredients = const <String, int>{},
     this.brewHours = 0,
     this.intensity = 0,
+    this.attributes,
     this.attributeSeed = 0,
     this.state = 'empty',
   });
@@ -104,6 +106,7 @@ class FirstBrewSlot {
       ingredients: Map<String, int>.unmodifiable(ingredients),
       brewHours: (map['brewHours'] as num?)?.toInt() ?? 0,
       intensity: (map['intensity'] as num?)?.toInt() ?? 0,
+      attributes: _parseAttributes(map['attributes']),
       attributeSeed: (map['attributeSeed'] as num?)?.toInt() ?? 0,
       state: (map['state'] ?? 'brewing').toString(),
     );
@@ -113,6 +116,22 @@ class FirstBrewSlot {
     if (raw is Timestamp) return raw.toDate();
     if (raw is DateTime) return raw;
     return null;
+  }
+
+  static FirstBrewAttributes? _parseAttributes(dynamic raw) {
+    if (raw is! Map) return null;
+    final map = Map<String, dynamic>.from(raw);
+    return FirstBrewAttributes(
+      sweetness: _parseAttributeValue(map['sweetness']),
+      aroma: _parseAttributeValue(map['aroma']),
+      acidity: _parseAttributeValue(map['acidity']),
+      body: _parseAttributeValue(map['body']),
+      tannin: _parseAttributeValue(map['tannin']),
+    );
+  }
+
+  static int _parseAttributeValue(dynamic raw) {
+    return ((raw as num?)?.toInt() ?? 0).clamp(0, 100).toInt();
   }
 }
 

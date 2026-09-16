@@ -145,7 +145,7 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
     final uid = _uid;
     if (uid == null || _claimingSlots.contains(slot.index)) return;
 
-    final name = await _askBrewName();
+    final name = await _askBrewName(slot);
     if (name == null || name.trim().isEmpty || !mounted) return;
 
     setState(() => _claimingSlots.add(slot.index));
@@ -170,8 +170,14 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
     }
   }
 
-  Future<String?> _askBrewName() async {
+  Future<String?> _askBrewName(FirstBrewSlot slot) async {
     var brewName = '';
+    final attributes =
+        slot.attributes ??
+        widget.service.calculateAttributes(
+          slot.ingredients,
+          attributeSeed: slot.attributeSeed,
+        );
 
     return showDialog<String>(
       context: context,
@@ -185,32 +191,69 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
             fontWeight: FontWeight.bold,
           ),
         ),
-        content: TextField(
-          autofocus: true,
-          maxLength: 24,
-          textInputAction: TextInputAction.done,
-          style: const TextStyle(color: AppColors.titleText),
-          onChanged: (value) {
-            brewName = value;
-          },
-          onSubmitted: (value) {
-            final trimmed = value.trim();
-            if (trimmed.isEmpty) return;
-            Navigator.of(dialogContext).pop(trimmed);
-          },
-          decoration: InputDecoration(
-            labelText: '替這支酒命名',
-            labelStyle: const TextStyle(color: AppColors.bodyText),
-            filled: true,
-            fillColor: AppColors.backgroundDark,
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Colors.white12),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Color(0xFFC88766)),
-            ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '釀造 ${slot.brewHours} 小時　濃烈度 ${slot.intensity} / 5',
+                style: const TextStyle(color: AppColors.bodyText),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: FirstBrewConfig.dominantPriority
+                    .map((attribute) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.backgroundDark,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.white12),
+                        ),
+                        child: Text(
+                          '${FirstBrewConfig.attributeNameZh(attribute)} ${attributes.valueOf(attribute)}',
+                          style: const TextStyle(color: AppColors.titleText),
+                        ),
+                      );
+                    })
+                    .toList(growable: false),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                autofocus: true,
+                maxLength: 24,
+                textInputAction: TextInputAction.done,
+                style: const TextStyle(color: AppColors.titleText),
+                onChanged: (value) {
+                  brewName = value;
+                },
+                onSubmitted: (value) {
+                  final trimmed = value.trim();
+                  if (trimmed.isEmpty) return;
+                  Navigator.of(dialogContext).pop(trimmed);
+                },
+                decoration: InputDecoration(
+                  labelText: '替這支酒命名',
+                  labelStyle: const TextStyle(color: AppColors.bodyText),
+                  filled: true,
+                  fillColor: AppColors.backgroundDark,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Colors.white12),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFC88766)),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
