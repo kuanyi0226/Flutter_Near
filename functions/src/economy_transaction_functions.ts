@@ -1909,7 +1909,6 @@ const firstBrewMaterialIds = new Set([
 ]);
 
 async function grantFirstBrewMaterial(uid: string, data: Data): Promise<Data> {
-  const eventId = requireId(data.eventId, "eventId", 120);
   const itemId = requireInventoryId(data.itemId);
   if (!firstBrewMaterialIds.has(itemId)) {
     throw new HttpsError("invalid-argument", "初釀祭素材不合法。");
@@ -1924,14 +1923,6 @@ async function grantFirstBrewMaterial(uid: string, data: Data): Promise<Data> {
     "[material]twilight_spice": 0.7,
     "[material]oak_barrel": 1,
   };
-  const dailyGrantLimits: Record<string, number> = {
-    "[material]star_dew_fruit": 1,
-    "[material]first_bloom": 5,
-    "[material]wasteland_berry": 1,
-    "[material]september_wheat": 20,
-    "[material]twilight_spice": 20,
-    "[material]oak_barrel": 10,
-  };
   const dropRate = Math.min(
     requestedDropRate,
     maximumDropRates[itemId] ?? 0,
@@ -1939,51 +1930,14 @@ async function grantFirstBrewMaterial(uid: string, data: Data): Promise<Data> {
   if (dropRate <= 0 || randomInt(0, 1000000) >= dropRate * 1000000) {
     return {grantedAmount: 0};
   }
-  const dateKey = taipeiDateKey(new Date());
   const ref = userRef(uid);
   return db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     const current = userData(snapshot);
     const inventory = asInventory(current.inventory);
-    let grantedAmount = amount;
-    let limitedTimeEventStats = asObject(current.limitedTimeEventStats);
-    const economyStats = asObject(limitedTimeEventStats.firstBrewEconomy);
-    const dailyStats = asObject(economyStats[dateKey]);
-    const grantedToday = Math.max(0, safeInt(dailyStats[itemId]));
-    const dailyLimit = dailyGrantLimits[itemId] ?? 0;
-    if (grantedToday >= dailyLimit) {
-      return {grantedAmount: 0, inventory};
-    }
-    if (itemId === "[material]oak_barrel") {
-      const eventStats = asObject(limitedTimeEventStats[eventId]);
-      const alreadyGranted = Math.max(0, safeInt(eventStats.oakBarrelsGranted));
-      const remaining = 10 - alreadyGranted;
-      if (remaining <= 0) return {grantedAmount: 0, inventory};
-      grantedAmount = Math.min(grantedAmount, remaining);
-      limitedTimeEventStats = {
-        ...limitedTimeEventStats,
-        [eventId]: {
-          ...eventStats,
-          oakBarrelsGranted: alreadyGranted + grantedAmount,
-        },
-      };
-    }
-    incrementInventory(inventory, itemId, grantedAmount);
-    limitedTimeEventStats = {
-      ...limitedTimeEventStats,
-      firstBrewEconomy: {
-        ...economyStats,
-        [dateKey]: {
-          ...dailyStats,
-          [itemId]: grantedToday + grantedAmount,
-        },
-      },
-    };
-    writeUserEconomy(transaction, ref, {
-      inventory,
-      extra: {limitedTimeEventStats},
-    });
-    return {grantedAmount, inventory};
+    incrementInventory(inventory, itemId, amount);
+    writeUserEconomy(transaction, ref, {inventory});
+    return {grantedAmount: amount, inventory};
   });
 }
 
