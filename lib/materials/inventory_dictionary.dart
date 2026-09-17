@@ -298,6 +298,22 @@ class InventoryDictionary {
       imagePath: 'assets/img/guardian/summon/thor_summon.png',
       description: '用來迎請守護神「索爾」。',
     ),
+    '[item]guardian_token_mazu': InventoryItemDef(
+      id: '[item]guardian_token_mazu',
+      nameZh: '歸航符',
+      nameEn: 'Homeward Voyage Talisman',
+      imagePath: 'assets/img/guardian/token/mazu_token.png',
+      description:
+          '一枚承載天后祝福的歸航符，以帆船與海浪象徵跨越風浪後平安歸來，祈願每一次遠行都有人守望、每一段漂泊終能找到歸途，記錄你與媽祖的相遇。',
+    ),
+
+    '[item]guardian_summon_mazu': InventoryItemDef(
+      id: '[item]guardian_summon_mazu',
+      nameZh: '媽祖迎神契',
+      nameEn: 'Mazu Summon Sigil',
+      imagePath: 'assets/img/guardian/summon/mazu_summon.png',
+      description: '用來迎請守護神「媽祖」。',
+    ),
 
     // Limited Time Event：初釀祭素材。活動結束後仍保留在背包中，
     // 因此名稱、圖片與描述永久由 InventoryDictionary 作為唯一資料來源。
