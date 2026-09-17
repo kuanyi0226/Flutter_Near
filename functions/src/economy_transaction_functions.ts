@@ -751,7 +751,7 @@ async function changeCivilizationCharacter(
   data: Data,
 ): Promise<Data> {
   const characterId = requireId(data.characterId, "characterId", 100);
-  const allowed = new Set(["ra", "hathor", "thoth", "ptah"]);
+  const allowed = new Set(["sakura_miko", "dawn_priest"]);
   if (!allowed.has(characterId)) {
     throw new HttpsError("invalid-argument", "文明英靈不合法。");
   }
