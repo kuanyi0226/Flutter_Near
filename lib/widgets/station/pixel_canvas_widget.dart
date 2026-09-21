@@ -505,66 +505,79 @@ class _PixelCanvasWidgetState extends State<PixelCanvasWidget> {
         ),
         // Canvas
         Expanded(
-          child: StreamBuilder<Map<String, Color>>(
-            stream: _canvasStream,
-            builder: (context, snapshot) {
-              final pixelMap = <String, Color>{
-                ...(snapshot.data ?? const <String, Color>{}),
-                ..._optimisticPixels,
-              };
-              return Container(
-                color: AppColors.backgroundDark,
-                child: Center(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final canvasSize =
-                          constraints.maxWidth < constraints.maxHeight
-                          ? constraints.maxWidth
-                          : constraints.maxHeight;
-                      return InteractiveViewer(
-                        minScale: 0.1,
-                        maxScale: 50,
-                        child: GestureDetector(
-                          onTapUp: (details) => _onCanvasTap(
-                            details,
-                            BoxConstraints.tightFor(
-                              width: canvasSize,
-                              height: canvasSize,
-                            ),
-                          ),
-                          child: Container(
-                            width: canvasSize,
-                            height: canvasSize,
-                            decoration: BoxDecoration(
-                              color: AppColors.backgroundDark,
-                              border: Border.all(
-                                color: AppColors.primaryBlue.withValues(
-                                  alpha: 0.4,
+          child: Column(
+            children: [
+              Expanded(
+                child: StreamBuilder<Map<String, Color>>(
+                  stream: _canvasStream,
+                  builder: (context, snapshot) {
+                    final pixelMap = <String, Color>{
+                      ...(snapshot.data ?? const <String, Color>{}),
+                      ..._optimisticPixels,
+                    };
+                    return Container(
+                      color: AppColors.backgroundDark,
+                      child: Center(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final canvasSize =
+                                constraints.maxWidth < constraints.maxHeight
+                                ? constraints.maxWidth
+                                : constraints.maxHeight;
+                            return InteractiveViewer(
+                              minScale: 0.1,
+                              maxScale: 50,
+                              child: GestureDetector(
+                                onTapUp: (details) => _onCanvasTap(
+                                  details,
+                                  BoxConstraints.tightFor(
+                                    width: canvasSize,
+                                    height: canvasSize,
+                                  ),
                                 ),
-                                width: 1.5,
-                              ),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: AppColors.glowShadow,
-                                  blurRadius: 20,
-                                  spreadRadius: 2,
+                                child: Container(
+                                  width: canvasSize,
+                                  height: canvasSize,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.backgroundDark,
+                                    border: Border.all(
+                                      color: AppColors.primaryBlue.withValues(
+                                        alpha: 0.4,
+                                      ),
+                                      width: 1.5,
+                                    ),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: AppColors.glowShadow,
+                                        blurRadius: 20,
+                                        spreadRadius: 2,
+                                      ),
+                                    ],
+                                  ),
+                                  child: CustomPaint(
+                                    painter: CanvasPainter(
+                                      gridSize: widget.gridSize,
+                                      pixelMap: pixelMap,
+                                    ),
+                                  ),
                                 ),
-                              ],
-                            ),
-                            child: CustomPaint(
-                              painter: CanvasPainter(
-                                gridSize: widget.gridSize,
-                                pixelMap: pixelMap,
                               ),
-                            ),
-                          ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4, bottom: 8),
+                child: Text(
+                  '可用兩指縮放畫布',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+              ),
+            ],
           ),
         ),
       ],
