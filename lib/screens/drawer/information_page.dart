@@ -1,5 +1,6 @@
 // lib/screens/drawer/information_page.dart
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:near/screens/drawer/terms_privacy_page.dart';
 import 'package:near/screens/drawer/update_history_page.dart';
@@ -80,7 +81,10 @@ class InformationPage extends StatefulWidget {
 }
 
 class _InformationPageState extends State<InformationPage> {
-  static final Uri _feedbackUri = Uri.https('near-6dcb3.web.app', '/feedback');
+  static final Uri _feedbackBaseUri = Uri.https(
+    'near-6dcb3.web.app',
+    '/feedback',
+  );
   static final Uri _instructionUri = Uri.https(
     'near-6dcb3.web.app',
     '/instruction',
@@ -110,8 +114,20 @@ class _InformationPageState extends State<InformationPage> {
 
   Future<void> _openFeedback() async {
     try {
+      final platform = switch (defaultTargetPlatform) {
+        TargetPlatform.iOS => 'ios',
+        TargetPlatform.android => 'android',
+        _ => null,
+      };
+      final queryParameters = <String, String>{
+        'appVersion': AppData.app_version,
+      };
+      if (platform != null) queryParameters['platform'] = platform;
+      final feedbackUri = _feedbackBaseUri.replace(
+        queryParameters: queryParameters,
+      );
       final launched = await launchUrl(
-        _feedbackUri,
+        feedbackUri,
         mode: LaunchMode.inAppBrowserView,
       );
       if (!launched && mounted) {
