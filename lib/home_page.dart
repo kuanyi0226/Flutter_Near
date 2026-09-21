@@ -6,6 +6,7 @@ import 'package:near/widgets/promo_carousel_widget.dart';
 import '../materials/app_colors.dart';
 import '../materials/app_data.dart';
 import '../materials/guardian_info.dart'; // 顏色統一從這裡來，詳見 design.md
+import '../materials/init_lines.dart';
 import '../services/interest_service.dart';
 import '../widgets/interest_widgets.dart';
 import './screens/station_selection_page.dart'; // 確保路徑正確
@@ -194,7 +195,7 @@ class _HomePageState extends State<HomePage> {
                             color: AppColors.primaryBlue,
                             child: PromoCarouselWidget(),
                           ),
-                          const SizedBox(height: 40),
+                          const SizedBox(height: 16),
 
                           // ── Welcome Text ──
                           const Text(
@@ -215,8 +216,11 @@ class _HomePageState extends State<HomePage> {
                               height: 1.5,
                             ),
                           ),
+                          const SizedBox(height: 10),
+                          const _InitLinePanel(),
 
                           const Spacer(),
+                          const SizedBox(height: 15),
 
                           // ── Call to Action Button - 搜尋附近站點（主要按鈕）──
                           _PrimaryGlowButton(
@@ -304,6 +308,170 @@ class _HomePageState extends State<HomePage> {
             child: IgnorePointer(child: _EquippedGuardianOverlay()),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _InitLinePanel extends StatefulWidget {
+  const _InitLinePanel();
+
+  @override
+  State<_InitLinePanel> createState() => _InitLinePanelState();
+}
+
+class _InitLinePanelState extends State<_InitLinePanel>
+    with WidgetsBindingObserver {
+  static const Duration _displayDuration = Duration(seconds: 7);
+
+  late final List<String> _lines;
+  Timer? _timer;
+  int _currentIndex = 0;
+  bool? _tickerModeEnabled;
+  bool _isAppActive = true;
+  double _horizontalDragDistance = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lines = List<String>.of(InitLines.values)..shuffle(math.Random());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppActive = state == AppLifecycleState.resumed;
+    _timer?.cancel();
+    if (_isAppActive) _scheduleNextLine();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (_tickerModeEnabled == enabled) return;
+
+    final wasEnabled = _tickerModeEnabled;
+    _tickerModeEnabled = enabled;
+    _timer?.cancel();
+
+    if (!enabled || _lines.isEmpty) return;
+    if (wasEnabled == false) {
+      _lines.shuffle(math.Random());
+      _currentIndex = 0;
+    }
+    _scheduleNextLine();
+  }
+
+  void _scheduleNextLine() {
+    _timer?.cancel();
+    if (!_isAppActive || _tickerModeEnabled != true || _lines.length <= 1) {
+      return;
+    }
+    _timer = Timer(_displayDuration, () {
+      if (!mounted || _tickerModeEnabled != true) return;
+      _showRelativeLine(1);
+    });
+  }
+
+  void _showRelativeLine(int offset) {
+    if (_lines.isEmpty) return;
+    setState(() {
+      _currentIndex = (_currentIndex + offset) % _lines.length;
+    });
+    _scheduleNextLine();
+  }
+
+  void _handleHorizontalDragStart(DragStartDetails details) {
+    _horizontalDragDistance = 0;
+  }
+
+  void _handleHorizontalDragUpdate(DragUpdateDetails details) {
+    _horizontalDragDistance += details.delta.dx;
+  }
+
+  void _handleHorizontalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final dragDistance = _horizontalDragDistance;
+    _horizontalDragDistance = 0;
+
+    final direction = dragDistance.abs() >= 28
+        ? dragDistance
+        : velocity.abs() >= 300
+        ? velocity
+        : 0.0;
+    if (direction == 0) return;
+
+    _showRelativeLine(direction.isNegative ? 1 : -1);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_lines.isEmpty) return const SizedBox(height: 60);
+
+    return SizedBox(
+      height: 60,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground.withValues(alpha: .56),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: AppColors.primaryBlue.withValues(alpha: .2),
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: AppColors.softShadow,
+              blurRadius: 8,
+              offset: Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Semantics(
+          label: '提示台詞，左右滑動切換',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: _handleHorizontalDragStart,
+            onHorizontalDragUpdate: _handleHorizontalDragUpdate,
+            onHorizontalDragEnd: _handleHorizontalDragEnd,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: LayoutBuilder(
+                builder: (context, constraints) => AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  transitionBuilder: (child, animation) =>
+                      FadeTransition(opacity: animation, child: child),
+                  child: SizedBox(
+                    key: ValueKey(_lines[_currentIndex]),
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SizedBox(
+                        width: constraints.maxWidth,
+                        child: Text(
+                          _lines[_currentIndex],
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: AppColors.titleText,
+                            fontSize: 13,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
