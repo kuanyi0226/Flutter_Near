@@ -3,8 +3,11 @@
   "scripts": {
     "sync:event-limits": "node scripts/sync-regional-event-limits.js",
     "build": "npm run sync:event-limits && tsc",
+    "backfill:wiki-search": "node scripts/backfill-wiki-search.js",
     "build:watch": "tsc --watch",
     "serve": "npm run build && firebase emulators:start --only functions",
+    "test:functions": "node --test test/wiki_functions.test.js",
+    "test:rules": "node --test test/wiki_rules.test.js",
     "shell": "npm run build && firebase functions:shell",
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
@@ -19,8 +22,10 @@
     "firebase-functions": "^7.0.0"
   },
   "devDependencies": {
-    "typescript": "^5.7.3",
-    "firebase-functions-test": "^3.4.1"
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0",
+    "firebase-functions-test": "^3.4.1",
+    "typescript": "^5.7.3"
   },
   "private": true
 }

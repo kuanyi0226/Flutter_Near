@@ -34,6 +34,14 @@ export {
 } from "./interest_matching_functions";
 export {triggerStationWeather} from "./weather_functions";
 export {submitUserReport} from "./report_functions";
+export {
+  addStationWikiComment,
+  createStationWiki,
+  deleteStationWiki,
+  editStationWiki,
+  reactToStationWiki,
+  restoreStationWikiRevision,
+} from "./wiki_functions";
 export {verifyPrivateMailRecipient} from "./mail_recipient_functions";
 
 // 初始化 Admin SDK

@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../../materials/app_colors.dart';
 import '../station_events_widget.dart';
+import 'wiki_widget.dart';
 
 class InfoCenterWidget extends StatefulWidget {
   final String stationId;
@@ -34,7 +35,7 @@ class _InfoCenterWidgetState extends State<InfoCenterWidget> {
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [_buildTab('站點活動', 0), _buildTab('資源共享', 1)],
+            children: [_buildTab('站點活動', 0), _buildTab('站點 Wiki', 1)],
           ),
         ),
         // 內容區塊
@@ -46,13 +47,7 @@ class _InfoCenterWidgetState extends State<InfoCenterWidget> {
                   senderAvatar: widget.senderAvatar,
                   senderBadge: widget.senderBadge,
                 )
-              : const Center(
-                  child: Text(
-                    '資源共享中心建置中...\n敬請期待',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textBody, height: 1.5),
-                  ),
-                ),
+              : WikiWidget(stationId: widget.stationId),
         ),
       ],
     );

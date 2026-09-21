@@ -25,11 +25,25 @@ class ReportService {
     required String contentSummary,
     required String reportReason,
     String reportDetails = '',
+    String? wikiId,
+    String? commentId,
   }) async {
     final authenticatedUser = FirebaseAuth.instance.currentUser;
     if (authenticatedUser == null) {
       throw Exception('使用者未登入');
     }
+
+    final payload = <String, dynamic>{
+      'reportedUserId': reportedUserId,
+      'stationId': stationId,
+      'contentType': contentType,
+      'contentId': contentId,
+      'contentSummary': contentSummary,
+      'reportReason': reportReason,
+      'reportDetails': reportDetails,
+    };
+    if (wikiId != null) payload['wikiId'] = wikiId;
+    if (commentId != null) payload['commentId'] = commentId;
 
     await CrashReportingService.runBoundary<void>(
       feature: 'report',
@@ -38,15 +52,7 @@ class ReportService {
       action: () async {
         await _functions
             .httpsCallable('submitUserReport')
-            .call<Map<String, dynamic>>(<String, dynamic>{
-              'reportedUserId': reportedUserId,
-              'stationId': stationId,
-              'contentType': contentType,
-              'contentId': contentId,
-              'contentSummary': contentSummary,
-              'reportReason': reportReason,
-              'reportDetails': reportDetails,
-            });
+            .call<Map<String, dynamic>>(payload);
       },
     );
   }

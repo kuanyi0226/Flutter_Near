@@ -6,11 +6,22 @@ import 'package:firebase_core/firebase_core.dart';
 import '../services/report_service.dart';
 
 class ReportDialog extends StatefulWidget {
+  static const List<String> defaultReasons = <String>[
+    '惡意攻擊與謾罵',
+    '色情或令人不適的內容',
+    '廣告與垃圾訊息',
+    '洗版或惡意破壞',
+    '其他',
+  ];
+
   final String reportedUserId;
   final String stationId;
   final String contentType;
   final String contentId;
   final String contentSummary;
+  final List<String> reasons;
+  final String? wikiId;
+  final String? commentId;
 
   const ReportDialog({
     super.key,
@@ -19,6 +30,9 @@ class ReportDialog extends StatefulWidget {
     required this.contentType,
     required this.contentId,
     required this.contentSummary,
+    this.reasons = defaultReasons,
+    this.wikiId,
+    this.commentId,
   });
 
   /// 提供一個快速呼叫的靜態方法，讓其他頁面可以一行程式碼叫出檢舉框
@@ -29,6 +43,9 @@ class ReportDialog extends StatefulWidget {
     required String contentType,
     required String contentId,
     required String contentSummary,
+    List<String> reasons = defaultReasons,
+    String? wikiId,
+    String? commentId,
   }) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final submitted = await showDialog<bool>(
@@ -39,12 +56,15 @@ class ReportDialog extends StatefulWidget {
         contentType: contentType,
         contentId: contentId,
         contentSummary: contentSummary,
+        reasons: reasons,
+        wikiId: wikiId,
+        commentId: commentId,
       ),
     );
     if (submitted == true && messenger != null && messenger.mounted) {
       messenger.showSnackBar(
         const SnackBar(
-          content: Text('✅ 檢舉已送出，我們將盡快審核'),
+          content: Text('檢舉已送出，我們將盡快審核'),
           backgroundColor: Colors.green,
         ),
       );
@@ -56,18 +76,18 @@ class ReportDialog extends StatefulWidget {
 }
 
 class _ReportDialogState extends State<ReportDialog> {
-  String _selectedReason = '惡意攻擊與謾罵';
+  late String _selectedReason;
   final TextEditingController _detailsController = TextEditingController();
   bool _isSubmitting = false;
   String? _submitError;
 
-  final List<String> _reasons = [
-    '惡意攻擊與謾罵',
-    '色情或令人不適的內容',
-    '廣告與垃圾訊息',
-    '洗版或惡意破壞',
-    '其他',
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _selectedReason = widget.reasons.isEmpty
+        ? ReportDialog.defaultReasons.first
+        : widget.reasons.first;
+  }
 
   String _errorMessage(Object error) {
     if (error is FirebaseFunctionsException) {
@@ -110,6 +130,8 @@ class _ReportDialogState extends State<ReportDialog> {
         contentSummary: widget.contentSummary,
         reportReason: _selectedReason,
         reportDetails: _detailsController.text.trim(),
+        wikiId: widget.wikiId,
+        commentId: widget.commentId,
       );
 
       if (mounted) {
@@ -157,12 +179,17 @@ class _ReportDialogState extends State<ReportDialog> {
                   borderRadius: BorderRadius.circular(8),
                 ),
               ),
-              items: _reasons
-                  .map(
-                    (reason) =>
-                        DropdownMenuItem(value: reason, child: Text(reason)),
-                  )
-                  .toList(),
+              items:
+                  (widget.reasons.isEmpty
+                          ? ReportDialog.defaultReasons
+                          : widget.reasons)
+                      .map(
+                        (reason) => DropdownMenuItem(
+                          value: reason,
+                          child: Text(reason),
+                        ),
+                      )
+                      .toList(),
               onChanged: (val) {
                 if (val != null) setState(() => _selectedReason = val);
               },
