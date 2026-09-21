@@ -9,6 +9,7 @@ import '../materials/inventory_dictionary.dart';
 import '../services/achievement_service.dart';
 import '../services/game_core_service.dart';
 import '../services/workshop_service.dart';
+import '../widgets/inventory_item_info_dialog.dart';
 import '../widgets/phase_diagram_widget.dart';
 
 class WorkshopPage extends StatefulWidget {
@@ -1059,25 +1060,42 @@ class _RequirementsPanel extends StatelessWidget {
               final required = entry.value * quantity;
               final owned = (inventory[entry.key] as num?)?.toInt() ?? 0;
               final enough = owned >= required;
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: AppColors.cardBackground,
+              final accent = enough
+                  ? AppColors.primaryBlue
+                  : AppColors.accentPink;
+              return Material(
+                color: AppColors.cardBackground,
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color:
-                        (enough ? AppColors.primaryBlue : AppColors.accentPink)
-                            .withValues(alpha: .42),
-                  ),
+                  side: BorderSide(color: accent.withValues(alpha: .42)),
                 ),
-                child: Text(
-                  '${item.nameZh} $owned / $required',
-                  style: TextStyle(
-                    color: enough
-                        ? AppColors.primaryBlue
-                        : AppColors.accentPink,
-                    fontSize: 11,
-                    fontFamily: 'monospace',
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () =>
+                      unawaited(showInventoryItemInfoDialog(context, item)),
+                  child: Stack(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
+                        child: Text(
+                          '${item.nameZh} $owned / $required',
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 5,
+                        top: 4,
+                        child: Icon(
+                          Icons.search_rounded,
+                          color: accent.withValues(alpha: .78),
+                          size: 9,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );

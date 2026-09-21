@@ -25,28 +25,31 @@ class InventoryDictionary {
       nameEn: 'Lumen Sand',
       imagePath: 'assets/img/collections/materials/lumen_sand.png',
       description:
-          '廢土上散落的殘留物。它不是普通的灰塵，而是帶有微弱光芒、彷彿在訴說著過往記憶的發光砂礫。可以在每個站點透過採集器獲得。',
+          '廢土上散落的殘留物。它不是普通的灰塵，而是帶有微弱光芒、彷彿在訴說著過往記憶的發光砂礫。\n獲取方式：在每個站點「採集場」透過租用採集器獲得。',
     ),
     '[material]stasis_amber': InventoryItemDef(
       id: '[material]stasis_amber',
       nameZh: '凝滯琥珀',
       nameEn: 'Stasis Amber',
       imagePath: 'assets/img/collections/materials/stasis_amber.png',
-      description: '在低溫與壓力下，微光源砂被固化的模樣。代表著被小心封存、不願遺忘的記憶。',
+      description:
+          '在低溫與壓力下，微光源砂被固化的模樣。代表著被小心封存、不願遺忘的記憶。\n獲取方式：在首頁的「個人工作坊」進行「加工微光源砂」，在特定範圍的溫度、壓力下製作而成。',
     ),
     '[material]astral_essence': InventoryItemDef(
       id: '[material]astral_essence',
       nameZh: '星髓原液',
       nameEn: 'Astral Essence',
       imagePath: 'assets/img/collections/materials/astral_essence.png',
-      description: '由微光源砂經熔解與重構後形成的液態星質精華，流動如星河殘響，承載著未凝結的宇宙記憶。',
+      description:
+          '由微光源砂經熔解與重構後形成的液態星質精華，流動如星河殘響，承載著未凝結的宇宙記憶。\n獲取方式：在首頁的「個人工作坊」進行「加工微光源砂」，在特定範圍的溫度、壓力下製作而成。',
     ),
     '[material]aurora_breath': InventoryItemDef(
       id: '[material]aurora_breath',
       nameZh: '極光吐息',
       nameEn: 'Aurora Breath',
       imagePath: 'assets/img/collections/materials/aurora_breath.png',
-      description: '一團像極光一樣的彩色霧氣。霧氣呈現漩渦狀，給人一種溫暖、輕柔且正在向上消散的感覺。',
+      description:
+          '一團像極光一樣的彩色霧氣。霧氣呈現漩渦狀，給人一種溫暖、輕柔且正在向上消散的感覺。\n獲取方式：在首頁的「個人工作坊」進行「加工微光源砂」，在特定範圍的溫度、壓力下製作而成。',
     ),
     '[material]genesis_core': InventoryItemDef(
       id: '[material]genesis_core',
@@ -54,7 +57,7 @@ class InventoryDictionary {
       nameEn: 'Genesis Core',
       imagePath: 'assets/img/collections/materials/genesis_core.png',
       description:
-          '這是一個魔幻的物體。中心是一顆冰冷的幾何結晶，結晶表面流動著發光的水珠，而最外圍環繞著一圈淡淡的彩色星霧。三種狀態完美和諧地結合在一起。',
+          '這是一個魔幻的物體。中心是一顆冰冷的幾何結晶，結晶表面流動著發光的水珠，而最外圍環繞著一圈淡淡的彩色星霧。三種狀態完美和諧地結合在一起。\n獲取方式：在首頁的「個人工作坊」進行「加工微光源砂」，在特定範圍的溫度、壓力下製作而成。',
     ),
     '[material]wasteland_slag': InventoryItemDef(
       id: '[material]wasteland_slag',
@@ -62,7 +65,7 @@ class InventoryDictionary {
       nameEn: 'Wasteland Slag',
       imagePath: 'assets/img/collections/materials/wasteland_slag.png',
       description:
-          '共鳴爐在臨界崩潰後的產物。原本散發微光的星塵此時已完全碳化，融熔成一塊表面坑窪、暗淡無光的焦黑礦渣，並散發著刺鼻的硫磺味與微弱的餘熱。無法進行進一步的煉金加工，是廢土上最常見的工業廢料。',
+          '共鳴爐在臨界崩潰後的產物。原本散發微光的星塵此時已完全碳化，融熔成一塊表面坑窪、暗淡無光的焦黑礦渣，並散發著刺鼻的硫磺味與微弱的餘熱。無法進行進一步的煉金加工，是廢土上最常見的工業廢料。\n獲取方式：在首頁的「個人工作坊」進行「加工微光源砂」，在特定範圍的溫度、壓力下製作而成。',
     ),
     '[material]valhalla_echo': InventoryItemDef(
       id: '[material]valhalla_echo',
@@ -70,14 +73,15 @@ class InventoryDictionary {
       nameEn: 'Valhalla Echo',
       imagePath: 'assets/img/collections/materials/valhalla_echo.png',
       description:
-          '重複的英靈記憶殘片在英靈殿中彼此重疊後，凝結成的微弱迴響。它不再保有完整的記憶內容，只留下情感、執念與曾經存在過的證明。將其握在手中時，偶爾能聽見來自遙遠歲月的模糊低語。',
+          '重複的英靈記憶殘片在英靈殿中彼此重疊後，凝結成的微弱迴響。它不再保有完整的記憶內容，只留下情感、執念與曾經存在過的證明。將其握在手中時，偶爾能聽見來自遙遠歲月的模糊低語。\n獲取方式：在首頁蒼穹空間站「英靈殿」，獲得重複英靈記憶殘片時轉換而成。',
     ),
     '[material]broken_sistrum': InventoryItemDef(
       id: '[material]broken_sistrum',
       nameZh: '破碎的叉鈴',
       nameEn: 'Broken Sistrum',
       imagePath: 'assets/img/collections/materials/broken_sistrum.png',
-      description: '在對抗星塵鼠災後留下的古老叉鈴碎片。殘缺金屬仍保存著芭絲特安撫躁動星塵的微弱節奏。可於區域事件商店合成芭絲特迎神契',
+      description:
+          '在對抗星塵鼠災後留下的古老叉鈴碎片。殘缺金屬仍保存著芭絲特安撫躁動星塵的微弱節奏。可於區域事件商店合成芭絲特迎神契。\n獲取方式：完成站點「區域事件-區域異常(有機率發生的星塵鼠災)」有機率掉落。',
     ),
     '[material]mjolnir_residual_thunder': InventoryItemDef(
       id: '[material]mjolnir_residual_thunder',
@@ -86,63 +90,71 @@ class InventoryDictionary {
       imagePath:
           'assets/img/collections/materials/mjolnir_residual_thunder.png',
       description:
-          '在「雷暴斷訊」事件結束後凝聚而成的雷霆戰鎚殘骸。破碎的電光仍勉強維持著妙爾尼爾的輪廓，沒有金屬實體，卻保存著雷神之鎚不屈的力量。可於區域事件商店合成索爾迎神契。',
+          '在雷暴斷訊事件結束後凝聚而成的雷霆戰鎚殘骸。破碎的電光仍勉強維持著妙爾尼爾的輪廓，沒有金屬實體，卻保存著雷神之鎚不屈的力量。可於區域事件商店合成索爾迎神契。\n獲取方式：完成站點「區域事件-區域異常(有機率發生的雷暴斷訊)」有機率掉落。',
     ),
     '[material]mechanical_parts': InventoryItemDef(
       id: '[material]mechanical_parts',
       nameZh: '機械零件',
       nameEn: 'Mechanical Parts',
       imagePath: 'assets/img/collections/materials/mechanical_parts.png',
-      description: '從廢棄倉儲設備中拆下的齒輪、軸承與固定件。經過清理後仍能用於修復站點機械。',
+      description:
+          '從廢棄倉儲設備中拆下的齒輪、軸承與固定件。經過清理後仍能用於修復站點機械。\n獲取方式：完成站點「區域事件-文明回響(廢棄工廠)」有機率掉落。',
     ),
     '[material]purified_water': InventoryItemDef(
       id: '[material]purified_water',
       nameZh: '純淨水',
       nameEn: 'Purified Water',
       imagePath: 'assets/img/collections/materials/purified_water.png',
-      description: '由舊世封閉管線中回收並通過檢測的一瓶乾淨水源，是站點最安靜也最重要的補給。',
+      description:
+          '由舊世封閉管線中回收並通過檢測的一瓶乾淨水源，是站點最安靜也最重要的補給。\n獲取方式：完成站點「區域事件-文明回響(廢棄工廠)」有機率掉落。',
     ),
     '[material]circuit_board': InventoryItemDef(
       id: '[material]circuit_board',
       nameZh: '電路板',
       nameEn: 'Circuit Board',
       imagePath: 'assets/img/collections/materials/circuit_board.png',
-      description: '保存尚稱完整的舊世控制電路，可用來修復微光裝置與訊號設備。',
+      description:
+          '保存尚稱完整的舊世控制電路，可用來修復微光裝置與訊號設備。\n獲取方式：完成站點「區域事件-文明回響(廢棄工廠)」有機率掉落。',
     ),
     '[material]polymer_plastic': InventoryItemDef(
       id: '[material]polymer_plastic',
       nameZh: '高分子塑膠',
       nameEn: 'Polymer Plastic',
       imagePath: 'assets/img/collections/materials/polymer_plastic.png',
-      description: '耐候性仍然良好的舊世複合塑膠，可重新塑形成密封件與設備外殼。',
+      description:
+          '耐候性仍然良好的舊世複合塑膠，可重新塑形成密封件與設備外殼。\n獲取方式：完成站點「區域事件-文明回響(廢棄工廠)」有機率掉落。',
     ),
     '[material]plant_fiber': InventoryItemDef(
       id: '[material]plant_fiber',
       nameZh: '植物纖維',
       nameEn: 'Plant Fiber',
       imagePath: 'assets/img/collections/materials/plant_fiber.png',
-      description: '從無人森林中溫和分離的韌性纖維，母株仍保有再生能力，可用於織補與製作繩索。',
+      description:
+          '從無人森林中溫和分離的韌性纖維，母株仍保有再生能力，可用於織補與製作繩索。\n獲取方式：完成站點「區域事件-文明回響(風暴後的森林)」有機率掉落。',
     ),
     '[material]raw_timber': InventoryItemDef(
       id: '[material]raw_timber',
       nameZh: '原木',
       nameEn: 'Raw Timber',
       imagePath: 'assets/img/collections/materials/raw_timber.png',
-      description: '由枯死且確認不再生長的樹段取得，保留乾燥木紋與微弱樹脂氣味。',
+      description:
+          '由枯死且確認不再生長的樹段取得，保留乾燥木紋與微弱樹脂氣味。\n獲取方式：完成站點「區域事件-文明回響(風暴後的森林)」有機率掉落。',
     ),
     '[material]natural_dye': InventoryItemDef(
       id: '[material]natural_dye',
       nameZh: '天然染劑',
       nameEn: 'Natural Dye',
       imagePath: 'assets/img/collections/materials/natural_dye.png',
-      description: '由天然植物與礦物素材形成的染料粉末，可用於染色與物品外觀加工。',
+      description:
+          '由天然植物與礦物素材形成的染料粉末，可用於染色與物品外觀加工。\n獲取方式：完成站點「區域事件-文明回響(風暴後的森林)」有機率掉落。',
     ),
     '[item]resonance_proposal': InventoryItemDef(
       id: '[item]resonance_proposal',
       nameZh: '共鳴議案',
       nameEn: 'Resonance Proposal',
       imagePath: 'assets/img/collections/items/resonance_proposal.png',
-      description: '將居民共同的願望凝聚成可被整個站點感知的議案。唯有獲得足夠共鳴，它才能化為現實。可於站點「共識殿堂」提案',
+      description:
+          '將居民共同的願望凝聚成可被整個站點感知的議案。唯有獲得足夠共鳴，它才能化為現實。可於站點「共識殿堂」提案。\n獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]starfire_home_seed': InventoryItemDef(
       id: '[item]starfire_home_seed',
@@ -150,21 +162,21 @@ class InventoryDictionary {
       nameEn: 'Starfire Home Seed',
       imagePath: 'assets/img/collections/items/starfire_home_seed.png',
       description:
-          '封存著星火小屋的雛形，使用後星火將循著既定輪廓凝聚成一處棲身之所。可以在站點「星火小屋」建築小屋，即使不在該站點附近，也能透過「次元連結」使用站點功能。',
+          '封存著星火小屋的雛形，使用後星火將循著既定輪廓凝聚成一處棲身之所。可以在站點「星火小屋」建築小屋，即使不在該站點附近，也能透過「次元連結」使用站點功能。\n獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]paint_bottle': InventoryItemDef(
       id: '[item]paint_bottle',
       nameZh: '顏料瓶',
       nameEn: 'Paint Bottle',
       imagePath: 'assets/img/collections/items/paint_bottle.png',
-      description: '裝有七彩顏料的密封瓶，可在站點「圖騰」用於添加顏料。',
+      description: '裝有七彩顏料的密封瓶，可在站點「圖騰」用於添加顏料。\n獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]plain_envelope': InventoryItemDef(
       id: '[item]plain_envelope',
       nameZh: '普通信封',
       nameEn: 'Plain Envelope',
       imagePath: 'assets/img/collections/items/plain_envelope.png',
-      description: '平平無奇的白色普通信封，可在站點「荒野通訊局」寄送一般信件。',
+      description: '平平無奇的白色普通信封，可在站點「荒野通訊局」寄送一般信件。\n獲取方式：主頁「個人工作坊」製作。',
     ),
 
     '[item]heart_envelope': InventoryItemDef(
@@ -172,28 +184,29 @@ class InventoryDictionary {
       nameZh: '愛心信封',
       nameEn: 'Heart Envelope',
       imagePath: 'assets/img/collections/items/heart_envelope.png',
-      description: '印有紅色愛心圖案的粉色信封，適合在站點「荒野通訊局」寄送較為親密或特別的信件。',
+      description: '印有紅色愛心圖案的粉色信封，適合在站點「荒野通訊局」寄送較為親密或特別的信件。\n獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]key_of_reheritage': InventoryItemDef(
       id: '[item]key_of_reheritage',
       nameZh: '傳承重映之鑰',
       nameEn: 'Key of Re-heritage',
       imagePath: 'assets/img/collections/items/key_of_reheritage.png',
-      description: '蘊含光精靈純淨星光的神聖鑰匙，能在進入「文明回響」前洗去現有的文明英靈投影，重新映照不同文明世代的淨化技藝。',
+      description:
+          '蘊含光精靈純淨星光的神聖鑰匙，能在進入「文明回響」前洗去現有的文明英靈投影，重新映照不同文明世代的淨化技藝。\n獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]prayer_talisman': InventoryItemDef(
       id: '[item]prayer_talisman',
       nameZh: '祈願符',
       nameEn: 'Prayer Talisman',
       imagePath: 'assets/img/collections/items/prayer_talisman.png',
-      description: '在燈塔小祭壇進行一次一般祈願所需的符紙。',
+      description: '在燈塔小祭壇進行一次一般祈願所需的符紙。\n獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]charm': InventoryItemDef(
       id: '[item]charm',
       nameZh: '平安符',
       nameEn: 'Peace Charm',
       imagePath: 'assets/img/collections/items/charm.png',
-      description: '未能召來神靈時留下的溫和祝福',
+      description: '未能召來神靈時留下的溫和祝福。\n獲取方式：站點「光精靈-燈塔祈願」。',
     ),
 
     '[item]xylophone': InventoryItemDef(
@@ -201,28 +214,31 @@ class InventoryDictionary {
       nameZh: '木琴',
       nameEn: 'Xylophone',
       imagePath: 'assets/img/collections/items/xylophone.png',
-      description: '一組保存良好的簡易木琴。可以在站點電台的錄音室演奏它，將自己的演奏記錄進黑膠。',
+      description: '一組保存良好的簡易木琴。可以在站點電台的錄音室演奏它，將自己的演奏記錄進黑膠。\n獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]grand_piano': InventoryItemDef(
       id: '[item]grand_piano',
       nameZh: '鋼琴',
       nameEn: 'Grand Piano',
       imagePath: 'assets/img/collections/items/grand_piano.png',
-      description: '一架保存完整的三角鋼琴。可以在站點電台的錄音室演奏它，將自己的演奏記錄進黑膠。',
+      description:
+          '一架保存完整的三角鋼琴。可以在站點電台的錄音室演奏它，將自己的演奏記錄進黑膠。\n獲取方式：主頁蒼穹空間站「萬國交易所-公營商棧」。',
     ),
     '[item]mini_vinyl': InventoryItemDef(
       id: '[item]mini_vinyl',
       nameZh: '迷你黑膠',
       nameEn: 'Mini Vinyl',
       imagePath: 'assets/img/collections/items/mini_vinyl.png',
-      description: '尚未刻錄內容的小型黑膠唱片。完成一次錄音室創作後會消耗一張，並轉化為獨一無二的唱片收藏。',
+      description:
+          '尚未刻錄內容的小型黑膠唱片。完成一次錄音室創作後會消耗一張，並轉化為獨一無二的唱片收藏。獲取方式：主頁「個人工作坊」製作。',
     ),
     '[item]old_world_gramophone': InventoryItemDef(
       id: '[item]old_world_gramophone',
       nameZh: '舊時代唱片機',
       nameEn: 'Old World Gramophone',
       imagePath: 'assets/img/collections/items/old_world_gramophone.png',
-      description: '一台保存至今仍能運作的復古大喇叭唱片機。可放入玩家壓製的黑膠唱片，讓唱臂落針並播放其中記錄的音樂。',
+      description:
+          '一台保存至今仍能運作的復古大喇叭唱片機。可放入玩家壓製的黑膠唱片，讓唱臂落針並播放其中記錄的音樂。\n獲取方式：主頁蒼穹空間站「萬國交易所-公營商棧」。',
     ),
     '[item]guardian_token_konohanasakuya_hime': InventoryItemDef(
       id: '[item]guardian_token_konohanasakuya_hime',
@@ -322,42 +338,42 @@ class InventoryDictionary {
       nameZh: '星露果',
       nameEn: 'Star Dew Fruit',
       imagePath: 'assets/img/collections/materials/star_dew_fruit.png',
-      description: '夜露凝在果皮上形成微弱星光的果實，釀造時會帶來柔和而明亮的甜味。',
+      description: '夜露凝在果皮上形成微弱星光的果實，釀造時會帶來柔和而明亮的甜味。\n獲取方式：限時活動素材。',
     ),
     '[material]first_bloom': InventoryItemDef(
       id: '[material]first_bloom',
       nameZh: '初識花',
       nameEn: 'First Bloom',
       imagePath: 'assets/img/collections/materials/first_bloom.png',
-      description: '只在初秋短暫盛開的花朵，香氣清晰而短暫，是調整酒香的重要素材。',
+      description: '只在初秋短暫盛開的花朵，香氣清晰而短暫，是調整酒香的重要素材。\n獲取方式：限時活動素材。',
     ),
     '[material]wasteland_berry': InventoryItemDef(
       id: '[material]wasteland_berry',
       nameZh: '荒原莓',
       nameEn: 'Wasteland Berry',
       imagePath: 'assets/img/collections/materials/wasteland_berry.png',
-      description: '在荒地邊緣頑強生長的酸味莓果，能讓初釀呈現更鮮明清爽的輪廓。',
+      description: '在荒地邊緣頑強生長的酸味莓果，能讓初釀呈現更鮮明清爽的輪廓。\n獲取方式：限時活動素材。',
     ),
     '[material]september_wheat': InventoryItemDef(
       id: '[material]september_wheat',
       nameZh: '九月麥穗',
       nameEn: 'September Wheat',
       imagePath: 'assets/img/collections/materials/september_wheat.png',
-      description: '九月成熟的金色麥穗，乾燥後仍留有溫暖穀香，能增加酒體的醇厚感。',
+      description: '九月成熟的金色麥穗，乾燥後仍留有溫暖穀香，能增加酒體的醇厚感。\n獲取方式：限時活動素材。',
     ),
     '[material]twilight_spice': InventoryItemDef(
       id: '[material]twilight_spice',
       nameZh: '夜色香料',
       nameEn: 'Night Spice',
       imagePath: 'assets/img/collections/materials/night_spice.png',
-      description: '入夜後才散出氣味的深色香料，少量便能留下乾燥、收斂而深沉的尾韻澀味。',
+      description: '入夜後才散出氣味的深色香料，少量便能留下乾燥、收斂而深沉的尾韻澀味。\n獲取方式：限時活動素材。',
     ),
     '[material]oak_barrel': InventoryItemDef(
       id: '[material]oak_barrel',
       nameZh: '橡木桶',
       nameEn: 'Oak Barrel',
       imagePath: 'assets/img/collections/materials/oak_barrel.png',
-      description: '保存狀況良好的舊世橡木桶。可於一年一度的初釀祭製作獨一無二風味的佳釀。',
+      description: '保存狀況良好的舊世橡木桶。可於一年一度的初釀祭製作獨一無二風味的佳釀。\n獲取方式：限時活動素材。',
     ),
   };
 

@@ -105,6 +105,15 @@ class WorkshopService {
       fixedOutputItemId: '[item]heart_envelope',
     ),
     WorkshopRecipe(
+      id: 'craft_mini_vinyl',
+      category: WorkshopRecipeCategory.stationSupply,
+      requiredItems: {'[material]polymer_plastic': 10},
+      energyCostPerUnit: 10,
+      hoursPerUnit: 1,
+      coinCost: 0,
+      fixedOutputItemId: '[item]mini_vinyl',
+    ),
+    WorkshopRecipe(
       id: 'craft_prayer_talisman',
       category: WorkshopRecipeCategory.other,
       requiredItems: {

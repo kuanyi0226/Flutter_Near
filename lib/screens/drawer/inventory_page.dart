@@ -14,6 +14,7 @@ import '../../services/station/radio_service.dart';
 import '../../widgets/turntable_widget.dart';
 import '../../widgets/stamp_book_widget.dart';
 import '../../services/transaction_service.dart';
+import 'resource_catalog_page.dart';
 
 class _InventoryImageFallback extends StatelessWidget {
   final IconData icon;
@@ -265,6 +266,18 @@ class _InventoryPageState extends State<InventoryPage> {
     );
   }
 
+  Future<void> _openResourceCatalog() {
+    return Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ResourceCatalogPage()),
+    );
+  }
+
+  Future<void> _openStampBook() {
+    return Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const StampBookWidget()));
+  }
+
   // 🌟 3. 新增合成投影的方法
   Future<void> _synthesizeAvatar(String avatarId) async {
     final uid = AppData.stationUser?.uid;
@@ -422,26 +435,46 @@ class _InventoryPageState extends State<InventoryPage> {
           ),
         ),
         actions: [
-          TextButton.icon(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const StampBookWidget(),
-                ),
-              );
-            },
+          PopupMenuButton<String>(
+            tooltip: '背包工具列',
+            color: AppColors.cardBackground,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             icon: const Icon(
-              Icons.auto_stories_rounded,
+              Icons.more_horiz_rounded,
               color: Color(0xFFD7B56D),
-              size: 20,
             ),
-            label: const Text(
-              '紀念章冊',
-              style: TextStyle(
-                color: Color(0xFFD7B56D),
-                fontWeight: FontWeight.bold,
+            onSelected: (value) {
+              switch (value) {
+                case 'resources':
+                  _openResourceCatalog();
+                case 'stamps':
+                  _openStampBook();
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem<String>(
+                value: 'resources',
+                child: Row(
+                  children: [
+                    Icon(Icons.grid_view_rounded, color: Color(0xFFD7B56D)),
+                    SizedBox(width: 10),
+                    Text('資源圖鑑', style: TextStyle(color: AppColors.titleText)),
+                  ],
+                ),
               ),
-            ),
+              PopupMenuItem<String>(
+                value: 'stamps',
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_stories_rounded, color: Color(0xFFD7B56D)),
+                    SizedBox(width: 10),
+                    Text('紀念章冊', style: TextStyle(color: AppColors.titleText)),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(width: 8),
         ],
