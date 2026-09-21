@@ -74,4 +74,71 @@ void main() {
     await tester.tap(find.byKey(const Key('station-list-button')));
     expect(listOpened, isTrue);
   });
+
+  testWidgets(
+    'keeps nine stations readable, separated, and grounded on one baseline',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final stations = List<Station>.generate(
+        9,
+        (index) => Station(
+          parentId: 'nearby',
+          id: 'station-$index',
+          nameZh: '第${index + 1}個很長的附近倖存者站點名稱',
+          nameEn: 'Nearby Station ${index + 1}',
+          lat: 23 + index / 1000,
+          lon: 120 + index / 1000,
+          radius: 100,
+          tags: const ['test'],
+        ),
+      );
+
+      await tester.pumpWidget(buildScene(stations: stations));
+      await tester.pump(const Duration(seconds: 2));
+
+      final labelRects = <Rect>[];
+      final beaconBottoms = <double>[];
+      for (final station in stations) {
+        final labelFinder = find.byKey(Key('station-label-${station.id}'));
+        final beaconFinder = find.byKey(
+          Key('station-beacon-image-${station.id}'),
+        );
+
+        expect(labelFinder, findsOneWidget);
+        expect(beaconFinder, findsOneWidget);
+        expect(find.text(station.nameZh), findsOneWidget);
+
+        labelRects.add(tester.getRect(labelFinder));
+        beaconBottoms.add(tester.getRect(beaconFinder).bottom);
+
+        final text = tester.widget<Text>(find.text(station.nameZh));
+        expect(text.maxLines, isNull);
+        expect(text.overflow, isNull);
+        expect(text.style?.fontSize, 11.5);
+      }
+
+      labelRects.sort((a, b) => a.left.compareTo(b.left));
+      for (var index = 1; index < labelRects.length; index++) {
+        expect(labelRects[index - 1].right, lessThan(labelRects[index].left));
+      }
+
+      final baseline = beaconBottoms.first;
+      for (final bottom in beaconBottoms.skip(1)) {
+        expect(bottom, closeTo(baseline, 0.01));
+      }
+      expect(baseline, greaterThan(844 * 0.55));
+      expect(baseline, lessThan(844 * 0.75));
+
+      final firstLabel = find.byKey(Key('station-label-${stations.first.id}'));
+      final initialLeft = tester.getRect(firstLabel).left;
+      await tester.drag(
+        find.byType(StationExpeditionScene),
+        const Offset(-180, 0),
+      );
+      await tester.pump();
+      expect(tester.getRect(firstLabel).left, lessThan(initialLeft - 100));
+    },
+  );
 }

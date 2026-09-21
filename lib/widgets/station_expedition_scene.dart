@@ -97,9 +97,6 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
       _beacons[station.id] = _BeaconVisual(
         station: station,
         layoutSeed: _random.nextDouble(),
-        xJitter: (_random.nextDouble() - 0.5) * 0.025,
-        yJitter: (_random.nextDouble() - 0.5) * 0.012,
-        panoramaOffset: -_manualLookOffset,
         isVisible: !animateNew,
       );
 
@@ -158,24 +155,34 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
-        final markerWidth = _markerWidth(size, _beacons.length);
-        final panoramaWidth = _panoramaWidth(size);
-        final maximumLookOffset =
-            (panoramaWidth - size.width) / 2 - size.width * 0.22;
+        final markerWidth = _markerWidth(size);
+        final sceneWidth = _sceneWidth(size, _beacons.length, markerWidth);
+        final maximumLookOffset = math.max(
+          0.0,
+          (sceneWidth - size.width) / 2 - size.width * 0.22,
+        );
+        final lookOffset = _manualLookOffset
+            .clamp(-maximumLookOffset, maximumLookOffset)
+            .toDouble();
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onHorizontalDragUpdate: reduceMotion
-              ? null
-              : (details) {
-                  setState(() {
-                    _manualLookOffset = (_manualLookOffset + details.delta.dx)
-                        .clamp(-maximumLookOffset, maximumLookOffset);
-                  });
-                },
+          onHorizontalDragUpdate: (details) {
+            setState(() {
+              _manualLookOffset = (_manualLookOffset + details.delta.dx).clamp(
+                -maximumLookOffset,
+                maximumLookOffset,
+              );
+            });
+          },
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _buildPanorama(size, reduceMotion),
+              _buildPanorama(
+                size: size,
+                sceneWidth: sceneWidth,
+                lookOffset: lookOffset,
+                reduceMotion: reduceMotion,
+              ),
               Positioned.fill(
                 child: RepaintBoundary(
                   child: AnimatedBuilder(
@@ -210,6 +217,8 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
               ),
               _buildBeaconLayer(
                 size: size,
+                sceneWidth: sceneWidth,
+                lookOffset: lookOffset,
                 markerWidth: markerWidth,
                 reduceMotion: reduceMotion,
               ),
@@ -267,26 +276,31 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
     );
   }
 
-  Widget _buildPanorama(Size size, bool reduceMotion) {
+  Widget _buildPanorama({
+    required Size size,
+    required double sceneWidth,
+    required double lookOffset,
+    required bool reduceMotion,
+  }) {
     return AnimatedBuilder(
       animation: _ambientController,
       builder: (context, child) {
-        final panoramaWidth = _panoramaWidth(size);
         final travel = size.width * 0.2;
         final ambientOffset = reduceMotion
             ? 0.0
             : math.sin(_ambientController.value * math.pi * 2) * travel * 0.42;
         return Transform.translate(
-          offset: Offset(_manualLookOffset + ambientOffset, 0),
+          offset: Offset(lookOffset + ambientOffset, 0),
           child: OverflowBox(
-            minWidth: panoramaWidth,
-            maxWidth: panoramaWidth,
+            minWidth: sceneWidth,
+            maxWidth: sceneWidth,
             alignment: Alignment.center,
             child: Image.asset(
               'assets/img/station_expedition/wasteland_panorama.webp',
-              width: panoramaWidth,
+              width: sceneWidth,
               height: size.height,
-              fit: BoxFit.fill,
+              fit: BoxFit.fitHeight,
+              repeat: ImageRepeat.repeatX,
               filterQuality: FilterQuality.medium,
               errorBuilder: (context, error, stackTrace) =>
                   const ColoredBox(color: Color(0xFF17130F)),
@@ -297,65 +311,39 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
     );
   }
 
-  double _panoramaWidth(Size size) {
-    return math.max(size.width * 2.4, size.height * 2.0);
+  double _markerWidth(Size size) {
+    return (size.width * 0.34).clamp(116.0, 142.0);
   }
 
-  double _markerWidth(Size size, int count) {
-    if (count <= 4) return (size.width * 0.31).clamp(110.0, 142.0);
-    final rows = (count / 3).ceil().clamp(2, 5);
-    final widthLimit = size.width / 3.45;
-    final heightLimit = size.height * 0.4 / (rows * 1.58);
-    return math.min(widthLimit, heightLimit).clamp(72.0, 110.0);
+  double _sceneWidth(Size size, int count, double markerWidth) {
+    final basePanoramaWidth = math.max(size.width * 2.4, size.height * 2.0);
+    if (count <= 1) return basePanoramaWidth;
+
+    final gap = (markerWidth * 0.22).clamp(24.0, 32.0);
+    final groupWidth = count * markerWidth + (count - 1) * gap;
+    final sideInset = math.max(size.width * 0.22, 56.0);
+    return math.max(basePanoramaWidth, groupWidth + sideInset * 2);
   }
 
   List<Offset> _layoutSlots({
     required int count,
     required Size size,
+    required double sceneWidth,
     required double markerWidth,
   }) {
     if (count <= 0) return const [];
 
-    // y 代表燈塔底座接觸地面的座標。預留底部駕駛艙、提示文字與
-    // 站名標籤的空間，避免最下排站點被遮住。
-    final double minimumGroundY = size.height * 0.43;
-    final double maximumGroundY = math.min(
-      size.height * 0.69,
-      size.height - markerWidth * 0.52 - 112,
-    );
-
-    if (count == 1) {
-      return const [Offset(0.5, 0.61)];
-    }
-
-    // 5、6 個站點使用兩欄，給長站名更完整的水平空間；
-    // 數量更多時才改用三欄，並將每一排平均配置在安全高度內。
-    final int columns = count <= 6 ? 2 : 3;
-    final int rows = (count / columns).ceil();
-    final double left = columns == 2 ? 0.28 : 0.17;
-    final double right = columns == 2 ? 0.72 : 0.83;
+    // 所有燈塔共用同一條地表基準線；站點增加時只延伸水平場景，
+    // 不再堆疊成多列，避免燈塔漂浮在天空或站名互相遮擋。
+    final groundY = math.min(size.height * 0.67, size.height - 112);
+    final gap = (markerWidth * 0.22).clamp(24.0, 32.0);
+    final groupWidth = count * markerWidth + (count - 1) * gap;
+    final startX = (sceneWidth - groupWidth) / 2;
 
     final slots = <Offset>[];
     for (var index = 0; index < count; index++) {
-      final int row = index ~/ columns;
-      final int itemsInRow = math.min(columns, count - row * columns);
-      final int column = index % columns;
-
-      final double x;
-      if (itemsInRow == 1) {
-        x = 0.5;
-      } else if (itemsInRow == 2) {
-        x = column == 0 ? left : right;
-      } else {
-        x = left + column * ((right - left) / (itemsInRow - 1));
-      }
-
-      final double groundY = rows == 1
-          ? (minimumGroundY + maximumGroundY) / 2
-          : minimumGroundY +
-                row * ((maximumGroundY - minimumGroundY) / (rows - 1));
-
-      slots.add(Offset(x, groundY / size.height));
+      final x = startX + markerWidth / 2 + index * (markerWidth + gap);
+      slots.add(Offset(x, groundY));
     }
 
     return slots;
@@ -363,6 +351,8 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
 
   Widget _buildBeaconLayer({
     required Size size,
+    required double sceneWidth,
+    required double lookOffset,
     required double markerWidth,
     required bool reduceMotion,
   }) {
@@ -373,64 +363,63 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
         final ambientOffset = reduceMotion
             ? 0.0
             : math.sin(_ambientController.value * math.pi * 2) * travel * 0.42;
-        final parallaxOffset = _manualLookOffset + ambientOffset;
+        final parallaxOffset = lookOffset + ambientOffset;
         final visuals = _beacons.values.toList(growable: false)
           ..sort((a, b) => a.layoutSeed.compareTo(b.layoutSeed));
         final slots = _layoutSlots(
           count: visuals.length,
           size: size,
+          sceneWidth: sceneWidth,
           markerWidth: markerWidth,
         );
         return Transform.translate(
           offset: Offset(parallaxOffset, 0),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: visuals
-                .asMap()
-                .entries
-                .map((entry) {
-                  final visual = entry.value;
-                  final baseSlot = slots[entry.key];
-                  final bool crowded = visuals.length > 4;
-                  final slot = Offset(
-                    (baseSlot.dx +
-                            (crowded ? visual.xJitter * 0.28 : visual.xJitter))
-                        .clamp(0.12, 0.88),
-                    (baseSlot.dy +
-                            (crowded ? visual.yJitter * 0.2 : visual.yJitter))
-                        .clamp(0.40, 0.69),
-                  );
-                  final markerHeight = markerWidth * 1.72;
-                  final perspectiveScale = 0.86 + (slot.dy - 0.43) * 0.42;
-                  final pulsePhase =
-                      _ambientController.value *
-                          math.pi *
-                          (5.4 + visual.layoutSeed * 2.8) +
-                      visual.layoutSeed * math.pi * 2;
-                  final pulse = 0.5 + math.sin(pulsePhase) * 0.5;
-                  return AnimatedPositioned(
-                    key: ValueKey('station-beacon-${visual.station.id}'),
-                    duration: const Duration(milliseconds: 850),
-                    curve: Curves.easeOutCubic,
-                    left:
-                        size.width * slot.dx +
-                        visual.panoramaOffset -
-                        markerWidth / 2,
-                    // dy represents the foundation contact point on the ground.
-                    top: size.height * slot.dy - markerHeight + 28,
-                    width: markerWidth,
-                    height: markerHeight,
-                    child: _StationBeaconMarker(
-                      station: visual.station,
-                      isVisible: visual.isVisible,
-                      scale: perspectiveScale,
-                      pulse: pulse,
-                      fadeDuration: _fadeDuration,
-                      onTap: () => widget.onStationTap(visual.station),
-                    ),
-                  );
-                })
-                .toList(growable: false),
+          child: OverflowBox(
+            minWidth: sceneWidth,
+            maxWidth: sceneWidth,
+            minHeight: size.height,
+            maxHeight: size.height,
+            alignment: Alignment.center,
+            child: SizedBox(
+              width: sceneWidth,
+              height: size.height,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: visuals
+                    .asMap()
+                    .entries
+                    .map((entry) {
+                      final visual = entry.value;
+                      final slot = slots[entry.key];
+                      final markerHeight = markerWidth * 1.72;
+                      final pulsePhase =
+                          _ambientController.value *
+                              math.pi *
+                              (5.4 + visual.layoutSeed * 2.8) +
+                          visual.layoutSeed * math.pi * 2;
+                      final pulse = 0.5 + math.sin(pulsePhase) * 0.5;
+                      return AnimatedPositioned(
+                        key: ValueKey('station-beacon-${visual.station.id}'),
+                        duration: const Duration(milliseconds: 850),
+                        curve: Curves.easeOutCubic,
+                        left: slot.dx - markerWidth / 2,
+                        // dy 是燈塔底座與地表接觸的位置。
+                        top: slot.dy - markerHeight + 28,
+                        width: markerWidth,
+                        height: markerHeight,
+                        child: _StationBeaconMarker(
+                          station: visual.station,
+                          isVisible: visual.isVisible,
+                          scale: 0.96,
+                          pulse: pulse,
+                          fadeDuration: _fadeDuration,
+                          onTap: () => widget.onStationTap(visual.station),
+                        ),
+                      );
+                    })
+                    .toList(growable: false),
+              ),
+            ),
           ),
         );
       },
@@ -646,6 +635,7 @@ class _StationBeaconMarker extends StatelessWidget {
                         bottom: 31,
                         child: Image.asset(
                           'assets/img/station_expedition/station_beacon.webp',
+                          key: Key('station-beacon-image-${station.id}'),
                           fit: BoxFit.contain,
                           alignment: Alignment.bottomCenter,
                           filterQuality: FilterQuality.high,
@@ -692,7 +682,8 @@ class _StationBeaconMarker extends StatelessWidget {
                         right: 2,
                         bottom: 0,
                         child: Container(
-                          padding: const EdgeInsets.fromLTRB(7, 5, 7, 6),
+                          key: Key('station-label-${station.id}'),
+                          padding: const EdgeInsets.fromLTRB(8, 6, 8, 7),
                           decoration: BoxDecoration(
                             color: const Color(0xE8191D1D),
                             borderRadius: BorderRadius.circular(10),
@@ -701,23 +692,14 @@ class _StationBeaconMarker extends StatelessWidget {
                               BoxShadow(color: Colors.black54, blurRadius: 9),
                             ],
                           ),
-                          child: SizedBox(
-                            width: double.infinity,
-                            height: 16,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.center,
-                              child: Text(
-                                station.nameZh,
-                                maxLines: 1,
-                                softWrap: false,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: const Color(0xFFF1D8AE),
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: width < 95 ? 8.5 : 10.5,
-                                ),
-                              ),
+                          child: Text(
+                            station.nameZh,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Color(0xFFF1D8AE),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 11.5,
+                              height: 1.25,
                             ),
                           ),
                         ),
@@ -796,17 +778,11 @@ class _BeaconVisual {
   _BeaconVisual({
     required this.station,
     required this.layoutSeed,
-    required this.xJitter,
-    required this.yJitter,
-    required this.panoramaOffset,
     required this.isVisible,
   });
 
   Station station;
   final double layoutSeed;
-  final double xJitter;
-  final double yJitter;
-  final double panoramaOffset;
   bool isVisible;
 }
 
