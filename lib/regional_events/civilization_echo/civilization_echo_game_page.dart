@@ -51,6 +51,8 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   bool _assetsReady = false;
   int _stageAssetLoadToken = 0;
   bool _showBriefing = true;
+  bool _showJoystickHint = false;
+  Timer? _joystickHintTimer;
   bool _settling = false;
   bool _allowPop = false;
   String? _settlementError;
@@ -302,6 +304,7 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _joystickHintTimer?.cancel();
     _gameLoop.dispose();
     _controller.dispose();
     unawaited(_audio.dispose());
@@ -321,7 +324,15 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   }
 
   void _startStage() {
-    setState(() => _showBriefing = false);
+    _joystickHintTimer?.cancel();
+    setState(() {
+      _showBriefing = false;
+      _showJoystickHint = true;
+    });
+    _joystickHintTimer = Timer(const Duration(seconds: 10), () {
+      if (!mounted) return;
+      setState(() => _showJoystickHint = false);
+    });
     _lastElapsed = _gameLoop.lastElapsedDuration ?? Duration.zero;
     _controller.start();
   }
@@ -371,9 +382,11 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
   }
 
   void _nextStage() {
+    _joystickHintTimer?.cancel();
     _controller.advanceStage();
     setState(() {
       _showBriefing = true;
+      _showJoystickHint = false;
       _settlementError = null;
     });
     unawaited(_loadStageAssets());
@@ -671,97 +684,114 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
     final stageNumber = widget.run.stageIndex + 1;
     return Align(
       alignment: Alignment.topCenter,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-        decoration: BoxDecoration(
-          color: AppColors.backgroundDark.withValues(alpha: .83),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(
-            color: AppColors.primaryBlue.withValues(alpha: .32),
-          ),
-        ),
-        child: Row(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            IconButton(
-              tooltip: '離開副本',
-              visualDensity: VisualDensity.compact,
-              onPressed: _exit,
-              icon: const Icon(Icons.close_rounded),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+              decoration: BoxDecoration(
+                color: AppColors.backgroundDark.withValues(alpha: .83),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: AppColors.primaryBlue.withValues(alpha: .32),
+                ),
+              ),
+              child: Row(
                 children: [
-                  Text(
-                    '$stageNumber / ${widget.run.dungeon.stages.length}　${_controller.stage.name}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.titleText,
-                      fontWeight: FontWeight.w800,
+                  IconButton(
+                    tooltip: '離開副本',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _exit,
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$stageNumber / ${widget.run.dungeon.stages.length}　${_controller.stage.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.titleText,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            const Text(
+                              '共鳴穩定度',
+                              style: TextStyle(
+                                color: AppColors.bodyText,
+                                fontSize: 10,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: LinearProgressIndicator(
+                                value: stability,
+                                minHeight: 5,
+                                backgroundColor: AppColors.bodyText.withValues(
+                                  alpha: .18,
+                                ),
+                                color: stability < .34
+                                    ? AppColors.accentPink
+                                    : AppColors.primaryBlue,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 5),
-                  Row(
+                  Stack(
+                    clipBehavior: Clip.none,
                     children: [
-                      const Text(
-                        '共鳴穩定度',
-                        style: TextStyle(
-                          color: AppColors.bodyText,
-                          fontSize: 10,
-                        ),
+                      IconButton(
+                        tooltip: '本次回響',
+                        onPressed: _showBag,
+                        icon: const Icon(Icons.backpack_rounded),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: LinearProgressIndicator(
-                          value: stability,
-                          minHeight: 5,
-                          backgroundColor: AppColors.bodyText.withValues(
-                            alpha: .18,
+                      if (widget.run.temporaryInventory.totalQuantity > 0)
+                        Positioned(
+                          right: 0,
+                          top: 0,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            color: AppColors.accentPink,
+                            child: Text(
+                              '${widget.run.temporaryInventory.totalQuantity}',
+                              style: const TextStyle(
+                                color: AppColors.backgroundDark,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
                           ),
-                          color: stability < .34
-                              ? AppColors.accentPink
-                              : AppColors.primaryBlue,
                         ),
-                      ),
                     ],
                   ),
                 ],
               ),
             ),
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                IconButton(
-                  tooltip: '本次回響',
-                  onPressed: _showBag,
-                  icon: const Icon(Icons.backpack_rounded),
+            if (_showJoystickHint)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  '點擊螢幕召喚移動搖桿',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.primaryBlue, fontSize: 11),
                 ),
-                if (widget.run.temporaryInventory.totalQuantity > 0)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      color: AppColors.accentPink,
-                      child: Text(
-                        '${widget.run.temporaryInventory.totalQuantity}',
-                        style: const TextStyle(
-                          color: AppColors.backgroundDark,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+              ),
           ],
         ),
       ),
@@ -814,13 +844,13 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // 左半側為動態搖桿操作區。
+              // 全畫面遊戲區皆可召喚動態搖桿。
               // 上方保留 HUD 的關閉與背包按鈕，不攔截它們的點擊。
               Positioned(
                 left: 0,
+                right: 0,
                 top: compact ? 84 : 92,
                 bottom: 0,
-                width: constraints.maxWidth * .5,
                 child: _DynamicMovementJoystick(
                   onDirectionChanged: _controller.setMovement,
                 ),
