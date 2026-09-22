@@ -1254,10 +1254,10 @@ class _MailDetailPageState extends State<MailDetailPage> {
           if (mail.attachedOldWorldGold > 0) ...[
             const SizedBox(height: 10),
             _buildCurrencyAttachment(
-              icon: Icons.diamond_rounded,
+              icon: Icons.toll_rounded,
               label: '舊世金',
               amount: mail.attachedOldWorldGold,
-              color: const Color(0xFF75D5FF),
+              color: const Color.fromARGB(248, 245, 175, 55),
             ),
           ],
           if (mail.rewardItems.isNotEmpty) ...[
