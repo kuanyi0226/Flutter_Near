@@ -141,4 +141,80 @@ void main() {
       expect(tester.getRect(firstLabel).left, lessThan(initialLeft - 100));
     },
   );
+
+  testWidgets('keeps stations tappable after panning to both scene edges', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final stations = List<Station>.generate(
+      9,
+      (index) => Station(
+        parentId: 'nearby',
+        id: 'edge-station-$index',
+        nameZh: '邊界站點 ${index + 1}',
+        nameEn: 'Edge Station ${index + 1}',
+        lat: 23 + index / 1000,
+        lon: 120 + index / 1000,
+        radius: 100,
+        tags: const ['test'],
+      ),
+    );
+    Station? selected;
+    await tester.pumpWidget(
+      buildScene(
+        stations: stations,
+        onStationTap: (station) => selected = station,
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+
+    final initialCenters = <String, double>{
+      for (final station in stations)
+        station.id: tester
+            .getRect(find.byKey(Key('station-marker-${station.id}')))
+            .center
+            .dx,
+    };
+    final scene = find.byType(StationExpeditionScene);
+    final panRight = await tester.startGesture(tester.getCenter(scene));
+    await panRight.moveBy(const Offset(-20, 0));
+    await panRight.moveBy(const Offset(-2000, 0));
+    await panRight.up();
+    await tester.pump();
+    final initiallyRight = stations.firstWhere((station) {
+      final currentCenter = tester
+          .getRect(find.byKey(Key('station-marker-${station.id}')))
+          .center
+          .dx;
+      return initialCenters[station.id]! > 390 &&
+          currentCenter >= 0 &&
+          currentCenter <= 390;
+    });
+    final rightMarker = find.byKey(Key('station-marker-${initiallyRight.id}'));
+    expect(tester.getRect(rightMarker).center.dx, inInclusiveRange(0, 390));
+    await tester.tap(rightMarker);
+    expect(selected?.id, initiallyRight.id);
+
+    selected = null;
+    final panLeft = await tester.startGesture(tester.getCenter(scene));
+    await panLeft.moveBy(const Offset(20, 0));
+    await panLeft.moveBy(const Offset(4000, 0));
+    await panLeft.up();
+    await tester.pump();
+    final currentlyLeft = stations.firstWhere((station) {
+      final currentCenter = tester
+          .getRect(find.byKey(Key('station-marker-${station.id}')))
+          .center
+          .dx;
+      return initialCenters[station.id]! < 0 &&
+          currentCenter >= 0 &&
+          currentCenter <= 390;
+    });
+    final leftMarker = find.byKey(Key('station-marker-${currentlyLeft.id}'));
+    expect(tester.getRect(leftMarker).center.dx, inInclusiveRange(0, 390));
+    await tester.tap(leftMarker);
+    expect(selected?.id, currentlyLeft.id);
+  });
 }

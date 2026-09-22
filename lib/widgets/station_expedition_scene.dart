@@ -372,55 +372,40 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
           sceneWidth: sceneWidth,
           markerWidth: markerWidth,
         );
-        return Transform.translate(
-          offset: Offset(parallaxOffset, 0),
-          child: OverflowBox(
-            minWidth: sceneWidth,
-            maxWidth: sceneWidth,
-            minHeight: size.height,
-            maxHeight: size.height,
-            alignment: Alignment.center,
-            child: SizedBox(
-              width: sceneWidth,
-              height: size.height,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: visuals
-                    .asMap()
-                    .entries
-                    .map((entry) {
-                      final visual = entry.value;
-                      final slot = slots[entry.key];
-                      final markerHeight = markerWidth * 1.72;
-                      final pulsePhase =
-                          _ambientController.value *
-                              math.pi *
-                              (5.4 + visual.layoutSeed * 2.8) +
-                          visual.layoutSeed * math.pi * 2;
-                      final pulse = 0.5 + math.sin(pulsePhase) * 0.5;
-                      return AnimatedPositioned(
-                        key: ValueKey('station-beacon-${visual.station.id}'),
-                        duration: const Duration(milliseconds: 850),
-                        curve: Curves.easeOutCubic,
-                        left: slot.dx - markerWidth / 2,
-                        // dy 是燈塔底座與地表接觸的位置。
-                        top: slot.dy - markerHeight + 28,
-                        width: markerWidth,
-                        height: markerHeight,
-                        child: _StationBeaconMarker(
-                          station: visual.station,
-                          isVisible: visual.isVisible,
-                          scale: 0.96,
-                          pulse: pulse,
-                          fadeDuration: _fadeDuration,
-                          onTap: () => widget.onStationTap(visual.station),
-                        ),
-                      );
-                    })
-                    .toList(growable: false),
-              ),
-            ),
-          ),
+        final sceneLeft = (size.width - sceneWidth) / 2 + parallaxOffset;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: visuals
+              .asMap()
+              .entries
+              .map((entry) {
+                final visual = entry.value;
+                final slot = slots[entry.key];
+                final markerHeight = markerWidth * 1.72;
+                final pulsePhase =
+                    _ambientController.value *
+                        math.pi *
+                        (5.4 + visual.layoutSeed * 2.8) +
+                    visual.layoutSeed * math.pi * 2;
+                final pulse = 0.5 + math.sin(pulsePhase) * 0.5;
+                return Positioned(
+                  key: ValueKey('station-beacon-${visual.station.id}'),
+                  left: sceneLeft + slot.dx - markerWidth / 2,
+                  // dy 是燈塔底座與地表接觸的位置。
+                  top: slot.dy - markerHeight + 28,
+                  width: markerWidth,
+                  height: markerHeight,
+                  child: _StationBeaconMarker(
+                    station: visual.station,
+                    isVisible: visual.isVisible,
+                    scale: 0.96,
+                    pulse: pulse,
+                    fadeDuration: _fadeDuration,
+                    onTap: () => widget.onStationTap(visual.station),
+                  ),
+                );
+              })
+              .toList(growable: false),
         );
       },
     );
