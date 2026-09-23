@@ -29,11 +29,11 @@ class _FirmamentStationPageState extends State<FirmamentStationPage>
 
   // Scalable list of modules. You can add more easily.
   final List<StationModule> _modules = [
-    StationModule(
-      id: 'chat',
-      title: 'World Chat',
-      icon: Icons.public_rounded, // 🌟 Example Icon
-    ),
+    // StationModule(
+    //   id: 'chat',
+    //   title: 'World Chat',
+    //   icon: Icons.public_rounded, // 🌟 Example Icon
+    // ),
     StationModule(
       id: 'valhalla',
       title: '英靈殿',
