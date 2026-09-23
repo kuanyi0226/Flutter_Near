@@ -398,7 +398,7 @@ class _MakingProfilePageState extends State<MakingProfilePage> {
     );
   }
 
-  Future<Uint8List> _captureCard() async {
+  Future<Uint8List> _captureCard({bool forSharing = false}) async {
     final style = _selectedStyle;
     if (style == null) throw StateError('尚未準備卡片風格');
 
@@ -446,6 +446,13 @@ class _MakingProfilePageState extends State<MakingProfilePage> {
         imageBounds,
         const ui.Radius.circular(_ProfileShareCard.cornerRadius * pixelRatio),
       );
+      if (forSharing) {
+        // 社群 App 可能將 PNG 轉為 JPEG；先鋪深色底，避免透明角被補成白色。
+        canvas.drawRect(
+          imageBounds,
+          ui.Paint()..color = AppColors.backgroundDark,
+        );
+      }
       canvas.clipRRect(roundedBounds, doAntiAlias: true);
       canvas.drawImage(
         sourceImage,
@@ -492,7 +499,7 @@ class _MakingProfilePageState extends State<MakingProfilePage> {
         : shareBox.localToGlobal(Offset.zero) & shareBox.size;
     setState(() => _isBusy = true);
     try {
-      final bytes = await _captureCard();
+      final bytes = await _captureCard(forSharing: true);
       final file = await _writeShareFile(bytes);
       await SharePlus.instance.share(
         ShareParams(
@@ -1035,7 +1042,7 @@ class _ProfileShareCard extends StatelessWidget {
                           Container(
                             width: 84,
                             height: 84,
-                            padding: const EdgeInsets.all(6),
+                            padding: const EdgeInsets.all(2),
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(10),
@@ -1047,25 +1054,27 @@ class _ProfileShareCard extends StatelessWidget {
                                 ),
                               ],
                             ),
-                            child: QrImageView(
-                              data: qrData,
-                              version: QrVersions.auto,
-                              errorCorrectionLevel: QrErrorCorrectLevel.H,
-                              padding: const EdgeInsets.all(3),
-                              backgroundColor: Colors.white,
-                              embeddedImage: const AssetImage(
-                                'assets/img/app_icon.png',
-                              ),
-                              embeddedImageStyle: const QrEmbeddedImageStyle(
-                                size: Size(11, 11),
-                              ),
-                              eyeStyle: QrEyeStyle(
-                                eyeShape: QrEyeShape.square,
-                                color: Colors.black,
-                              ),
-                              dataModuleStyle: QrDataModuleStyle(
-                                dataModuleShape: QrDataModuleShape.square,
-                                color: Colors.black,
+                            // 高密度 QR 先放大繪製，再縮入白框，避免模組取整後只佔中央。
+                            child: FittedBox(
+                              fit: BoxFit.contain,
+                              child: SizedBox(
+                                width: 420,
+                                height: 420,
+                                child: QrImageView(
+                                  data: qrData,
+                                  version: QrVersions.auto,
+                                  errorCorrectionLevel: QrErrorCorrectLevel.M,
+                                  padding: const EdgeInsets.all(12),
+                                  backgroundColor: Colors.white,
+                                  eyeStyle: QrEyeStyle(
+                                    eyeShape: QrEyeShape.square,
+                                    color: Colors.black,
+                                  ),
+                                  dataModuleStyle: QrDataModuleStyle(
+                                    dataModuleShape: QrDataModuleShape.square,
+                                    color: Colors.black,
+                                  ),
+                                ),
                               ),
                             ),
                           ),

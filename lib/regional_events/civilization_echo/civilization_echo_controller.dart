@@ -214,6 +214,7 @@ class CivilizationEchoController extends ChangeNotifier {
   bool interrupted = false;
   bool stageCompleted = false;
   bool stageCompletionVisible = false;
+  bool _stageHadDrop = false;
   bool runCompleted = false;
   CivilizationEchoEffect effect = CivilizationEchoEffect.none;
   CivilizationObjectState? activeTarget;
@@ -931,7 +932,9 @@ class CivilizationEchoController extends ChangeNotifier {
     final seed =
         run.seed ^
         _stableHash('${stage.id}|${object.spawn.spawnId}|${table.id}');
-    run.temporaryInventory.addAll(table.roll(seed));
+    final drops = table.roll(seed);
+    if (drops.isNotEmpty) _stageHadDrop = true;
+    run.temporaryInventory.addAll(drops);
     onCue?.call(CivilizationEchoCue.objectRestored);
     if (identical(activeTarget, object)) activeTarget = null;
     if (isFactory) {
@@ -947,6 +950,24 @@ class CivilizationEchoController extends ChangeNotifier {
     if (!allRequiredPurified) {
       _emitHud(force: true);
       return;
+    }
+
+    if (!_stageHadDrop) {
+      final stageItemIds = objects
+          .expand(
+            (value) => run.dungeon
+                .dropTableFor(value.definition.dropTableId)
+                .entries
+                .map((entry) => entry.itemId),
+          )
+          .toSet()
+          .toList();
+      if (stageItemIds.isNotEmpty) {
+        run.temporaryInventory.addAll({
+          stageItemIds[_random.nextInt(stageItemIds.length)]: 1,
+        });
+        _stageHadDrop = true;
+      }
     }
 
     // 所有必要物件剛完成淨化時立即播放關卡完成音效。
@@ -1596,6 +1617,7 @@ class CivilizationEchoController extends ChangeNotifier {
     _recoveryMessageRemaining = 0;
     stageCompleted = false;
     stageCompletionVisible = false;
+    _stageHadDrop = false;
     runCompleted = false;
     restorationProgress = 0;
     _stageCompletionDelay = 0;

@@ -1557,24 +1557,10 @@ class _WikiEditorPageState extends State<_WikiEditorPage> {
             ],
             const SizedBox(height: 18),
             SizedBox(
-              height: 48,
-              child: ElevatedButton.icon(
+              width: double.infinity,
+              child: ElevatedButton(
                 onPressed: _submitting ? null : _submit,
-                icon: _submitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.save_outlined),
-                label: Text(_editing ? '建立新版本' : '發布 Wiki'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryBlue,
-                  foregroundColor: AppColors.backgroundDark,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
+                child: Text(_editing ? '建立新版本' : '發布 Wiki'),
               ),
             ),
           ],
