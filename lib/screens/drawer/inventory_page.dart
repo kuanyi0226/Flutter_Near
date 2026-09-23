@@ -33,6 +33,36 @@ class _InventoryImageFallback extends StatelessWidget {
 class InventoryPage extends StatefulWidget {
   const InventoryPage({super.key});
 
+  static List<T> sortCollectables<T>(
+    Iterable<T> collectables, {
+    required String Function(T) inventoryKeyOf,
+    required String Function(T) chineseNameOf,
+  }) {
+    final sorted = collectables.toList();
+    String categoryOf(String key) {
+      final raw = key.startsWith(CollectableRef.inventoryPrefix)
+          ? key.substring(CollectableRef.inventoryPrefix.length)
+          : key;
+      final separator = raw.indexOf('_');
+      return separator < 0 ? raw : raw.substring(0, separator);
+    }
+
+    sorted.sort((left, right) {
+      final leftKey = inventoryKeyOf(left);
+      final rightKey = inventoryKeyOf(right);
+      final leftCategory = categoryOf(leftKey);
+      final rightCategory = categoryOf(rightKey);
+      final categoryOrder = leftCategory.compareTo(rightCategory);
+      if (categoryOrder != 0) return categoryOrder;
+
+      final nameOrder = chineseNameOf(
+        left,
+      ).trim().compareTo(chineseNameOf(right).trim());
+      return nameOrder != 0 ? nameOrder : leftKey.compareTo(rightKey);
+    });
+    return sorted;
+  }
+
   @override
   State<InventoryPage> createState() => _InventoryPageState();
 }
@@ -159,6 +189,12 @@ class _InventoryPageState extends State<InventoryPage> {
         final artifactByInventoryKey = await _loadArtifactsForCollectables(
           loadedCollectables,
         );
+        loadedCollectables = InventoryPage.sortCollectables(
+          loadedCollectables,
+          inventoryKeyOf: (entry) => entry.key,
+          chineseNameOf: (entry) =>
+              artifactByInventoryKey[entry.key]?.name ?? entry.key,
+        );
 
         if (mounted) {
           setState(() {
@@ -220,12 +256,20 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   Future<void> _openTurntable() async {
-    final vinylArtifactIds = _collectableItems
-        .map((entry) => CollectableRef.parse(entry.key))
-        .where((ref) => ref.isArtifactBacked && ref.craftType == 'vinyl')
-        .map((ref) => ref.artifactId!)
-        .toSet()
-        .toList(growable: false);
+    final vinylArtifactIds =
+        InventoryPage.sortCollectables(
+              _collectableItems.where(
+                (entry) => CollectableRef.parse(entry.key).craftType == 'vinyl',
+              ),
+              inventoryKeyOf: (entry) => entry.key,
+              chineseNameOf: (entry) =>
+                  _artifactByInventoryKey[entry.key]?.name ?? entry.key,
+            )
+            .map((entry) => CollectableRef.parse(entry.key))
+            .where((ref) => ref.isArtifactBacked && ref.craftType == 'vinyl')
+            .map((ref) => ref.artifactId!)
+            .toSet()
+            .toList(growable: false);
 
     await showModalBottomSheet<void>(
       context: context,

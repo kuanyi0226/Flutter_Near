@@ -13,6 +13,7 @@ import '../../classes/artifact.dart';
 import '../../materials/app_data.dart';
 import '../../widgets/bgm_player.dart';
 import '../../widgets/collectable/collectable_info_widget.dart';
+import '../drawer/inventory_page.dart';
 
 const Color _antiqueGold = Color(0xFFD4AF37);
 
@@ -2456,6 +2457,20 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
     final entries = _inventory.entries
         .where((entry) => _matchesInventoryCategory(entry.key))
         .toList();
+    final sortedCollectables = InventoryPage.sortCollectables(
+      entries.where(
+        (entry) => entry.key.startsWith(CollectableRef.inventoryPrefix),
+      ),
+      inventoryKeyOf: (entry) => entry.key,
+      chineseNameOf: (entry) =>
+          _artifactByInventoryKey[entry.key]?.name ?? entry.key,
+    );
+    var collectableIndex = 0;
+    for (var index = 0; index < entries.length; index++) {
+      if (entries[index].key.startsWith(CollectableRef.inventoryPrefix)) {
+        entries[index] = sortedCollectables[collectableIndex++];
+      }
+    }
     final double viewportHeight = (MediaQuery.sizeOf(context).height * 0.34)
         .clamp(220.0, 320.0);
 
@@ -3314,8 +3329,8 @@ class _PurchaseStallDialogState extends State<_PurchaseStallDialog> {
                         final sellerName =
                             data['sellerName'] as String? ?? '未知賣家';
 
-                        _expiresAt =
-                            (data['expiresAt'] as Timestamp?)?.toDate();
+                        _expiresAt = (data['expiresAt'] as Timestamp?)
+                            ?.toDate();
 
                         if (status != 'selling' ||
                             (_expiresAt != null &&
