@@ -1,4 +1,5 @@
 // lib/widgets/stamp_book_widget.dart
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -48,6 +49,11 @@ class StampImageCacheManager {
   );
 }
 
+Color _stampThemeColor(Map<String, dynamic> stamp) {
+  final value = stamp['themeColor'];
+  return value is num ? Color(value.toInt()) : const Color(0xFF8D2D24);
+}
+
 class StampBookWidget extends StatefulWidget {
   const StampBookWidget({super.key});
 
@@ -61,10 +67,14 @@ class StampBookWidget extends StatefulWidget {
 class _StampBookWidgetState extends State<StampBookWidget> {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final Map<String, Future<String>> _downloadUrlCache = {};
+  final Map<String, Future<void>> _imagePreloadFutures = {};
+  final Map<String, String> _readyImageUrls = {};
+  final Set<String> _failedImagePaths = {};
 
   List<Map<String, dynamic>> _stamps = [];
   bool _isLoading = true;
   bool _isDeleting = false;
+  bool _isChangingPage = false;
   int _pageIndex = 0;
   int _turnDirection = 1;
 
@@ -117,11 +127,13 @@ class _StampBookWidgetState extends State<StampBookWidget> {
         return 0;
       });
 
+      await _preparePageImages(0, loaded);
       if (!mounted) return;
       setState(() {
         _stamps = loaded;
         _isLoading = false;
       });
+      _prefetchPage(1);
     } catch (error) {
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -201,15 +213,18 @@ class _StampBookWidgetState extends State<StampBookWidget> {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
+      final newPageCount = math.max(
+        1,
+        (updated.length / StampBookWidget.stampsPerPage).ceil(),
+      );
+      final nextPageIndex = _pageIndex.clamp(0, newPageCount - 1);
+      await _preparePageImages(nextPageIndex, updated);
       if (!mounted) return;
       setState(() {
         _stamps = updated;
-        final newPageCount = math.max(
-          1,
-          (_stamps.length / StampBookWidget.stampsPerPage).ceil(),
-        );
-        _pageIndex = _pageIndex.clamp(0, newPageCount - 1);
+        _pageIndex = nextPageIndex;
       });
+      _prefetchPage(_pageIndex + 1);
 
       _showMessage('已從紀念章冊中移除。');
     } catch (error) {
@@ -219,14 +234,23 @@ class _StampBookWidgetState extends State<StampBookWidget> {
     }
   }
 
-  void _changePage(int delta) {
+  Future<void> _changePage(int delta) async {
     final next = (_pageIndex + delta).clamp(0, _pageCount - 1);
-    if (next == _pageIndex) return;
+    if (next == _pageIndex || _isChangingPage) return;
 
-    setState(() {
-      _turnDirection = delta > 0 ? 1 : -1;
-      _pageIndex = next;
-    });
+    _isChangingPage = true;
+    final currentStamps = _stamps;
+    try {
+      await _preparePageImages(next, currentStamps);
+      if (!mounted || !identical(currentStamps, _stamps)) return;
+      setState(() {
+        _turnDirection = delta > 0 ? 1 : -1;
+        _pageIndex = next;
+      });
+      _prefetchPage(next + (delta > 0 ? 1 : -1));
+    } finally {
+      _isChangingPage = false;
+    }
   }
 
   Future<String> _downloadUrl(String path) {
@@ -234,6 +258,51 @@ class _StampBookWidgetState extends State<StampBookWidget> {
       path,
       () => FirebaseStorage.instance.ref(path).getDownloadURL(),
     );
+  }
+
+  Future<void> _preloadImage(String path) {
+    return _imagePreloadFutures.putIfAbsent(path, () async {
+      try {
+        final url = await _downloadUrl(path);
+        if (!mounted) return;
+        var failed = false;
+        await precacheImage(
+          CachedNetworkImageProvider(
+            url,
+            cacheManager: StampImageCacheManager.instance,
+          ),
+          context,
+          onError: (error, stackTrace) => failed = true,
+        );
+        if (failed) {
+          _failedImagePaths.add(path);
+        } else {
+          _readyImageUrls[path] = url;
+        }
+      } catch (_) {
+        _failedImagePaths.add(path);
+      }
+    });
+  }
+
+  Future<void> _preparePageImages(
+    int pageIndex,
+    List<Map<String, dynamic>> stamps,
+  ) async {
+    final start = pageIndex * StampBookWidget.stampsPerPage;
+    final end = math.min(start + StampBookWidget.stampsPerPage, stamps.length);
+    if (start >= end) return;
+    await Future.wait([
+      for (var index = start; index < end; index++)
+        if (stamps[index]['imagePath'] case final String path
+            when path.isNotEmpty)
+          _preloadImage(path),
+    ]);
+  }
+
+  void _prefetchPage(int pageIndex) {
+    if (pageIndex < 0 || pageIndex >= _pageCount) return;
+    unawaited(_preparePageImages(pageIndex, _stamps));
   }
 
   void _showMessage(String message, {bool isError = false}) {
@@ -287,7 +356,10 @@ class _StampBookWidgetState extends State<StampBookWidget> {
         top: false,
         child: _isLoading
             ? const Center(
-                child: CircularProgressIndicator(color: Color(0xFFD7B56D)),
+                child: Text(
+                  '正在準備紀念章冊…',
+                  style: TextStyle(color: Color(0xFFD7B56D)),
+                ),
               )
             : Column(
                 children: [
@@ -380,7 +452,8 @@ class _StampBookWidgetState extends State<StampBookWidget> {
             key: ValueKey<int>(_pageIndex),
             pageIndex: _pageIndex,
             stamps: _stamps,
-            loadDownloadUrl: _downloadUrl,
+            readyImageUrls: _readyImageUrls,
+            failedImagePaths: _failedImagePaths,
             onLongPressStamp: _confirmDelete,
           ),
         ),
@@ -424,14 +497,16 @@ class _StampBookWidgetState extends State<StampBookWidget> {
 class _OpenParchmentPage extends StatelessWidget {
   final int pageIndex;
   final List<Map<String, dynamic>> stamps;
-  final Future<String> Function(String path) loadDownloadUrl;
+  final Map<String, String> readyImageUrls;
+  final Set<String> failedImagePaths;
   final ValueChanged<Map<String, dynamic>> onLongPressStamp;
 
   const _OpenParchmentPage({
     super.key,
     required this.pageIndex,
     required this.stamps,
-    required this.loadDownloadUrl,
+    required this.readyImageUrls,
+    required this.failedImagePaths,
     required this.onLongPressStamp,
   });
 
@@ -477,7 +552,8 @@ class _OpenParchmentPage extends StatelessWidget {
                           height: cellHeight,
                           child: _StampSlot(
                             stamp: pageStamps[index],
-                            loadDownloadUrl: loadDownloadUrl,
+                            readyImageUrls: readyImageUrls,
+                            failedImagePaths: failedImagePaths,
                             onLongPress: onLongPressStamp,
                           ),
                         ),
@@ -504,12 +580,14 @@ class _OpenParchmentPage extends StatelessWidget {
 
 class _StampSlot extends StatelessWidget {
   final Map<String, dynamic>? stamp;
-  final Future<String> Function(String path) loadDownloadUrl;
+  final Map<String, String> readyImageUrls;
+  final Set<String> failedImagePaths;
   final ValueChanged<Map<String, dynamic>> onLongPress;
 
   const _StampSlot({
     required this.stamp,
-    required this.loadDownloadUrl,
+    required this.readyImageUrls,
+    required this.failedImagePaths,
     required this.onLongPress,
   });
 
@@ -527,9 +605,11 @@ class _StampSlot extends StatelessWidget {
         current['stationId'] as String? ??
         '未知站點';
     final date = current['stampedDate'] as String? ?? '';
+    final textColor = _stampThemeColor(current);
+    final imageUrl = readyImageUrls[imagePath];
 
     return GestureDetector(
-      onTap: () => _showLargePreview(context, current, loadDownloadUrl),
+      onTap: () => _showLargePreview(context, current, imageUrl),
       onLongPress: () => onLongPress(current),
       child: Transform.rotate(
         angle: ((stationName.hashCode % 7) - 3) * 0.006,
@@ -551,44 +631,26 @@ class _StampSlot extends StatelessWidget {
                           color: Color(0xFF9E3328),
                           size: 64,
                         )
-                      : FutureBuilder<String>(
-                          future: loadDownloadUrl(imagePath),
-                          builder: (context, snapshot) {
-                            final url = snapshot.data;
-                            if (url == null) {
-                              return Center(
-                                child: snapshot.hasError
-                                    ? const Icon(
-                                        Icons.broken_image_rounded,
-                                        color: Color(0xFF9E3328),
-                                        size: 52,
-                                      )
-                                    : const CircularProgressIndicator(
-                                        color: Color(0xFF9E3328),
-                                        strokeWidth: 2,
-                                      ),
-                              );
-                            }
-
-                            return CachedNetworkImage(
-                              imageUrl: url,
-                              cacheManager: StampImageCacheManager.instance,
-                              fit: BoxFit.contain,
-                              filterQuality: FilterQuality.medium,
-                              fadeInDuration: const Duration(milliseconds: 180),
-                              placeholder: (_, __) => const Center(
-                                child: CircularProgressIndicator(
-                                  color: Color(0xFF9E3328),
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              errorWidget: (_, __, ___) => const Icon(
-                                Icons.broken_image_rounded,
-                                color: Color(0xFF9E3328),
-                                size: 52,
-                              ),
-                            );
-                          },
+                      : imageUrl == null
+                      ? Icon(
+                          failedImagePaths.contains(imagePath)
+                              ? Icons.broken_image_rounded
+                              : Icons.approval_rounded,
+                          color: const Color(0xFF9E3328),
+                          size: failedImagePaths.contains(imagePath) ? 52 : 64,
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: imageUrl,
+                          cacheManager: StampImageCacheManager.instance,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.medium,
+                          fadeInDuration: Duration.zero,
+                          placeholder: (_, __) => const SizedBox.shrink(),
+                          errorWidget: (_, __, ___) => const Icon(
+                            Icons.broken_image_rounded,
+                            color: Color(0xFF9E3328),
+                            size: 52,
+                          ),
                         ),
                 ),
               ),
@@ -598,8 +660,8 @@ class _StampSlot extends StatelessWidget {
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF8D2D24),
+                style: TextStyle(
+                  color: textColor,
                   fontFamily: 'serif',
                   fontWeight: FontWeight.w900,
                   fontSize: 13,
@@ -610,8 +672,8 @@ class _StampSlot extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   date,
-                  style: const TextStyle(
-                    color: Color(0xFF8D2D24),
+                  style: TextStyle(
+                    color: textColor,
                     fontFamily: 'monospace',
                     fontWeight: FontWeight.bold,
                     fontSize: 11,
@@ -629,7 +691,7 @@ class _StampSlot extends StatelessWidget {
   static Future<void> _showLargePreview(
     BuildContext context,
     Map<String, dynamic> stamp,
-    Future<String> Function(String path) loadDownloadUrl,
+    String? imageUrl,
   ) {
     final imagePath = stamp['imagePath'] as String? ?? '';
     final stationName =
@@ -637,6 +699,7 @@ class _StampSlot extends StatelessWidget {
         stamp['stationId'] as String? ??
         '未知站點';
     final date = stamp['stampedDate'] as String? ?? '';
+    final textColor = _stampThemeColor(stamp);
 
     return showDialog<void>(
       context: context,
@@ -668,61 +731,42 @@ class _StampSlot extends StatelessWidget {
                           color: Color(0xFF9E3328),
                           size: 180,
                         )
-                      : FutureBuilder<String>(
-                          future: loadDownloadUrl(imagePath),
-                          builder: (context, snapshot) {
-                            final url = snapshot.data;
-                            if (url == null) {
-                              return SizedBox(
-                                height: 260,
-                                child: Center(
-                                  child: snapshot.hasError
-                                      ? const Icon(
-                                          Icons.broken_image_rounded,
-                                          color: Color(0xFF9E3328),
-                                          size: 100,
-                                        )
-                                      : const CircularProgressIndicator(
-                                          color: Color(0xFF9E3328),
-                                        ),
-                                ),
-                              );
-                            }
-
-                            return CachedNetworkImage(
-                              imageUrl: url,
-                              cacheManager: StampImageCacheManager.instance,
-                              fit: BoxFit.contain,
-                              filterQuality: FilterQuality.high,
-                              fadeInDuration: const Duration(milliseconds: 180),
-                              placeholder: (_, __) => const SizedBox(
-                                height: 260,
-                                child: Center(
-                                  child: CircularProgressIndicator(
-                                    color: Color(0xFF9E3328),
-                                  ),
-                                ),
+                      : imageUrl == null
+                      ? const SizedBox(
+                          height: 260,
+                          child: Center(
+                            child: Icon(
+                              Icons.broken_image_rounded,
+                              color: Color(0xFF9E3328),
+                              size: 100,
+                            ),
+                          ),
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: imageUrl,
+                          cacheManager: StampImageCacheManager.instance,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.high,
+                          fadeInDuration: Duration.zero,
+                          placeholder: (_, __) => const SizedBox.shrink(),
+                          errorWidget: (_, __, ___) => const SizedBox(
+                            height: 260,
+                            child: Center(
+                              child: Icon(
+                                Icons.broken_image_rounded,
+                                color: Color(0xFF9E3328),
+                                size: 100,
                               ),
-                              errorWidget: (_, __, ___) => const SizedBox(
-                                height: 260,
-                                child: Center(
-                                  child: Icon(
-                                    Icons.broken_image_rounded,
-                                    color: Color(0xFF9E3328),
-                                    size: 100,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
+                            ),
+                          ),
                         ),
                 ),
                 const SizedBox(height: 14),
                 Text(
                   stationName,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFF8D2D24),
+                  style: TextStyle(
+                    color: textColor,
                     fontFamily: 'serif',
                     fontWeight: FontWeight.w900,
                     fontSize: 22,
@@ -733,8 +777,8 @@ class _StampSlot extends StatelessWidget {
                   const SizedBox(height: 5),
                   Text(
                     date,
-                    style: const TextStyle(
-                      color: Color(0xFF8D2D24),
+                    style: TextStyle(
+                      color: textColor,
                       fontFamily: 'monospace',
                       fontWeight: FontWeight.bold,
                       fontSize: 17,
