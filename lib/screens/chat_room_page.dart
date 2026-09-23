@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -44,6 +45,9 @@ import '../widgets/collectable/collectable_picker_widget.dart';
 import '../widgets/collectable/feast_bubble_effect.dart';
 import '../materials/collectable_catalog.dart';
 import '../widgets/interest_widgets.dart';
+import 'diary_page.dart';
+import 'diary_writing_page.dart';
+import 'drawer/inventory_page.dart';
 
 enum StationViewMode {
   chat,
@@ -58,6 +62,105 @@ enum StationViewMode {
   law,
   infoCenter,
   limitedTimeEvent,
+}
+
+/// 在新訊息加入反向列表時，於排版階段保留原訊息位置，避免下一幀才跳回。
+double? _messageLayoutOffset(GlobalKey? key) {
+  RenderObject? node = key?.currentContext?.findRenderObject();
+  while (node != null && node.parentData is! SliverMultiBoxAdaptorParentData) {
+    node = node.parent;
+  }
+  return (node?.parentData as SliverMultiBoxAdaptorParentData?)?.layoutOffset;
+}
+
+class ChatMessageScrollController extends ScrollController {
+  bool preserveIncomingPosition = false;
+  GlobalKey? anchorKey;
+  double? anchorLayoutOffset;
+  bool _fallbackApplied = false;
+  double _appliedOffset = 0;
+
+  void preserveAt(GlobalKey? key) {
+    anchorKey = key;
+    anchorLayoutOffset = _messageLayoutOffset(key);
+    _fallbackApplied = false;
+    _appliedOffset = 0;
+    preserveIncomingPosition = true;
+  }
+
+  void clearPreservation() {
+    preserveIncomingPosition = false;
+    anchorKey = null;
+    anchorLayoutOffset = null;
+  }
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _ChatMessageScrollPosition(
+    controller: this,
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+    debugLabel: debugLabel,
+  );
+}
+
+class _ChatMessageScrollPosition extends ScrollPositionWithSingleContext {
+  final ChatMessageScrollController controller;
+
+  _ChatMessageScrollPosition({
+    required this.controller,
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+  });
+
+  @override
+  bool correctForNewDimensions(
+    ScrollMetrics oldPosition,
+    ScrollMetrics newPosition,
+  ) {
+    if (controller.preserveIncomingPosition) {
+      final currentOffset = _messageLayoutOffset(controller.anchorKey);
+      final oldOffset = controller.anchorLayoutOffset;
+      if (currentOffset != null && oldOffset != null) {
+        final correction =
+            currentOffset - oldOffset - controller._appliedOffset;
+        if (correction.abs() > 0.5) {
+          controller._appliedOffset += correction;
+          correctPixels(
+            (pixels + correction).clamp(
+              newPosition.minScrollExtent,
+              newPosition.maxScrollExtent,
+            ),
+          );
+          return false;
+        }
+      } else if (!controller._fallbackApplied) {
+        final addedExtent =
+            newPosition.maxScrollExtent - oldPosition.maxScrollExtent;
+        if (addedExtent > 0.5) {
+          controller._fallbackApplied = true;
+          correctPixels(
+            (pixels + addedExtent).clamp(
+              newPosition.minScrollExtent,
+              newPosition.maxScrollExtent,
+            ),
+          );
+          return false;
+        }
+      }
+    }
+    return super.correctForNewDimensions(oldPosition, newPosition);
+  }
 }
 
 class ChatRoomPage extends StatefulWidget {
@@ -79,7 +182,10 @@ class ChatRoomPage extends StatefulWidget {
 class _ChatRoomPageState extends State<ChatRoomPage>
     with WidgetsBindingObserver {
   final TextEditingController _textController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
+  final ChatMessageScrollController _scrollController =
+      ChatMessageScrollController();
+  final GlobalKey _messageViewportKey = GlobalKey();
+  final Map<String, GlobalKey> _messageItemKeys = <String, GlobalKey>{};
   final GlobalKey _plusButtonKey = GlobalKey();
   final GlobalKey<ScaffoldMessengerState> _chatMessengerKey =
       GlobalKey<ScaffoldMessengerState>();
@@ -91,8 +197,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   StreamSubscription<List<ChatMessage>>? _messageSubscription;
   List<ChatMessage> _cachedMessages = const <ChatMessage>[];
   bool _messagesLoading = true;
+  bool _initialMessagesSynced = false;
+  bool _initialChatScrollTouched = false;
   Object? _messagesError;
   ChatRoomStationStatus? _stationStatus;
+  bool _stationStatusLoaded = false;
   StreamSubscription<ChatRoomStationStatus>? _stationStatusSubscription;
   Timer? _weatherStatusExpiryTimer;
   late final RadioService _radioService;
@@ -131,7 +240,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   int _messageLimit = 20;
   bool _isLoadingMoreMessages = false;
   bool _hasMoreMessages = true;
-  bool _scrollToBottomAfterMessage = false;
   double? _messageScrollOffsetBeforeLoadMore;
 
   // Chat message sending & cooldown states
@@ -190,7 +298,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             });
           }
         }
-        setState(() => _stationStatus = status);
+        setState(() {
+          _stationStatus = status;
+          _stationStatusLoaded = true;
+        });
       },
       onError: (Object error, StackTrace stackTrace) {
         // 保留最後一次成功狀態；宴會與雨天資訊都不是聊天室必要功能。
@@ -870,6 +981,23 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     unawaited(_leaveAndPop());
   }
 
+  GlobalKey? _visibleMessageAnchor() {
+    final viewport = _messageViewportKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || !viewport.attached) return null;
+    final viewportTop = viewport.localToGlobal(Offset.zero).dy;
+    final viewportBottom = viewportTop + viewport.size.height;
+    for (final message in _cachedMessages) {
+      final key = _messageItemKeys[message.messageId];
+      final box = key?.currentContext?.findRenderObject();
+      if (key == null || box is! RenderBox || !box.attached) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top < viewportBottom && top + box.size.height > viewportTop) {
+        return key;
+      }
+    }
+    return null;
+  }
+
   void _loadStream({bool isLoadingMore = false}) {
     final previousSubscription = _messageSubscription;
     _messageSubscription = null;
@@ -880,25 +1008,57 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _messagesLoading = true;
       _messagesError = null;
     }
+    // 快取與雲端可能先後送出進站訊息；首次同步完成前都維持在底部。
+    var snapshotFromCache = false;
     _messageSubscription = _chatroomService
-        .readMessages(_messageLimit)
+        .readMessages(
+          _messageLimit,
+          onSnapshot: isLoadingMore
+              ? null
+              : (isFromCache) => snapshotFromCache = isFromCache,
+        )
         .listen(
           (messages) {
             if (!mounted) return;
+            final isInitialSnapshot = !isLoadingMore && !_initialMessagesSynced;
             final hadMessages = _cachedMessages.isNotEmpty;
-            final previousFirstMessageId = hadMessages
-                ? _cachedMessages.first.messageId
-                : null;
-            final hasNewerMessage =
-                hadMessages &&
-                messages.isNotEmpty &&
-                messages.first.messageId != previousFirstMessageId;
-            final previousScrollOffset = _scrollController.hasClients
-                ? _scrollController.position.pixels
-                : null;
-            final previousMaxScrollExtent = _scrollController.hasClients
-                ? _scrollController.position.maxScrollExtent
-                : null;
+            final previousIds = _cachedMessages
+                .map((message) => message.messageId)
+                .toSet();
+            final newMessages = hadMessages && !isLoadingMore
+                ? messages
+                      .where(
+                        (message) => !previousIds.contains(message.messageId),
+                      )
+                      .toList(growable: false)
+                : const <ChatMessage>[];
+            final ownUid = AppData.stationUser?.uid;
+            final sentByMe =
+                ownUid != null &&
+                newMessages.any((message) => message.senderId == ownUid);
+            final alignInitialBottom =
+                isInitialSnapshot && !_initialChatScrollTouched && !sentByMe;
+            final preserveIncoming =
+                !alignInitialBottom &&
+                !sentByMe &&
+                !isLoadingMore &&
+                newMessages.isNotEmpty &&
+                _scrollController.hasClients;
+            final anchor = preserveIncoming ? _visibleMessageAnchor() : null;
+            final currentIds = messages
+                .map((message) => message.messageId)
+                .toSet();
+            _messageItemKeys.removeWhere((id, _) => !currentIds.contains(id));
+            for (final message in messages) {
+              _messageItemKeys.putIfAbsent(message.messageId, GlobalKey.new);
+            }
+            if (alignInitialBottom) {
+              _scrollController.clearPreservation();
+            } else if (preserveIncoming) {
+              _scrollController.preserveAt(anchor);
+            } else if (sentByMe || isLoadingMore) {
+              _scrollController.clearPreservation();
+            }
             _seenTopicAnnouncementIds.addAll(
               messages
                   .where(_isStationTopicAnnouncement)
@@ -911,10 +1071,22 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               _hasMoreMessages = messages.length >= _messageLimit;
               _messagesError = null;
             });
+            if (isInitialSnapshot && !snapshotFromCache) {
+              _initialMessagesSynced = true;
+            }
 
-            final scrollToBottom = _scrollToBottomAfterMessage;
-            _scrollToBottomAfterMessage = false;
-            if (scrollToBottom) {
+            if (alignInitialBottom && messages.isNotEmpty) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted ||
+                    _initialChatScrollTouched ||
+                    !_scrollController.hasClients) {
+                  return;
+                }
+                if (_scrollController.position.pixels > 0.5) {
+                  _scrollController.jumpTo(0);
+                }
+              });
+            } else if (sentByMe) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted || !_scrollController.hasClients) return;
                 final position = _scrollController.position;
@@ -944,23 +1116,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   _scrollController.jumpTo(targetOffset);
                 }
               });
-            } else if (hasNewerMessage &&
-                previousScrollOffset != null &&
-                previousMaxScrollExtent != null) {
-              // 新訊息會插入 reverse list 的底部。補償新增內容的高度，
-              // 讓目前畫面上的訊息維持原位，不因即時更新而被推動。
+            } else if (preserveIncoming) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
+                _scrollController.clearPreservation();
                 if (!mounted || !_scrollController.hasClients) return;
-                final position = _scrollController.position;
-                final addedExtent =
-                    position.maxScrollExtent - previousMaxScrollExtent;
-                if (addedExtent <= 0) return;
-                final targetOffset = (previousScrollOffset + addedExtent).clamp(
-                  0.0,
-                  position.maxScrollExtent,
-                );
-                if ((position.pixels - targetOffset).abs() > 0.5) {
-                  _scrollController.jumpTo(targetOffset);
+                final isAtBottom = _scrollController.position.pixels <= 1;
+                if (_isBottom != isAtBottom) {
+                  setState(() => _isBottom = isAtBottom);
                 }
               });
             }
@@ -1116,7 +1278,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (_isLocationCheckInProgress ||
         !_isAppActive ||
         widget.isDimensionalConnection ||
-        _isRegionalEventFlowActive) {
+        (_isRegionalEventFlowActive || _isDiaryFlowActive)) {
       return;
     }
 
@@ -1126,7 +1288,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (!mounted ||
           !_isAppActive ||
           widget.isDimensionalConnection ||
-          _isRegionalEventFlowActive) {
+          (_isRegionalEventFlowActive || _isDiaryFlowActive)) {
         return;
       }
 
@@ -1165,7 +1327,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           mounted &&
           _isAppActive &&
           !widget.isDimensionalConnection &&
-          !_isRegionalEventFlowActive) {
+          !(_isRegionalEventFlowActive || _isDiaryFlowActive)) {
         _revalidateAfterCurrentLocation = false;
         unawaited(_checkUserLocation());
       }
@@ -1173,7 +1335,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   void _startOutOfRangeConfirmation() {
-    if (!mounted || !_isAppActive || _isRegionalEventFlowActive) return;
+    if (!mounted ||
+        !_isAppActive ||
+        _isRegionalEventFlowActive ||
+        _isDiaryFlowActive) {
+      return;
+    }
 
     _outOfRangeTimer?.cancel();
     setState(() {
@@ -1183,7 +1350,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     });
 
     _outOfRangeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted || !_isAppActive || _isRegionalEventFlowActive) {
+      if (!mounted ||
+          !_isAppActive ||
+          (_isRegionalEventFlowActive || _isDiaryFlowActive)) {
         timer.cancel();
         return;
       }
@@ -1267,7 +1436,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       final currentAvatar = _selectedAvatar(_chatUserData);
       final currentBadge = _selectedBadge(_chatUserData);
 
-      _scrollToBottomAfterMessage = true;
       await _chatroomService.createMessage(
         senderId: user.uid,
         text: text,
@@ -1280,7 +1448,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
       AchievementService.trackProgress(achievementId: 'chat_count', count: 1);
     } catch (e) {
-      _scrollToBottomAfterMessage = false;
       debugPrint("Error sending message: $e");
       ScaffoldMessenger.of(
         context,
@@ -1322,6 +1489,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       ),
       items: const [
         PopupMenuItem<String>(
+          value: 'diary_share',
+          child: Row(
+            children: [
+              Icon(Icons.auto_stories_outlined, color: AppColors.primaryBlue),
+              SizedBox(width: 10),
+              Text('分享旅行日記', style: TextStyle(color: AppColors.titleText)),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
           value: 'guardian_blessing',
           child: Row(
             children: [
@@ -1346,10 +1523,41 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         ),
       ],
     );
-    if (action == 'guardian_blessing' && mounted) {
+    if (action == 'diary_share' && mounted) {
+      await _sendDiaryShare();
+    } else if (action == 'guardian_blessing' && mounted) {
       await _openGuardianBlessingComposer();
     } else if (action == 'collectable' && mounted) {
       await _openCollectableComposer();
+    }
+  }
+
+  Future<void> _sendDiaryShare() async {
+    final user = AppData.stationUser;
+    if (user == null || _isSending) return;
+    if (isCountdownActive) {
+      _showChatMessage('請稍候 $countdownSeconds 秒再發送訊息。');
+      return;
+    }
+
+    setState(() => _isSending = true);
+    _startCountdown();
+    try {
+      await _getChatInventoryOnce();
+      await _chatroomService.createMessage(
+        senderId: user.uid,
+        text: '來看看我的旅行日記吧！',
+        senderName: user.userName,
+        senderImgUrl: user.imgUrl,
+        senderTitle: _selectedTitle(_chatUserData),
+        senderAvatar: _selectedAvatar(_chatUserData),
+        senderBadge: _selectedBadge(_chatUserData),
+        messageType: ChatMessage.diaryShareType,
+      );
+    } catch (_) {
+      if (mounted) _showChatMessage('分享旅行日記失敗，請稍後再試。');
+    } finally {
+      if (mounted) setState(() => _isSending = false);
     }
   }
 
@@ -1423,11 +1631,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         final artifact = ref.artifactId == null ? null : byId[ref.artifactId];
         if (artifact != null) artifacts[entry.key] = artifact;
       }
+      final sortedCollectables = InventoryPage.sortCollectables(
+        collectables,
+        inventoryKeyOf: (entry) => entry.key,
+        chineseNameOf: (entry) => artifacts[entry.key]?.name ?? entry.key,
+      );
       if (!mounted) return;
       final result = await showDialog<CollectablePickerResult>(
         context: context,
         builder: (_) => CollectablePickerDialog(
-          collectables: collectables,
+          collectables: sortedCollectables,
           artifacts: artifacts,
         ),
       );
@@ -1455,7 +1668,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
     setState(() => _isSending = true);
     try {
-      _scrollToBottomAfterMessage = true;
       await _chatroomService.createCollectableMessage(
         senderId: user.uid,
         senderName: user.userName,
@@ -1467,7 +1679,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         artifact: artifact,
       );
     } catch (error) {
-      _scrollToBottomAfterMessage = false;
       if (mounted)
         _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -1482,7 +1693,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (ref.craftType != 'brew') return;
     setState(() => _isSending = true);
     try {
-      _scrollToBottomAfterMessage = true;
       final artifact = await _chatroomService.createFeast(
         senderId: user.uid,
         senderName: user.userName,
@@ -1504,7 +1714,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         );
       }
     } catch (error) {
-      _scrollToBottomAfterMessage = false;
       if (mounted)
         _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -1545,7 +1754,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
     try {
       // 守護神祝福也是聊天室訊息，因此一併保存發送當下裝備的稱號與英靈。
-      _scrollToBottomAfterMessage = true;
       await _chatroomService.createGuardianBlessing(
         senderId: user.uid,
         senderName: user.userName,
@@ -1565,7 +1773,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
       if (!mounted) return;
     } catch (error) {
-      _scrollToBottomAfterMessage = false;
       if (!mounted) return;
       _showChatMessage(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -2038,6 +2245,39 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
+  bool _isDiaryFlowActive = false;
+
+  Future<void> _openDiaryCamera() async {
+    if (_isDiaryFlowActive || _routeExitInProgress) return;
+    if (widget.isDimensionalConnection || _isOutOfRange) {
+      _showChatMessage('需要實際位於站點範圍內，才能拍攝旅行日記。');
+      return;
+    }
+    final uid = AppData.stationUser?.uid ?? '';
+    if (!_stationStatusLoaded || uid.isEmpty) {
+      _showChatMessage('正在讀取站點狀態，請稍後再試。');
+      return;
+    }
+    if (_stationStatus?.hasWrittenDiaryToday(uid, DateTime.now()) == true) {
+      _showChatMessage('今天已經在這座站點拍照寫過日記了。');
+      return;
+    }
+    setState(() => _isDiaryFlowActive = true);
+    try {
+      final saved = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => DiaryWritingPage(station: widget.station),
+        ),
+      );
+      if (mounted && saved == true) _showChatMessage('旅行日記已儲存，可從選單的旅行日記查看。');
+    } finally {
+      if (mounted) {
+        setState(() => _isDiaryFlowActive = false);
+        unawaited(_checkUserLocation());
+      }
+    }
+  }
+
   bool _canReportMessage(ChatMessage message, bool isMe) {
     final isLightSpiritMessage =
         message.senderId == 'system_mascot' || message.isWeather;
@@ -2239,18 +2479,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
                   width: double.infinity,
                   height: 21,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.center,
+                    alignment: Alignment.centerLeft,
                     child: Text(
                       widget.station.nameZh,
                       maxLines: 1,
                       softWrap: false,
-                      textAlign: TextAlign.center,
+                      textAlign: TextAlign.left,
                       style: const TextStyle(
                         fontSize: 16,
                         color: AppColors.titleText,
@@ -2266,12 +2507,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                     height: 17,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      alignment: Alignment.center,
+                      alignment: Alignment.centerLeft,
                       child: Text(
                         '次元連結中... 剩餘 $mmss',
                         maxLines: 1,
                         softWrap: false,
-                        textAlign: TextAlign.center,
+                        textAlign: TextAlign.left,
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.accentPink,
@@ -2286,12 +2527,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                     height: 21,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      alignment: Alignment.center,
+                      alignment: Alignment.centerLeft,
                       child: Text(
                         presenceLabel,
                         maxLines: 1,
                         softWrap: false,
-                        textAlign: TextAlign.center,
+                        textAlign: TextAlign.left,
                         style: const TextStyle(
                           fontSize: 14,
                           color: Color(0xFFB7F3D1),
@@ -2303,8 +2544,18 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               ],
             ),
           ),
-          centerTitle: true,
+          centerTitle: false,
           actions: [
+            IconButton(
+              tooltip: '拍攝旅行日記',
+              icon: const Icon(
+                Icons.camera_alt_outlined,
+                color: AppColors.primaryBlue,
+              ),
+              onPressed: _routeExitInProgress || _isDiaryFlowActive
+                  ? null
+                  : _openDiaryCamera,
+            ),
             IconButton(
               icon: const Icon(
                 Icons.account_balance_rounded,
@@ -2525,6 +2776,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
             final isLoadingMessages = _messagesLoading;
             final messages = _cachedMessages;
+            final messageIndexByKey = <Key, int>{
+              for (var i = 0; i < messages.length; i++)
+                _messageItemKeys.putIfAbsent(
+                  messages[i].messageId,
+                  GlobalKey.new,
+                ): i,
+            };
             final topic = _matchingSnapshot == null
                 ? null
                 : InterestService.buildLocalTopic(_matchingSnapshot!);
@@ -2561,6 +2819,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                           : NotificationListener<ScrollNotification>(
                               onNotification:
                                   (ScrollNotification notification) {
+                                    if (!_initialMessagesSynced &&
+                                        notification
+                                            is ScrollStartNotification &&
+                                        notification.dragDetails != null) {
+                                      _initialChatScrollTouched = true;
+                                    }
                                     final metrics = notification.metrics;
                                     final isAtBottom = metrics.pixels <= 1.0;
                                     WidgetsBinding.instance
@@ -2581,8 +2845,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                                     return false;
                                   },
                               child: ListView.builder(
+                                key: _messageViewportKey,
                                 controller: _scrollController,
                                 reverse: true,
+                                findChildIndexCallback: (key) =>
+                                    messageIndexByKey[key],
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 16,
                                   vertical: 10,
@@ -2591,7 +2858,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                                 itemBuilder: (context, index) {
                                   final message = messages[index];
                                   return KeyedSubtree(
-                                    key: ValueKey(message.messageId),
+                                    key: _messageItemKeys[message.messageId],
                                     child: _buildMessageBubble(
                                       message,
                                       activeFeast: feast,
@@ -2961,6 +3228,22 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         timeString: timeString,
       );
     }
+    if (message.isDiaryShare) {
+      return _buildDiaryShareMessage(
+        message,
+        isMe: isMe,
+        timeString: timeString,
+      );
+    }
+
+    final messageText = Text(
+      message.text,
+      style: TextStyle(
+        color: isMe ? Colors.white : AppColors.titleText,
+        fontSize: 15,
+        height: 1.3,
+      ),
+    );
 
     return _buildMessageFrame(
       message: message,
@@ -3001,13 +3284,93 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   ]
                 : [],
           ),
-          child: Text(
-            message.text,
-            style: TextStyle(
-              color: isMe ? Colors.white : AppColors.titleText,
-              fontSize: 15,
-              height: 1.3,
+          child: messageText,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDiaryShareMessage(
+    ChatMessage message, {
+    required bool isMe,
+    required String timeString,
+  }) {
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: GestureDetector(
+        onLongPress: () {
+          HapticFeedback.heavyImpact();
+          _showMessageMenu(message, isMe);
+        },
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * .74,
+          ),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(isMe ? 18 : 4),
+              topRight: Radius.circular(isMe ? 4 : 18),
+              bottomLeft: const Radius.circular(18),
+              bottomRight: const Radius.circular(18),
             ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: AppColors.backgroundDark.withOpacity(.55),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.auto_stories_outlined,
+                  size: 30,
+                  color: isMe ? Colors.white : AppColors.primaryBlue,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      message.text,
+                      style: TextStyle(
+                        color: isMe ? Colors.white : AppColors.titleText,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: message.senderId.isEmpty
+                          ? null
+                          : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => DiaryPage(
+                                  userId: message.senderId,
+                                  userName: message.senderName,
+                                ),
+                              ),
+                            ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                      ),
+                      child: const Text('查看'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -3328,7 +3691,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             bottomLeft: const Radius.circular(18),
             bottomRight: const Radius.circular(18),
           ),
-          border: Border.all(color: const Color(0x665DCBC5)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

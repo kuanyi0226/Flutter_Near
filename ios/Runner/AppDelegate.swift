@@ -6,6 +6,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var audioSessionChannel: FlutterMethodChannel?
+  private var diaryCameraEnvironmentChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -26,6 +27,27 @@ import UIKit
     GeneratedPluginRegistrant.register(
       with: engineBridge.pluginRegistry
     )
+
+    if let diaryRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "NearDiaryCamera"
+    ) {
+      let diaryCameraChannel = FlutterMethodChannel(
+        name: "tw.near.social/diary_camera",
+        binaryMessenger: diaryRegistrar.messenger()
+      )
+      diaryCameraChannel.setMethodCallHandler { call, result in
+        guard call.method == "isSimulator" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        #if targetEnvironment(simulator)
+        result(true)
+        #else
+        result(false)
+        #endif
+      }
+      diaryCameraEnvironmentChannel = diaryCameraChannel
+    }
 
     guard
       let registrar = engineBridge.pluginRegistry.registrar(
@@ -74,6 +96,7 @@ import UIKit
       }
     }
     audioSessionChannel = channel
+
   }
 
   /// Apple 成功回傳 APNs Device Token。

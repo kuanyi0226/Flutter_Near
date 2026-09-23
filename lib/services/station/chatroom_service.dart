@@ -13,12 +13,16 @@ class ChatRoomStationStatus {
   final bool rainKnown;
   final bool isRaining;
   final DateTime? weatherCheckedAt;
+  final String diaryDateKey;
+  final Set<String> diaryUserIds;
 
   const ChatRoomStationStatus({
     required this.feast,
     required this.rainKnown,
     required this.isRaining,
     required this.weatherCheckedAt,
+    required this.diaryDateKey,
+    required this.diaryUserIds,
   });
 
   factory ChatRoomStationStatus.fromData(Map<String, dynamic>? data) {
@@ -41,8 +45,21 @@ class ChatRoomStationStatus {
       rainKnown: weather['rainKnown'] == true,
       isRaining: weather['isRaining'] == true,
       weatherCheckedAt: checkedAt,
+      diaryDateKey: data?['diaryDateKey'] as String? ?? '',
+      diaryUserIds: (data?['diaryUserIds'] as List? ?? const <dynamic>[])
+          .whereType<String>()
+          .toSet(),
     );
   }
+
+  static String taipeiDateKey(DateTime value) {
+    final date = value.toUtc().add(const Duration(hours: 8));
+    return '${date.year}${date.month.toString().padLeft(2, '0')}'
+        '${date.day.toString().padLeft(2, '0')}';
+  }
+
+  bool hasWrittenDiaryToday(String uid, DateTime now) =>
+      diaryDateKey == taipeiDateKey(now) && diaryUserIds.contains(uid);
 
   bool isFreshRainingAt(DateTime now) {
     final checkedAt = weatherCheckedAt;
@@ -83,6 +100,7 @@ class ChatroomService {
     required String text,
     required String senderName,
     required String? senderImgUrl,
+    String messageType = ChatMessage.textType,
     String? senderTitle,
     String? senderAvatar,
     String? senderBadge,
@@ -93,6 +111,7 @@ class ChatroomService {
 
     final message = ChatMessage(
       messageId: docMessage.id,
+      messageType: messageType,
       text: text,
       senderId: senderId,
       senderName: senderName,
@@ -294,7 +313,10 @@ class ChatroomService {
     });
   }
 
-  Stream<List<ChatMessage>> readMessages(int limit) {
+  Stream<List<ChatMessage>> readMessages(
+    int limit, {
+    void Function(bool isFromCache)? onSnapshot,
+  }) {
     final twentyFourHoursAgo = DateTime.now().subtract(
       const Duration(hours: 24),
     );
@@ -306,14 +328,15 @@ class ChatroomService {
         )
         .orderBy('sentTime', descending: true)
         .limit(limit)
-        .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
+        .snapshots(includeMetadataChanges: onSnapshot != null)
+        .map((snapshot) {
+          onSnapshot?.call(snapshot.metadata.isFromCache);
+          return snapshot.docs
               .map((doc) => ChatMessage.fromJson(doc.data(), messageId: doc.id))
               .where(
                 (message) => !AppData.blockedUserIds.contains(message.senderId),
               )
-              .toList(growable: false),
-        );
+              .toList(growable: false);
+        });
   }
 }

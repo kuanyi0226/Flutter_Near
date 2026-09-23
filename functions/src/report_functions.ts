@@ -12,6 +12,7 @@ const allowedContentTypes = new Set([
   "mirage_note",
   "wiki_post",
   "wiki_comment",
+  "diary",
 ]);
 
 type ReportCallableRequest = {

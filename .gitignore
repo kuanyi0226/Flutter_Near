@@ -67,3 +67,5 @@ test/
 /tools/blender/__pycache__/
 *.blend1
 *.blend2
+
+/tools/

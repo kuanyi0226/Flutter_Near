@@ -7,6 +7,7 @@ class ChatMessage {
   static const String collectableType = 'collectable';
   static const String feastType = 'feast';
   static const String weatherType = 'weather';
+  static const String diaryShareType = 'diary_share';
 
   final String messageId;
   final String messageType;
@@ -67,6 +68,8 @@ class ChatMessage {
   bool get isFeast => messageType == feastType;
 
   bool get isWeather => messageType == weatherType && weatherData != null;
+
+  bool get isDiaryShare => messageType == diaryShareType;
 
   bool get isClaimed => claimedBy != null && claimedBy!.isNotEmpty;
 

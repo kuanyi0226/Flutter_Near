@@ -18,6 +18,7 @@ import 'init/auth_page.dart';
 import './drawer/profile_page.dart';
 import './drawer/my_houses_page.dart';
 import 'drawer/inventory_page.dart';
+import 'diary_page.dart';
 
 class HomeDrawerPage extends StatefulWidget {
   const HomeDrawerPage({super.key});
@@ -199,6 +200,21 @@ class _HomeDrawerPageState extends State<HomeDrawerPage> {
                             Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => const InventoryPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
+                          icon: Icons.auto_stories_outlined,
+                          title: '旅行日記',
+                          subtitle: '翻閱在各個站點留下的片刻',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const DiaryPage(),
                               ),
                             );
                           },
