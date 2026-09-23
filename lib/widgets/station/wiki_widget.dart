@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
+import '../../services/achievement_service.dart';
 import '../../services/station/station_law_service.dart';
 import '../../services/station/wiki_service.dart';
 import '../report_dialog.dart';
@@ -1444,6 +1445,10 @@ class _WikiEditorPageState extends State<_WikiEditorPage> {
           title: title,
           body: body,
           categoryId: _categoryId,
+        );
+        await AchievementService.trackProgress(
+          achievementId: 'station_wiki_count',
+          count: 1,
         );
       }
       if (mounted) Navigator.of(context).pop(true);

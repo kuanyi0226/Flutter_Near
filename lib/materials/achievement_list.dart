@@ -276,6 +276,49 @@ class AchievementList {
         ),
       ],
     ),
+    'travel_diary_count': AchievementConfig(
+      id: 'travel_diary_count',
+      title: '旅途拾光',
+      descriptionPrefix: '在站點寫下 ',
+      descriptionSuffix: ' 篇旅行日記',
+      tiers: [
+        AchievementTier(
+          targetProgress: 10,
+          rewardCoin: 20,
+          rewardTitle: '旅途記錄者',
+        ),
+        AchievementTier(
+          targetProgress: 200,
+          rewardCoin: 50,
+          rewardTitle: '你好！今天',
+        ),
+        AchievementTier(
+          targetProgress: 1000,
+          rewardCoin: 100,
+          rewardTitle: '浮世塵遊',
+        ),
+      ],
+    ),
+
+    'station_wiki_count': AchievementConfig(
+      id: 'station_wiki_count',
+      title: '文明編年',
+      descriptionPrefix: '建立 ',
+      descriptionSuffix: ' 則站點 Wiki',
+      tiers: [
+        AchievementTier(targetProgress: 5, rewardCoin: 20, rewardTitle: '初識此地'),
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 50,
+          rewardTitle: '站點考據者',
+        ),
+        AchievementTier(
+          targetProgress: 100,
+          rewardCoin: 1000,
+          rewardTitle: '文明編纂者',
+        ),
+      ],
+    ),
   };
 }
 

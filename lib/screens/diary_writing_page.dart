@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../classes/station.dart';
 import '../materials/app_colors.dart';
+import '../services/achievement_service.dart';
 import '../services/crash_reporting_service.dart';
 import '../services/diary_service.dart';
 
@@ -294,6 +295,10 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     setState(() => _busy = true);
     try {
       await DiaryService.save(_draft!, _text.text);
+      await AchievementService.trackProgress(
+        achievementId: 'travel_diary_count',
+        count: 1,
+      );
       if (!mounted) return;
       setState(() => _canPop = true);
       Navigator.pop(context, true);

@@ -323,6 +323,8 @@ class _MakingProfilePageState extends State<MakingProfilePage> {
       'vinyl_craft_count': '製作唱片',
       'regional_event_complete_count': '完成區域異常',
       'civilization_echo_complete_count': '完成文明回響',
+      'travel_diary_count': '寫下站點日記',
+      'station_wiki_count': '建立站點Wiki',
     };
     return labels.entries
         .map(

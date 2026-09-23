@@ -142,24 +142,8 @@ class _HomeDrawerPageState extends State<HomeDrawerPage> {
                         ),
                         const SizedBox(height: 10),
 
-                        _DrawerCard(
-                          icon: Icons.star_rounded,
-                          title: '榮譽與成就',
-                          subtitle: '目前的成就達成進度',
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const MyAchievementsPage(),
-                              ),
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 10),
-
                         ValueListenableBuilder<bool>(
-                          valueListenable:
-                              NotificationService.hasUnreadMail,
+                          valueListenable: NotificationService.hasUnreadMail,
                           builder: (context, hasUnread, _) {
                             final uid = AppData.stationUser?.uid ?? '';
 
@@ -192,6 +176,21 @@ class _HomeDrawerPageState extends State<HomeDrawerPage> {
                         const SizedBox(height: 10),
 
                         _DrawerCard(
+                          icon: Icons.auto_stories_outlined,
+                          title: '旅行日記',
+                          subtitle: '翻閱在站點留下的片刻',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const DiaryPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
                           icon: Icons.backpack_rounded,
                           title: '背包',
                           subtitle: '檢視持有的遺物與物資',
@@ -207,14 +206,14 @@ class _HomeDrawerPageState extends State<HomeDrawerPage> {
                         const SizedBox(height: 10),
 
                         _DrawerCard(
-                          icon: Icons.auto_stories_outlined,
-                          title: '旅行日記',
-                          subtitle: '翻閱在各個站點留下的片刻',
+                          icon: Icons.star_rounded,
+                          title: '榮譽與成就',
+                          subtitle: '目前的成就達成進度',
                           onTap: () {
                             Navigator.of(context).pop();
                             Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) => const DiaryPage(),
+                                builder: (_) => const MyAchievementsPage(),
                               ),
                             );
                           },
