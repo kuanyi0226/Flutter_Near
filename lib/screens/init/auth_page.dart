@@ -154,7 +154,13 @@ class _AuthenticatedInitGateState extends State<_AuthenticatedInitGate> {
           return;
         }
       } else {
-        // signIn / signUp 已先完成 user 建立時，直接使用 AuthService 的一次性 flag。
+        // signIn / signUp 可能已先把使用者放進 AppData，但進入 InitPage 前
+        // 仍必須向伺服器確認一次最新封鎖狀態，不能沿用登入期間的快取。
+        final refreshedUser = await AuthService.refreshCurrentUserFromServer();
+        if (refreshedUser == null) {
+          await _clearInvalidAuthSession();
+          return;
+        }
         _showTutorial = AuthService.consumeNewUserTutorialFlag();
       }
     }

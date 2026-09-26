@@ -300,7 +300,7 @@ class AuthService {
     if (user == null) return null;
 
     final snapshots = await Future.wait([
-      _userCol.doc(user.uid).get(),
+      _userCol.doc(user.uid).get(const GetOptions(source: Source.server)),
       _guardianListRef(user.uid).get(),
       _blockListRef(user.uid).get(),
     ]);
@@ -354,6 +354,27 @@ class AuthService {
     final info = StationUser.fromJson(data);
     AppData.stationUser = info;
     await _updateFcmToken(user.uid, data);
+    return info;
+  }
+
+  /// 每次準備進入 InitPage 前，直接向伺服器確認帳號封鎖狀態。
+  ///
+  /// 這裡刻意不允許 Firestore cache fallback：無法確認最新狀態時，
+  /// AuthPage 會維持在錯誤／重試畫面，不會讓可能已被封鎖的帳號進入 App。
+  static Future<StationUser?> refreshCurrentUserFromServer() async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+
+    final snapshot = await _userCol
+        .doc(user.uid)
+        .get(const GetOptions(source: Source.server));
+    if (!snapshot.exists) return null;
+
+    final data = snapshot.data()!;
+    data['guardian_ids'] =
+        AppData.stationUser?.guardian_ids ?? const <String>[];
+    final info = StationUser.fromJson(data);
+    AppData.stationUser = info;
     return info;
   }
 
