@@ -10,6 +10,7 @@ import '../materials/app_colors.dart';
 import '../services/achievement_service.dart';
 import '../services/crash_reporting_service.dart';
 import '../services/diary_service.dart';
+import '../services/guard_service.dart';
 
 class DiaryWritingPage extends StatefulWidget {
   final Station station;
@@ -26,7 +27,10 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   Uint8List? _macFrame;
   final _macPreview = ValueNotifier<Uint8List?>(null);
   Timer? _frameTimer;
+  Timer? _focusIndicatorTimer;
   DiaryDraft? _draft;
+  DiaryDraft? _auditingDraft;
+  Future<double>? _photoAuditFuture;
   bool _macCamera = false;
   bool _busy = false;
   bool _leaving = false;
@@ -37,12 +41,14 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   double _zoom = 1;
   double _pinchStartZoom = 1;
   double _maximumZoom = 4;
+  Offset? _focusIndicator;
   int _macFailures = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(GuardService.preload().catchError((_) {}));
     _startCamera();
   }
 
@@ -63,6 +69,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _frameTimer?.cancel();
+    _focusIndicatorTimer?.cancel();
     final camera = _camera;
     if (camera != null) unawaited(camera.dispose());
     _macPreview.dispose();
@@ -190,6 +197,39 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     }
   }
 
+  Future<void> _focusAt(Offset localPosition, Size previewSize) async {
+    if (_draft != null ||
+        _busy ||
+        _cameraLoading ||
+        _macCamera ||
+        previewSize.isEmpty) {
+      return;
+    }
+    final camera = _camera;
+    if (camera == null || !camera.value.isInitialized) return;
+
+    final point = Offset(
+      (localPosition.dx / previewSize.width).clamp(0.0, 1.0).toDouble(),
+      (localPosition.dy / previewSize.height).clamp(0.0, 1.0).toDouble(),
+    );
+    _focusIndicatorTimer?.cancel();
+    setState(() => _focusIndicator = localPosition);
+    _focusIndicatorTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _focusIndicator = null);
+    });
+
+    try {
+      await camera.setFocusMode(FocusMode.auto);
+    } on CameraException {
+      // 部分鏡頭不支援指定對焦點，保留原本自動對焦。
+    }
+    try {
+      await camera.setFocusPoint(point);
+    } on CameraException {
+      // 部分鏡頭不支援指定對焦點，保留原本自動對焦。
+    }
+  }
+
   Future<void> _takePhoto() async {
     if (_busy || _draft != null || _cameraLoading) return;
     final frameAtTap = _macCamera ? _macFrame : null;
@@ -198,8 +238,6 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) throw const DiaryException('請先登入。');
-      await DiaryService.requireAtStation(widget.station);
-      if (!mounted) return;
       final Uint8List photo;
       if (_macCamera) {
         photo = frameAtTap ?? (throw const DiaryException('Mac 鏡頭尚未就緒。'));
@@ -216,16 +254,16 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
         zoom: _macCamera ? _zoom : 1,
       );
       if (!mounted) return;
-      setState(
-        () => _draft = DiaryDraft(
-          ownerUid: uid,
-          station: widget.station,
-          capturedAt: capturedAt,
-          photo: compressed.bytes,
-          imageWidth: compressed.width,
-          imageHeight: compressed.height,
-        ),
+      final draft = DiaryDraft(
+        ownerUid: uid,
+        station: widget.station,
+        capturedAt: capturedAt,
+        photo: compressed.bytes,
+        imageWidth: compressed.width,
+        imageHeight: compressed.height,
       );
+      setState(() => _draft = draft);
+      _preparePhoto(draft);
       _frameTimer?.cancel();
       if (!_macCamera && _camera != null) {
         try {
@@ -252,8 +290,16 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     }
   }
 
+  void _preparePhoto(DiaryDraft draft) {
+    _auditingDraft = draft;
+    final audit = GuardService.simplePhotoAudit(draft.photo);
+    _photoAuditFuture = audit;
+    unawaited(audit.then<void>((_) {}, onError: (_) {}));
+  }
+
   Future<void> _retake() async {
     if (_busy || _draft == null) return;
+    _auditingDraft = null;
     setState(() => _busy = true);
     try {
       if (!await DiaryService.discard(_draft!)) {
@@ -262,6 +308,8 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
       if (!mounted) return;
       setState(() {
         _draft = null;
+        _auditingDraft = null;
+        _photoAuditFuture = null;
         _zoom = 1;
         _busy = false;
         if (_macCamera) {
@@ -294,7 +342,41 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
-      await DiaryService.save(_draft!, _text.text);
+      final draft = _draft!;
+      if (!identical(_auditingDraft, draft) || _photoAuditFuture == null) {
+        _preparePhoto(draft);
+      }
+      final nsfwScore = await _photoAuditFuture!;
+      if (!mounted || !identical(_draft, draft)) return;
+      if (nsfwScore > GuardService.nsfwThreshold) {
+        setState(() {
+          _draft = null;
+          _auditingDraft = null;
+          _photoAuditFuture = null;
+          _zoom = 1;
+          _busy = false;
+          if (_macCamera) {
+            _macFrame = null;
+            _macPreview.value = null;
+            _cameraLoading = true;
+          }
+        });
+        if (_macCamera) {
+          _pollMacFrame();
+        } else if (_camera != null && _appActive) {
+          try {
+            await _camera!.resumePreview();
+            await _camera!.setZoomLevel(1);
+          } catch (_) {
+            await _startCamera();
+          }
+        } else {
+          await _startCamera();
+        }
+        _message('偵測到敏感圖片，儲存日記失敗，請重新拍攝照片');
+        return;
+      }
+      await DiaryService.save(draft, _text.text);
       await AchievementService.trackProgress(
         achievementId: 'travel_diary_count',
         count: 1,
@@ -302,6 +384,10 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
       if (!mounted) return;
       setState(() => _canPop = true);
       Navigator.pop(context, true);
+    } on GuardException catch (error) {
+      _auditingDraft = null;
+      _photoAuditFuture = null;
+      _message(error.message);
     } catch (error) {
       _message(
         error is DiaryException ? error.message : '儲存失敗，照片和文字會保留，請稍後重試。',
@@ -336,6 +422,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
         );
         if (discard != true || !mounted) return;
         if (_draft != null) {
+          _auditingDraft = null;
           try {
             if (!await DiaryService.discard(_draft!)) {
               _message('暫時無法確認照片狀態，請連線後再試。');
@@ -464,13 +551,43 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
                 ),
               ),
             const SizedBox(height: 20),
-            GestureDetector(
-              onScaleStart: (_) => _pinchStartZoom = _zoom,
-              onScaleUpdate: (details) =>
-                  _changeZoom(_pinchStartZoom * details.scale),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: AspectRatio(aspectRatio: 16 / 9, child: _cameraFrame()),
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: LayoutBuilder(
+                builder: (context, constraints) => GestureDetector(
+                  onTapUp: (details) =>
+                      _focusAt(details.localPosition, constraints.biggest),
+                  onScaleStart: (_) => _pinchStartZoom = _zoom,
+                  onScaleUpdate: (details) =>
+                      _changeZoom(_pinchStartZoom * details.scale),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _cameraFrame(),
+                        if (_focusIndicator case final point?)
+                          Positioned(
+                            left: point.dx - 18,
+                            top: point.dy - 18,
+                            child: IgnorePointer(
+                              child: Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 1.5,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 14),

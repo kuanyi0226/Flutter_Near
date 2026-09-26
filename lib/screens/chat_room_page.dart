@@ -1540,6 +1540,32 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       return;
     }
 
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.cardBackground,
+        title: const Text(
+          '分享旅行日記？',
+          style: TextStyle(color: AppColors.titleText),
+        ),
+        content: const Text(
+          '任何人都能透過本站聊天室查看你的日記，確認分享你的旅行日記到聊天室？',
+          style: TextStyle(color: AppColors.bodyText, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('確認分享'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     setState(() => _isSending = true);
     _startCountdown();
     try {
@@ -2249,8 +2275,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   Future<void> _openDiaryCamera() async {
     if (_isDiaryFlowActive || _routeExitInProgress) return;
-    if (widget.isDimensionalConnection || _isOutOfRange) {
-      _showChatMessage('需要實際位於站點範圍內，才能拍攝旅行日記。');
+    if (widget.isDimensionalConnection) {
+      _showChatMessage('必須在站點內才能寫旅行日記。');
       return;
     }
     final uid = AppData.stationUser?.uid ?? '';
@@ -2397,6 +2423,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                       contentType: 'chat_message',
                       contentId: '',
                       contentSummary: message.text,
+                      onSubmitted: () => _showChatMessage('已檢舉，我們會儘速審核內容'),
                     );
                   },
                 ),

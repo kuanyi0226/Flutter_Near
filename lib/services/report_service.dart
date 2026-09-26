@@ -15,6 +15,7 @@ class ReportService {
   /// [contentType] 檢舉的內容類型，例如：'mirage_note', 'chat_message', 'canvas_pixel'
   /// [contentId] 該內容的唯一 ID (供後台追蹤)
   /// [contentSummary] 內容快照。對於「閱後即焚」極度重要，需將當下的文字直接存入
+  /// [imageUrl] 圖片快照；目前用於旅行日記檢舉
   /// [reportReason] 檢舉主旨 (例如：洗版、惡意言論)
   /// [reportDetails] 用戶補充的詳細說明
   static Future<void> submitReport({
@@ -25,6 +26,7 @@ class ReportService {
     required String contentSummary,
     required String reportReason,
     String reportDetails = '',
+    String? imageUrl,
     String? wikiId,
     String? commentId,
   }) async {
@@ -42,6 +44,9 @@ class ReportService {
       'reportReason': reportReason,
       'reportDetails': reportDetails,
     };
+    if (imageUrl != null && imageUrl.isNotEmpty) {
+      payload['imageUrl'] = imageUrl;
+    }
     if (wikiId != null) payload['wikiId'] = wikiId;
     if (commentId != null) payload['commentId'] = commentId;
 

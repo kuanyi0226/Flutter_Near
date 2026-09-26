@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -170,21 +171,23 @@ class _DiaryPageState extends State<DiaryPage> {
       });
     }
     try {
-      // 初次讀取最近六個月，每月一份文件；空月份也保留在快取。
+      // 先讀取本月讓頁面可立即閱讀，其餘月份再於背景補入快取。
       final months = diaryMonthPage(
         _firstMonth,
         newer: false,
         latest: _month(DateTime.now()),
       );
-      await Future.wait(months.map(_loadMonth));
+      await _loadMonth(months.first);
       if (!mounted) return;
-      await _warmVisiblePhotos();
-      if (mounted) {
-        setState(() {
-          _initialFailed = false;
-          _ready = true;
-        });
-      }
+      setState(() {
+        _initialFailed = false;
+        _ready = true;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_warmVisiblePhotos(_months[_monthKey(months.first)]));
+      });
+      unawaited(_loadInitialMonthsInBackground(months.skip(1)));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -195,6 +198,19 @@ class _DiaryPageState extends State<DiaryPage> {
         });
       }
     }
+  }
+
+  Future<void> _loadInitialMonthsInBackground(Iterable<DateTime> months) async {
+    await Future.wait(
+      months.map((month) async {
+        try {
+          await _loadMonth(month);
+          if (mounted) setState(() {});
+        } catch (_) {
+          // 單一舊月份載入失敗不應阻擋已可閱讀的日記。
+        }
+      }),
+    );
   }
 
   Future<void> _loadMonth(DateTime month) async {
@@ -705,6 +721,7 @@ class _DiaryPageState extends State<DiaryPage> {
                                   contentId: '${entry.monthKey}/${entry.id}',
                                   contentSummary:
                                       '${entry.stationNameZh}\n${entry.text}',
+                                  imageUrl: entry.imageUrl,
                                 );
                               }
                             },
@@ -757,10 +774,7 @@ class _DiaryPageState extends State<DiaryPage> {
       memCacheWidth: decodedWidth,
       fit: BoxFit.cover,
       fadeInDuration: const Duration(milliseconds: 120),
-      placeholder: (_, _) => const ColoredBox(
-        color: _diaryCard,
-        child: Center(child: Icon(Icons.image_outlined, color: Colors.white38)),
-      ),
+      placeholder: (_, _) => const ColoredBox(color: _diaryCard),
       errorWidget: (_, _, _) => const ColoredBox(
         color: _diaryCard,
         child: Center(
@@ -1091,6 +1105,8 @@ class DiaryDayBlock extends StatelessWidget {
                                       imageUrl: entry.imageUrl,
                                       cacheManager: DiaryService.photoCache,
                                       fit: BoxFit.cover,
+                                      placeholder: (_, _) =>
+                                          const ColoredBox(color: _diaryCard),
                                     ),
                               ),
                             ),

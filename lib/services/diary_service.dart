@@ -10,12 +10,10 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:image/image.dart' as img;
 
 import '../classes/station.dart';
 import 'crash_reporting_service.dart';
-import 'location_service.dart';
 
 DateTime diaryTaipeiDate(DateTime value) =>
     value.toUtc().add(const Duration(hours: 8));
@@ -198,21 +196,6 @@ class DiaryService {
     action: action,
   );
 
-  static Future<void> requireAtStation(Station station) async {
-    final position = await LocationService.getCurrentPosition();
-    if (position == null ||
-        position.accuracy > 100 ||
-        Geolocator.distanceBetween(
-              position.latitude,
-              position.longitude,
-              station.lat,
-              station.lon,
-            ) >
-            station.radius) {
-      throw const DiaryException('需要實際位於站點範圍內，才能拍攝或儲存日記。');
-    }
-  }
-
   static Future<DiaryCompressedPhoto> compressPhoto(
     Uint8List bytes, {
     double zoom = 1,
@@ -312,7 +295,6 @@ class DiaryService {
         if (text.trim().length > maximumTextLength) {
           throw const DiaryException('日記最多 160 字。');
         }
-        await requireAtStation(draft.station);
         final now = DateTime.now().toUtc();
         final todayKey = diaryDayKey(now);
         if (diaryDayKey(draft.capturedAt) != todayKey) {

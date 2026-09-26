@@ -422,7 +422,7 @@ class _BrewingCellarWidgetState extends State<BrewingCellarWidget> {
                 ),
               ),
               const Text(
-                '釀酒完成後請在 24 小時內收取，否則會消失',
+                '同一個站點，一次只能使用一個槽位\n釀酒完成後請在 24 小時內收取，否則會消失',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white30,

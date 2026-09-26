@@ -36,6 +36,11 @@ function requireString(
   return value;
 }
 
+function objectValue(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ?
+    value as Record<string, unknown> : {};
+}
+
 export async function submitUserReportHandler(request: ReportCallableRequest) {
   const reporterId = request.auth?.uid;
   if (!reporterId) {
@@ -87,6 +92,19 @@ export async function submitUserReportHandler(request: ReportCallableRequest) {
   }
 
   const contentId = requireString(request.data?.contentId, "contentId", 0, 256);
+  const isDiaryReport = contentType === "diary";
+  const diaryIdParts = isDiaryReport ? contentId.split("/") : [];
+  const diaryMonthKey = diaryIdParts[0] ?? "";
+  const diaryEntryId = diaryIdParts[1] ?? "";
+  if (
+    isDiaryReport &&
+    (diaryIdParts.length !== 2 ||
+      !/^\d{4}_\d{2}$/.test(diaryMonthKey) ||
+      !diaryEntryId ||
+      diaryEntryId.length > 128)
+  ) {
+    throw new HttpsError("invalid-argument", "日記檢舉識別碼不合法。");
+  }
   const contentSummary = requireString(
     request.data?.contentSummary,
     "contentSummary",
@@ -111,8 +129,10 @@ export async function submitUserReportHandler(request: ReportCallableRequest) {
 
   await db.runTransaction(async (transaction) => {
     let reportedUserId = requestedReportedUserId;
+    let verifiedStationId = stationId;
     let verifiedContentId = contentId;
     let verifiedContentSummary = contentSummary;
+    let verifiedImageUrl = "";
 
     if (isWikiReport) {
       const wikiRef = db.collection("stations").doc(stationId)
@@ -158,6 +178,33 @@ export async function submitUserReportHandler(request: ReportCallableRequest) {
       }
     }
 
+    if (isDiaryReport) {
+      const diaryRef = db.collection("users").doc(requestedReportedUserId)
+        .collection("diary").doc(diaryMonthKey);
+      const diarySnapshot = await transaction.get(diaryRef);
+      const entries = objectValue(diarySnapshot.data()?.entries);
+      const entry = objectValue(entries[diaryEntryId]);
+      if (!diarySnapshot.exists || Object.keys(entry).length === 0) {
+        throw new HttpsError("not-found", "找不到可檢舉的旅行日記。");
+      }
+      verifiedStationId = requireString(
+        entry.stationId,
+        "diary.stationId",
+        1,
+        128,
+      );
+      const stationName = typeof entry.stationNameZh === "string" ?
+        entry.stationNameZh : "";
+      const diaryText = typeof entry.text === "string" ? entry.text : "";
+      verifiedContentSummary = `${stationName}\n${diaryText}`.slice(0, 3000);
+      verifiedImageUrl = requireString(
+        entry.imageUrl,
+        "diary.imageUrl",
+        1,
+        4096,
+      );
+    }
+
     if (reportedUserId === reporterId || reportedUserId.includes("/")) {
       throw new HttpsError("invalid-argument", "reportedUserId 不合法。");
     }
@@ -195,10 +242,11 @@ export async function submitUserReportHandler(request: ReportCallableRequest) {
         {
           id: reportId,
           reporterId,
-          stationId,
+          stationId: verifiedStationId,
           contentType,
           contentId: verifiedContentId,
           contentSummary: verifiedContentSummary,
+          ...(verifiedImageUrl ? {imageUrl: verifiedImageUrl} : {}),
           reportReason,
           reportDetails,
           status: "pending",

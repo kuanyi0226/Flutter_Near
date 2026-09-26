@@ -19,6 +19,7 @@ class ReportDialog extends StatefulWidget {
   final String contentType;
   final String contentId;
   final String contentSummary;
+  final String? imageUrl;
   final List<String> reasons;
   final String? wikiId;
   final String? commentId;
@@ -30,6 +31,7 @@ class ReportDialog extends StatefulWidget {
     required this.contentType,
     required this.contentId,
     required this.contentSummary,
+    this.imageUrl,
     this.reasons = defaultReasons,
     this.wikiId,
     this.commentId,
@@ -43,9 +45,11 @@ class ReportDialog extends StatefulWidget {
     required String contentType,
     required String contentId,
     required String contentSummary,
+    String? imageUrl,
     List<String> reasons = defaultReasons,
     String? wikiId,
     String? commentId,
+    VoidCallback? onSubmitted,
   }) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final submitted = await showDialog<bool>(
@@ -56,12 +60,15 @@ class ReportDialog extends StatefulWidget {
         contentType: contentType,
         contentId: contentId,
         contentSummary: contentSummary,
+        imageUrl: imageUrl,
         reasons: reasons,
         wikiId: wikiId,
         commentId: commentId,
       ),
     );
-    if (submitted == true && messenger != null && messenger.mounted) {
+    if (submitted == true && onSubmitted != null) {
+      onSubmitted();
+    } else if (submitted == true && messenger != null && messenger.mounted) {
       messenger.showSnackBar(
         const SnackBar(
           content: Text('檢舉已送出，我們將盡快審核'),
@@ -128,6 +135,7 @@ class _ReportDialogState extends State<ReportDialog> {
         contentType: widget.contentType,
         contentId: widget.contentId,
         contentSummary: widget.contentSummary,
+        imageUrl: widget.imageUrl,
         reportReason: _selectedReason,
         reportDetails: _detailsController.text.trim(),
         wikiId: widget.wikiId,

@@ -5,6 +5,7 @@ import 'dart:math';
 /// 後續新增提示時，直接將文字加入 [InitLines.values] 即可。
 abstract final class InitLines {
   static const List<String> values = <String>[
+    '每個站點都有一個聊天室，不一定要打字，可以參與話題投票、送上祝福、分享日記或收藏品。聊天訊息只會保存一天。',
     '你可以在站點「光精靈-燈塔祈願」與守護神結緣',
     '靠近真實地標後，就能進入對應的倖存者站點',
     '在站點「咖啡廳」坐下，也許會遇見剛好想說話的人',

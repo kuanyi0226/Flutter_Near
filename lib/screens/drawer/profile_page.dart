@@ -1,5 +1,5 @@
 // lib/screens/drawer/profile_page.dart
-import 'dart:typed_data';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -13,6 +13,7 @@ import '../../classes/station_user.dart';
 import '../../materials/app_colors.dart';
 import '../../materials/app_data.dart';
 import '../../services/auth_service.dart';
+import '../../services/guard_service.dart';
 import 'other_settings_page.dart';
 import 'badge_wall_page.dart';
 import 'making_profile_page.dart';
@@ -277,6 +278,7 @@ class _ProfilePageState extends State<ProfilePage> {
       if (pickedFile == null) return;
 
       setState(() => _isLoading = true);
+      unawaited(GuardService.preload().catchError((_) {}));
 
       final bytes = await pickedFile.readAsBytes();
 
@@ -306,9 +308,18 @@ class _ProfilePageState extends State<ProfilePage> {
 
       List<int> jpgBytes = img.encodeJpg(resizedImage, quality: 85);
 
-      await AuthService.updateProfileImage(Uint8List.fromList(jpgBytes));
+      final avatarBytes = Uint8List.fromList(jpgBytes);
+      final nsfwScore = await GuardService.simplePhotoAudit(avatarBytes);
+      if (nsfwScore > GuardService.nsfwThreshold) {
+        _showMessage('偵測到敏感圖片，更換頭像失敗');
+        return;
+      }
+
+      await AuthService.updateProfileImage(avatarBytes);
 
       _showMessage('大頭貼已更新');
+    } on GuardException catch (error) {
+      _showMessage(error.message);
     } catch (e) {
       _showMessage('上傳圖片失敗：$e');
     } finally {
