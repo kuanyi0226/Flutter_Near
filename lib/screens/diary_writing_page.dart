@@ -33,6 +33,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   Future<double>? _photoAuditFuture;
   bool _macCamera = false;
   bool _busy = false;
+  bool _saving = false;
   bool _leaving = false;
   bool _canPop = false;
   bool _cameraLoading = true;
@@ -340,7 +341,10 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   Future<void> _save() async {
     if (_busy || _draft == null) return;
     FocusScope.of(context).unfocus();
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _saving = true;
+    });
     try {
       final draft = _draft!;
       if (!identical(_auditingDraft, draft) || _photoAuditFuture == null) {
@@ -355,6 +359,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
           _photoAuditFuture = null;
           _zoom = 1;
           _busy = false;
+          _saving = false;
           if (_macCamera) {
             _macFrame = null;
             _macPreview.value = null;
@@ -373,7 +378,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
         } else {
           await _startCamera();
         }
-        _message('偵測到敏感圖片，儲存日記失敗，請重新拍攝照片');
+        _message('照片含敏感畫面，請重新拍攝');
         return;
       }
       await DiaryService.save(draft, _text.text);
@@ -383,17 +388,22 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
       );
       if (!mounted) return;
       setState(() => _canPop = true);
+      _message('日記儲存成功');
       Navigator.pop(context, true);
     } on GuardException catch (error) {
       _auditingDraft = null;
       _photoAuditFuture = null;
-      _message(error.message);
+      _message('儲存日記時發生錯誤：${error.message}');
     } catch (error) {
-      _message(
-        error is DiaryException ? error.message : '儲存失敗，照片和文字會保留，請稍後重試。',
-      );
+      final detail = error is DiaryException ? error.message : error.toString();
+      _message('儲存日記時發生錯誤：$detail');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _saving = false;
+        });
+      }
     }
   }
 
@@ -631,7 +641,25 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
                 ),
               ),
             ),
-            if (_busy) const Center(child: CircularProgressIndicator()),
+            if (_saving)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 10),
+                    Text(
+                      '日記儲存中...',
+                      style: TextStyle(color: AppColors.bodyText),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),

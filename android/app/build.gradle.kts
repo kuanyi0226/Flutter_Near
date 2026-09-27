@@ -23,6 +23,7 @@ android {
     namespace = "tw.near.app"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
+    assetPacks += listOf(":open_nsfw2_model")
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
