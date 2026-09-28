@@ -12,18 +12,29 @@
         android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission
         android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!--
+         Near only needs one-time image selection through Android's system Photo
+         Picker. Remove broad media/storage permissions contributed by plugins.
+    -->
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_IMAGES"
+        tools:node="remove"/>
     <uses-permission
         android:name="android.permission.READ_MEDIA_VIDEO"
         tools:node="remove"/>
     <uses-permission
+        android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+        tools:node="remove"/>
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove"/>
+    <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29"
-        tools:replace="android:maxSdkVersion"/>
+        tools:node="remove"/>
     <application
         android:label="near"
         android:name="${applicationName}"
-        android:icon="@mipmap/launcher_icon"
-        android:requestLegacyExternalStorage="true">
+        android:icon="@mipmap/launcher_icon">
         <activity
             android:name=".MainActivity"
             android:exported="true"
