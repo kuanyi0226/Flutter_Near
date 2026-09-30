@@ -1,10 +1,11 @@
 {
   "name": "functions",
   "scripts": {
+    "sync:achievements": "node scripts/sync-achievement-rewards.js",
     "sync:event-limits": "node scripts/sync-regional-event-limits.js",
-    "build": "npm run sync:event-limits && tsc",
+    "build": "npm run sync:achievements && npm run sync:event-limits && tsc",
     "backfill:wiki-search": "node scripts/backfill-wiki-search.js",
-    "build:watch": "tsc --watch",
+    "build:watch": "npm run sync:achievements && npm run sync:event-limits && tsc --watch",
     "serve": "npm run build && firebase emulators:start --only functions",
     "test:functions": "node --test test/wiki_functions.test.js",
     "test:rules": "node --test test/wiki_rules.test.js",
