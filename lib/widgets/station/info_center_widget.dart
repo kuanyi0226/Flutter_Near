@@ -9,6 +9,7 @@ class InfoCenterWidget extends StatefulWidget {
   final String? senderTitle;
   final String? senderAvatar;
   final String? senderBadge;
+  final ValueChanged<bool>? onWikiEditorVisibilityChanged;
 
   const InfoCenterWidget({
     super.key,
@@ -16,6 +17,7 @@ class InfoCenterWidget extends StatefulWidget {
     this.senderTitle,
     this.senderAvatar,
     this.senderBadge,
+    this.onWikiEditorVisibilityChanged,
   });
 
   @override
@@ -47,7 +49,11 @@ class _InfoCenterWidgetState extends State<InfoCenterWidget> {
                   senderAvatar: widget.senderAvatar,
                   senderBadge: widget.senderBadge,
                 )
-              : WikiWidget(stationId: widget.stationId),
+              : WikiWidget(
+                  stationId: widget.stationId,
+                  onEditorVisibilityChanged:
+                      widget.onWikiEditorVisibilityChanged,
+                ),
         ),
       ],
     );

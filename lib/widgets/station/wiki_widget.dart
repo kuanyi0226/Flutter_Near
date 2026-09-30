@@ -71,8 +71,13 @@ String _errorLabel(Object error) {
 
 class WikiWidget extends StatefulWidget {
   final String stationId;
+  final ValueChanged<bool>? onEditorVisibilityChanged;
 
-  const WikiWidget({super.key, required this.stationId});
+  const WikiWidget({
+    super.key,
+    required this.stationId,
+    this.onEditorVisibilityChanged,
+  });
 
   @override
   State<WikiWidget> createState() => _WikiWidgetState();
@@ -119,6 +124,7 @@ class _WikiWidgetState extends State<WikiWidget> {
           stationId: widget.stationId,
           initialArticle: article,
           isCitizen: isCitizen,
+          onEditorVisibilityChanged: widget.onEditorVisibilityChanged,
         ),
       ),
     );
@@ -135,6 +141,7 @@ class _WikiWidgetState extends State<WikiWidget> {
           categoryId: categoryId,
           searchMode: search,
           isCitizen: isCitizen,
+          onEditorVisibilityChanged: widget.onEditorVisibilityChanged,
         ),
       ),
     );
@@ -144,7 +151,10 @@ class _WikiWidgetState extends State<WikiWidget> {
   Future<void> _openCreate() async {
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => _WikiEditorPage(stationId: widget.stationId),
+        builder: (_) => _WikiEditorPage(
+          stationId: widget.stationId,
+          onVisibilityChanged: widget.onEditorVisibilityChanged,
+        ),
       ),
     );
     if (created == true && mounted) {
@@ -505,6 +515,7 @@ class WikiListPage extends StatefulWidget {
   final bool searchMode;
   final bool isCitizen;
   final WikiPageLoader? pageLoader;
+  final ValueChanged<bool>? onEditorVisibilityChanged;
 
   const WikiListPage({
     super.key,
@@ -513,6 +524,7 @@ class WikiListPage extends StatefulWidget {
     required this.searchMode,
     required this.isCitizen,
     this.pageLoader,
+    this.onEditorVisibilityChanged,
   });
 
   @override
@@ -622,6 +634,7 @@ class _WikiListPageState extends State<WikiListPage> {
           stationId: widget.stationId,
           initialArticle: article,
           isCitizen: widget.isCitizen,
+          onEditorVisibilityChanged: widget.onEditorVisibilityChanged,
         ),
       ),
     );
@@ -639,7 +652,10 @@ class _WikiListPageState extends State<WikiListPage> {
   Future<void> _createWiki() async {
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => _WikiEditorPage(stationId: widget.stationId),
+        builder: (_) => _WikiEditorPage(
+          stationId: widget.stationId,
+          onVisibilityChanged: widget.onEditorVisibilityChanged,
+        ),
       ),
     );
     if (changed == true && mounted) {
@@ -788,11 +804,13 @@ class _WikiDetailPage extends StatefulWidget {
   final String stationId;
   final WikiArticle initialArticle;
   final bool isCitizen;
+  final ValueChanged<bool>? onEditorVisibilityChanged;
 
   const _WikiDetailPage({
     required this.stationId,
     required this.initialArticle,
     required this.isCitizen,
+    this.onEditorVisibilityChanged,
   });
 
   @override
@@ -957,8 +975,11 @@ class _WikiDetailPageState extends State<_WikiDetailPage> {
   Future<void> _edit() async {
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) =>
-            _WikiEditorPage(stationId: widget.stationId, article: _article),
+        builder: (_) => _WikiEditorPage(
+          stationId: widget.stationId,
+          article: _article,
+          onVisibilityChanged: widget.onEditorVisibilityChanged,
+        ),
       ),
     );
     if (changed == true && mounted) {
@@ -1383,8 +1404,13 @@ class _WikiCommentCard extends StatelessWidget {
 class _WikiEditorPage extends StatefulWidget {
   final String stationId;
   final WikiArticle? article;
+  final ValueChanged<bool>? onVisibilityChanged;
 
-  const _WikiEditorPage({required this.stationId, this.article});
+  const _WikiEditorPage({
+    required this.stationId,
+    this.article,
+    this.onVisibilityChanged,
+  });
 
   @override
   State<_WikiEditorPage> createState() => _WikiEditorPageState();
@@ -1404,6 +1430,7 @@ class _WikiEditorPageState extends State<_WikiEditorPage> {
   @override
   void initState() {
     super.initState();
+    widget.onVisibilityChanged?.call(true);
     _service = WikiService(stationId: widget.stationId);
     _titleController = TextEditingController(text: widget.article?.title ?? '');
     _bodyController = TextEditingController(text: widget.article?.body ?? '');
@@ -1413,6 +1440,7 @@ class _WikiEditorPageState extends State<_WikiEditorPage> {
 
   @override
   void dispose() {
+    widget.onVisibilityChanged?.call(false);
     _titleController.dispose();
     _bodyController.dispose();
     _summaryController.dispose();

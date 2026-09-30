@@ -232,6 +232,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   Future<void>? _presenceLeaveFuture;
   bool _routeExitInProgress = false;
   bool _stationResourcesStopped = false;
+  bool _isWikiEditorFlowActive = false;
 
   // UI State Control
   StationViewMode _currentView = StationViewMode.chat;
@@ -973,9 +974,32 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (Navigator.canPop(context)) Navigator.of(context).pop(result);
   }
 
+  Future<void> _leaveAndRemoveChatRoute() async {
+    if (_routeExitInProgress) return;
+    final navigator = Navigator.of(context);
+    final chatRoute = _currentRoute;
+    _routeExitInProgress = true;
+    _stopStationResources();
+    if (mounted) setState(() {});
+    await _leaveInterestPresenceOnce();
+    if (!navigator.mounted || !chatRoute.isActive) return;
+    navigator.removeRoute(chatRoute);
+  }
+
+  void _handleWikiEditorVisibilityChanged(bool isVisible) {
+    if (!mounted) return;
+    _isWikiEditorFlowActive = isVisible;
+  }
+
   // 安全退出方法
   void _exitSafely() {
     if (!mounted) return;
+    if (_isWikiEditorFlowActive) {
+      // Wiki 編輯頁位於聊天室 route 上方；直接移除下層聊天室，
+      // 保留使用者尚未送出的 Wiki 內容與目前鍵盤／捲動狀態。
+      unawaited(_leaveAndRemoveChatRoute());
+      return;
+    }
     // 先關閉 ChatRoomPage 上方的 Dialog / BottomSheet，再由同一條離站流程退出。
     Navigator.of(context).popUntil((route) => route == _currentRoute);
     unawaited(_leaveAndPop());
@@ -2785,6 +2809,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           senderTitle: _selectedTitle(_chatUserData),
           senderAvatar: _selectedAvatar(_chatUserData),
           senderBadge: _selectedBadge(_chatUserData),
+          onWikiEditorVisibilityChanged: _handleWikiEditorVisibilityChanged,
         );
       case StationViewMode.chat:
       default:
