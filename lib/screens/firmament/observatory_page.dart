@@ -7,9 +7,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:vector_map_tiles/vector_map_tiles.dart';
 import 'package:vector_math/vector_math_64.dart' as vm;
 
 import '../../classes/station.dart';
+import '../../services/crash_reporting_service.dart';
 import '../../services/firmament_service.dart';
 import '../../services/station_service.dart';
 
@@ -143,6 +146,9 @@ class ObservatoryPage extends StatefulWidget {
 
 class _ObservatoryPageState extends State<ObservatoryPage>
     with SingleTickerProviderStateMixin {
+  static const String _openFreeMapStyleUrl =
+      'https://tiles.openfreemap.org/styles/dark';
+
   List<Station> _stations = [];
   bool _loading = true;
 
@@ -150,6 +156,7 @@ class _ObservatoryPageState extends State<ObservatoryPage>
   bool _is3DView = false;
   Station? _selectedStation;
   late final AnimationController _pulseController;
+  late final Future<Style?> _mapStyle;
   final MapController _mapController = MapController();
 
   // 2D Map State
@@ -171,8 +178,24 @@ class _ObservatoryPageState extends State<ObservatoryPage>
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat();
+    _mapStyle = _loadMapStyle();
 
     _loadData();
+  }
+
+  Future<Style?> _loadMapStyle() async {
+    try {
+      return await StyleReader(uri: _openFreeMapStyleUrl).read();
+    } catch (error, stackTrace) {
+      debugPrint('Error loading observatory map style: $error');
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'observatory',
+        operation: 'load_map_style',
+      );
+      return null;
+    }
   }
 
   Future<void> _loadData() async {
@@ -362,12 +385,18 @@ class _ObservatoryPageState extends State<ObservatoryPage>
         },
       ),
       children: [
-        // 🌟 修改處 1：將底圖改為 CartoDB Voyager 彩色地圖
-        TileLayer(
-          urlTemplate:
-              'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-          subdomains: const ['a', 'b', 'c', 'd'],
-          userAgentPackageName: 'tw.near.app',
+        FutureBuilder<Style?>(
+          future: _mapStyle,
+          builder: (context, snapshot) {
+            final style = snapshot.data;
+            if (style == null) return const SizedBox.shrink();
+
+            return VectorTileLayer(
+              theme: style.theme,
+              sprites: style.sprites,
+              tileProviders: style.providers,
+            );
+          },
         ),
 
         // The New Dynamic Stardust Mist Overlay Layer[cite: 18]
@@ -378,6 +407,21 @@ class _ObservatoryPageState extends State<ObservatoryPage>
           markers: _stations
               .map((station) => _buildStationMarker(station))
               .toList(),
+        ),
+
+        RichAttributionWidget(
+          attributions: [
+            TextSourceAttribution(
+              'OpenFreeMap',
+              onTap: () => launchUrl(Uri.parse('https://openfreemap.org')),
+            ),
+            TextSourceAttribution(
+              '© OpenStreetMap contributors',
+              onTap: () => launchUrl(
+                Uri.parse('https://www.openstreetmap.org/copyright'),
+              ),
+            ),
+          ],
         ),
       ],
     );
