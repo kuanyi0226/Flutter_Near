@@ -10,9 +10,6 @@ const db = admin.firestore();
 const weatherCooldownMs = 60 * 60 * 1000;
 const weatherLockMs = 2 * 60 * 1000;
 const cwaApiKeyCacheMs = 60 * 60 * 1000;
-const mascotImageUrl =
-  "https://firebasestorage.googleapis.com/v0/b/near-6dcb3.firebasestorage.app/o/" +
-  "resources%2Fmascot.png?alt=media&token=0fa7238f-53c9-42da-a1ec-ee05ada99182";
 
 type JsonMap = Record<string, unknown>;
 
@@ -155,8 +152,6 @@ export const triggerStationWeather = onCall(
       });
       const message = buildWeatherMessage(context);
       const sentAt = admin.firestore.Timestamp.now();
-      const messageRef = db.collection("stations").doc(requestedStationId)
-        .collection("messages").doc(`weather_${sentAt.toMillis()}_${token.slice(0, 8)}`);
 
       const committed = await db.runTransaction(async (transaction) => {
         const statusSnapshot = await transaction.get(statusRef);
@@ -176,14 +171,11 @@ export const triggerStationWeather = onCall(
           return false;
         }
 
-        transaction.create(messageRef, {
-          messageType: "weather",
+        const weatherStatus = {
+          isRaining: context.isRaining,
+          rainKnown: context.currentRainKnown,
+          checkedAt: sentAt,
           text: message.text,
-          senderId: "system_mascot",
-          senderName: "光精靈",
-          senderImgUrl: mascotImageUrl,
-          sentTime: sentAt,
-          senderTitle: "站點燈塔",
           weatherSource: "CWA Open Data",
           weatherDatasetIds: context.datasetIds,
           weatherEventIds: message.selected.map((item) => item.eventId),
@@ -212,14 +204,10 @@ export const triggerStationWeather = onCall(
               text: item.text,
             })),
           },
-        });
+        };
         transaction.update(statusRef, {
           lastWeatherMessageAt: sentAt,
-          weatherStatus: {
-            isRaining: context.isRaining,
-            rainKnown: context.currentRainKnown,
-            checkedAt: sentAt,
-          },
+          weatherStatus,
           weatherMessageLock: admin.firestore.FieldValue.delete(),
         });
         return true;

@@ -201,6 +201,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   bool _initialChatScrollTouched = false;
   Object? _messagesError;
   ChatRoomStationStatus? _stationStatus;
+  final ValueNotifier<WeatherMessageData?> _stationWeather = ValueNotifier(
+    null,
+  );
+  bool _weatherDialogVisible = false;
   bool _stationStatusLoaded = false;
   StreamSubscription<ChatRoomStationStatus>? _stationStatusSubscription;
   Timer? _weatherStatusExpiryTimer;
@@ -286,6 +290,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _stationStatusSubscription = _chatroomService.streamChatRoomStatus().listen(
       (status) {
         if (!mounted) return;
+        _stationWeather.value = status.weatherData;
         _weatherStatusExpiryTimer?.cancel();
         final checkedAt = status.weatherCheckedAt;
         if (status.isFreshRainingAt(DateTime.now()) && checkedAt != null) {
@@ -360,7 +365,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     Future<void> stationEntryFuture,
   ) async {
     // 人數與話題沿用原本的初始化 Future；天氣只等待它完成，不參與也不影響
-    // 既有進站流程。話題處理完成後再等 3 秒，避免光精靈訊息同時出現。
+    // 既有進站流程。沿用話題處理完成後再等 3 秒的天氣更新時機。
     await stationEntryFuture;
     await Future<void>.delayed(const Duration(seconds: 3));
     if (!mounted || _routeExitInProgress) return;
@@ -2015,6 +2020,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.cardBackground, // 💡 改用深色卡片背景
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
@@ -2044,6 +2051,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   crossAxisCount: 4,
+                  childAspectRatio:
+                      ((MediaQuery.sizeOf(context).width - 32) / 4 / 80).clamp(
+                        0.1,
+                        1.0,
+                      ),
                   mainAxisSpacing: 12,
                   children: [
                     _buildToolItem(
@@ -2063,6 +2075,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                       label: '光精靈',
                       mode: StationViewMode.mascot,
                       isActive: _currentView == StationViewMode.mascot,
+                    ),
+                    _buildToolItem(
+                      icon: Icons.account_balance_rounded,
+                      label: '共識殿堂',
+                      mode: StationViewMode.law,
+                      isActive: _currentView == StationViewMode.law,
+                      toggleToChatWhenActive: true,
                     ),
                     _buildToolItem(
                       icon: Icons.palette_rounded,
@@ -2161,6 +2180,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     required StationViewMode mode,
     bool isActive = false,
     bool isLocked = false,
+    bool toggleToChatWhenActive = false,
   }) {
     Color activeColor = AppColors.primaryBlue;
 
@@ -2170,7 +2190,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               context,
             ).showSnackBar(const SnackBar(content: Text('Coming soon!')))
           : () {
-              setState(() => _currentView = mode);
+              setState(() {
+                _currentView = toggleToChatWhenActive && _currentView == mode
+                    ? StationViewMode.chat
+                    : mode;
+              });
               Navigator.pop(context);
             },
       child: Column(
@@ -2489,6 +2513,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _routeExitInProgress = true;
     unawaited(_leaveInterestPresenceOnce());
     _stopStationResources();
+    _stationWeather.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.dispose();
     _textController.dispose();
@@ -2597,6 +2622,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           ),
           centerTitle: false,
           actions: [
+            _buildStationWeatherButton(),
             IconButton(
               tooltip: '拍攝旅行日記',
               icon: const Icon(
@@ -2606,20 +2632,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               onPressed: _routeExitInProgress || _isDiaryFlowActive
                   ? null
                   : _openDiaryCamera,
-            ),
-            IconButton(
-              icon: const Icon(
-                Icons.account_balance_rounded,
-                color: AppColors.primaryBlue,
-              ),
-              onPressed: _routeExitInProgress
-                  ? null
-                  : () => setState(() {
-                      if (_currentView == StationViewMode.law)
-                        _currentView = StationViewMode.chat;
-                      else
-                        _currentView = StationViewMode.law;
-                    }),
             ),
             IconButton(
               icon: const Icon(
@@ -3433,12 +3445,96 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
+  Widget _buildStationWeatherButton() {
+    final weather = _stationStatus?.weatherData;
+    return IconButton(
+      tooltip: weather == null ? '天氣情報尚未取得' : '站外天氣情報',
+      onPressed: _routeExitInProgress || weather == null
+          ? null
+          : _showStationWeather,
+      icon: SizedBox(
+        width: 32,
+        height: 36,
+        child: Column(
+          children: [
+            _WeatherConditionIcon(
+              condition: weather?.currentCondition ?? 'unknown',
+              isDaytime: weather?.isDaytime ?? true,
+              size: 20,
+            ),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  weather?.currentTemperatureC == null
+                      ? '--°C'
+                      : '${weather!.currentTemperatureC!.round()}°C',
+                  style: const TextStyle(
+                    color: AppColors.primaryBlue,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showStationWeather() async {
+    if (!mounted || _weatherDialogVisible || _stationWeather.value == null) {
+      return;
+    }
+    _weatherDialogVisible = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(dialogContext).height * .8,
+            ),
+            child: SingleChildScrollView(
+              child: ValueListenableBuilder<WeatherMessageData?>(
+                valueListenable: _stationWeather,
+                builder: (_, weather, _) => weather == null
+                    ? const SizedBox.shrink()
+                    : _buildWeatherCard(weather),
+              ),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _weatherDialogVisible = false;
+    }
+  }
+
   Widget _buildWeatherMessage(
     ChatMessage message, {
     required bool isMe,
     required String timeString,
   }) {
-    final weather = message.weatherData!;
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: GestureDetector(
+        onLongPress: () {
+          HapticFeedback.heavyImpact();
+          _showMessageMenu(message, isMe);
+        },
+        child: _buildWeatherCard(message.weatherData!),
+      ),
+    );
+  }
+
+  Widget _buildWeatherCard(WeatherMessageData weather) {
     final temperatureText = weather.currentTemperatureC == null
         ? '--°C'
         : '${weather.currentTemperatureC!.round()}°C';
@@ -3449,151 +3545,140 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         ? const <Color>[Color(0xFF69B9EE), Color(0xFF397FC2)]
         : const <Color>[Color(0xFF2A3964), Color(0xFF111A38)];
 
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: GestureDetector(
-        onLongPress: () {
-          HapticFeedback.heavyImpact();
-          _showMessageMenu(message, isMe);
-        },
-        child: Container(
-          width: double.infinity,
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * .8,
+    return Container(
+      width: double.infinity,
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * .8,
+      ),
+      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: gradientColors,
+        ),
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(22),
+          topRight: Radius.circular(22),
+          bottomLeft: Radius.circular(22),
+          bottomRight: Radius.circular(22),
+        ),
+        border: Border.all(color: Colors.white24, width: .8),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Color(0x38000000),
+            blurRadius: 14,
+            offset: Offset(0, 6),
           ),
-          clipBehavior: Clip.antiAlias,
-          padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: gradientColors,
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '[目前站外天氣情報]',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: .2,
             ),
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(4),
-              topRight: Radius.circular(22),
-              bottomLeft: Radius.circular(22),
-              bottomRight: Radius.circular(22),
-            ),
-            border: Border.all(color: Colors.white24, width: .8),
-            boxShadow: const <BoxShadow>[
-              BoxShadow(
-                color: Color(0x38000000),
-                blurRadius: 14,
-                offset: Offset(0, 6),
-              ),
-            ],
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 3),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Text(
-                '[目前站外天氣情報]',
-                style: TextStyle(
-                  color: Colors.white70,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: .2,
+              Expanded(
+                child: Text(
+                  temperatureText,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 32,
+                    height: 1,
+                    fontWeight: FontWeight.w300,
+                    letterSpacing: -1.3,
+                  ),
                 ),
               ),
-              const SizedBox(height: 3),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Text(
-                      temperatureText,
-                      maxLines: 1,
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 104),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _WeatherConditionIcon(
+                      condition: weather.currentCondition,
+                      isDaytime: weather.isDaytime,
+                      size: 32,
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 32,
-                        height: 1,
-                        fontWeight: FontWeight.w300,
-                        letterSpacing: -1.3,
+                        fontSize: 11.5,
+                        height: 1.1,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 104),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _WeatherConditionIcon(
-                          condition: weather.currentCondition,
-                          isDaytime: weather.isDaytime,
-                          size: 32,
-                        ),
-                        const SizedBox(height: 1),
-                        Text(
-                          description,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11.5,
-                            height: 1.1,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              if (weather.hourly.isNotEmpty) ...[
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 6),
-                  child: Divider(height: 1, color: Colors.white30),
-                ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: weather.hourly
-                      .map(
-                        (forecast) =>
-                            Expanded(child: _buildHourlyWeather(forecast)),
-                      )
-                      .toList(growable: false),
-                ),
-              ],
-              if (weather.insights.isNotEmpty) ...[
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 6),
-                  child: Divider(height: 1, color: Colors.white30),
-                ),
-                ...weather.insights.map(
-                  (insight) => Padding(
-                    padding: const EdgeInsets.only(bottom: 5),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _weatherCategoryEmoji(insight.category),
-                          style: const TextStyle(fontSize: 14),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            insight.text,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              height: 1.25,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
-        ),
+          if (weather.hourly.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Divider(height: 1, color: Colors.white30),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: weather.hourly
+                  .map(
+                    (forecast) =>
+                        Expanded(child: _buildHourlyWeather(forecast)),
+                  )
+                  .toList(growable: false),
+            ),
+          ],
+          if (weather.insights.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Divider(height: 1, color: Colors.white30),
+            ),
+            ...weather.insights.map(
+              (insight) => Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _weatherCategoryEmoji(insight.category),
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        insight.text,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          height: 1.25,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

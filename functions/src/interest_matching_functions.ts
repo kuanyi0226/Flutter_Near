@@ -9,7 +9,7 @@ const acceptedMatchTtlMs = 24 * 60 * 60 * 1000;
 const mediumCooldownMs = 60 * 60 * 1000;
 const lowCooldownMs = 24 * 60 * 60 * 1000;
 const recentMatchWindowMs = 12 * 60 * 60 * 1000;
-const topicRefreshMs = 60 * 60 * 1000;
+const topicRefreshMs = 24 * 60 * 60 * 1000;
 const topicBankCacheMs = 5 * 60 * 1000;
 const topicBankStoragePath = "resources/interest/station_topic_bank.json";
 const maxInterestCategories = 50;
@@ -744,6 +744,19 @@ export const enterStationPresence = onCall(async (request) => {
       ? summaryBefore.topicId
       : "";
     let topicData: JsonMap = summaryBefore;
+    // 舊話題原本一小時到期；沿用原 ID 與票數，避免新週期內提早失效。
+    if (existingTopicId && !topicIsStale &&
+        oldTopicUpdatedAt instanceof admin.firestore.Timestamp) {
+      const expiresAtMs = oldTopicUpdatedAt.toMillis() + topicRefreshMs;
+      const oldExpiresAt = summaryBefore.topicExpiresAt;
+      if (!(oldExpiresAt instanceof admin.firestore.Timestamp) ||
+          oldExpiresAt.toMillis() < expiresAtMs) {
+        topicData = {
+          ...summaryBefore,
+          topicExpiresAt: admin.firestore.Timestamp.fromMillis(expiresAtMs),
+        };
+      }
+    }
 
     if (topicIsStale && Object.keys(categoryCounts).length > 0) {
       const topic = createTopic(stationId, nowMs, categoryCounts, topicBank, existingTopicId);
@@ -815,7 +828,7 @@ export const enterStationPresence = onCall(async (request) => {
           topicId: existingTopicId,
         });
       }
-      topicData = {...summaryBefore, topicAnnouncementSent: true};
+      topicData = {...topicData, topicAnnouncementSent: true};
     }
 
     if (state.topicId !== (typeof topicData.topicId === "string" ? topicData.topicId : "")) {

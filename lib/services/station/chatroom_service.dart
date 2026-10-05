@@ -13,6 +13,7 @@ class ChatRoomStationStatus {
   final bool rainKnown;
   final bool isRaining;
   final DateTime? weatherCheckedAt;
+  final WeatherMessageData? weatherData;
   final String diaryDateKey;
   final Set<String> diaryUserIds;
 
@@ -23,6 +24,7 @@ class ChatRoomStationStatus {
     required this.weatherCheckedAt,
     required this.diaryDateKey,
     required this.diaryUserIds,
+    this.weatherData,
   });
 
   factory ChatRoomStationStatus.fromData(Map<String, dynamic>? data) {
@@ -32,6 +34,7 @@ class ChatRoomStationStatus {
         ? Map<String, dynamic>.from(rawWeather)
         : const <String, dynamic>{};
     final rawCheckedAt = weather['checkedAt'];
+    final rawWeatherData = weather['weatherData'];
     final checkedAt = rawCheckedAt is Timestamp
         ? rawCheckedAt.toDate()
         : rawCheckedAt is DateTime
@@ -45,6 +48,11 @@ class ChatRoomStationStatus {
       rainKnown: weather['rainKnown'] == true,
       isRaining: weather['isRaining'] == true,
       weatherCheckedAt: checkedAt,
+      weatherData: rawWeatherData is Map
+          ? WeatherMessageData.tryParse(
+              Map<String, dynamic>.from(rawWeatherData),
+            )
+          : null,
       diaryDateKey: data?['diaryDateKey'] as String? ?? '',
       diaryUserIds: (data?['diaryUserIds'] as List? ?? const <dynamic>[])
           .whereType<String>()
