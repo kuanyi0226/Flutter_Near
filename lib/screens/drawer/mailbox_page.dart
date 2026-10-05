@@ -18,6 +18,7 @@ import '../../services/local_database_service.dart';
 import '../../services/badge_service.dart';
 import '../../services/init_content_cache_service.dart';
 import '../../services/official_mail_eligibility.dart';
+import '../../services/crash_reporting_service.dart';
 
 /// 統合私人信件與全服信件的顯示模型。
 class MailItem {
@@ -30,6 +31,9 @@ class MailItem {
   final bool isGlobal;
   final String type;
   final String envelopeType;
+  final String stationNameZh;
+  final String stationNameEn;
+  final String stationId;
 
   /// 交易所結算附件。
   final int attachedCoin;
@@ -51,6 +55,9 @@ class MailItem {
     required this.isGlobal,
     required this.type,
     required this.envelopeType,
+    this.stationNameZh = '',
+    this.stationNameEn = '',
+    this.stationId = '',
     this.attachedCoin = 0,
     this.attachedOldWorldGold = 0,
     this.unsoldItems = const <String, int>{},
@@ -63,6 +70,12 @@ class MailItem {
 
   bool get isMarketReward => type == MailType.marketReward.name;
 
+  String get originName => isGlobal
+      ? 'Near Studio'
+      : stationNameZh.trim().isNotEmpty
+      ? stationNameZh.trim()
+      : stationNameEn.trim();
+
   bool get isOfficialReward => isGlobal && type == MailType.reward.name;
 
   bool get hasRewardAttachment => isMarketReward || isOfficialReward;
@@ -74,6 +87,77 @@ class MailItem {
 
   int get rewardItemCount =>
       rewardItems.values.fold<int>(0, (total, amount) => total + amount);
+}
+
+/// 限制在已確認時間範圍內，避免兩個資料來源分頁後插入較新的信。
+List<MailItem> mailboxWindow(
+  List<MailItem> mails, {
+  required String category,
+  String keyword = '',
+  DateTime? privateFrontier,
+}) {
+  final query = keyword.trim().toLowerCase();
+  final result = mails.where((mail) {
+    if (privateFrontier != null && mail.createdAt.isBefore(privateFrontier)) {
+      return false;
+    }
+    final private =
+        !mail.isGlobal &&
+        (mail.type == MailType.userMsg.name ||
+            mail.type == MailType.coffeeThank.name);
+    final matchesCategory = switch (category) {
+      '未讀' => !mail.isRead,
+      '未領取' => mail.hasUnclaimedAttachment,
+      '私人' => private,
+      '官方' => !private,
+      _ => true,
+    };
+    if (!matchesCategory) {
+      return false;
+    }
+    return query.isEmpty ||
+        mail.senderName.toLowerCase().contains(query) ||
+        mail.title.toLowerCase().contains(query) ||
+        mail.content.toLowerCase().contains(query);
+  }).toList();
+  result.sort((a, b) {
+    final time = b.createdAt.compareTo(a.createdAt);
+    if (time != 0) return time;
+    if (a.isGlobal != b.isGlobal) return a.isGlobal ? -1 : 1;
+    return b.id.compareTo(a.id);
+  });
+  return result;
+}
+
+Future<bool> _confirmMailDeletion(BuildContext context) async {
+  return await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          title: const Text(
+            '確認刪除信件',
+            style: TextStyle(color: AppColors.titleText),
+          ),
+          content: const Text(
+            '刪除後無法復原。',
+            style: TextStyle(color: AppColors.bodyText),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.accentPink,
+              ),
+              child: const Text('刪除'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 }
 
 class EnvelopeConfig {
@@ -184,6 +268,86 @@ class MailboxPage extends StatefulWidget {
 }
 
 class _MailboxPageState extends State<MailboxPage> {
+  final List<DocumentSnapshot<Map<String, dynamic>>> _privateDocs = [];
+  Map<String, dynamic> _officialData = {};
+  DocumentSnapshot<Map<String, dynamic>>? _cursor;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMorePrivate = true;
+  Object? _loadError;
+  int _visibleCount = 10;
+  String _category = '全部';
+  String _keyword = '';
+  final TextEditingController _searchController = TextEditingController();
+  final ScrollController _mailScrollController = ScrollController();
+
+  void _applyFilter({String? category}) {
+    if (_loadingMore) return;
+    setState(() {
+      if (category != null) _category = category;
+      _keyword = _searchController.text.trim();
+      _visibleCount = 10;
+    });
+    if (_mailScrollController.hasClients) _mailScrollController.jumpTo(0);
+  }
+
+  Future<void> _readPrivatePage() async {
+    final uid = AppData.stationUser?.uid ?? '';
+    Query<Map<String, dynamic>> query = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('mailbox')
+        .orderBy('createdAt', descending: true)
+        .limit(10);
+    if (_cursor != null) query = query.startAfterDocument(_cursor!);
+    final snapshot = await query.get();
+    _privateDocs.addAll(snapshot.docs);
+    if (snapshot.docs.isNotEmpty) _cursor = snapshot.docs.last;
+    _hasMorePrivate = snapshot.docs.length == 10;
+  }
+
+  Future<void> _initializeMailbox() async {
+    if ((AppData.stationUser?.uid ?? '').isEmpty) return;
+    try {
+      final official = await FirebaseFirestore.instance
+          .collection('official')
+          .doc('official_mail')
+          .get();
+      _officialData = official.data() ?? {};
+      await _readPrivatePage();
+    } catch (error, stackTrace) {
+      _loadError = error;
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'mailbox',
+        operation: 'initialize',
+      );
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _loadMore(bool needsPrivatePage, int visibleCount) async {
+    if (_loadingMore) return;
+    setState(() {
+      _loadingMore = true;
+      _loadError = null;
+    });
+    try {
+      if (needsPrivatePage && _hasMorePrivate) await _readPrivatePage();
+      _visibleCount = visibleCount + 10;
+    } catch (error, stackTrace) {
+      _loadError = error;
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'mailbox',
+        operation: 'load_page',
+      );
+    }
+    if (mounted) setState(() => _loadingMore = false);
+  }
+
   Timer? _officialActivationTimer;
   Map<String, BadgeInfo> _badgeInfoById = const <String, BadgeInfo>{};
 
@@ -192,6 +356,7 @@ class _MailboxPageState extends State<MailboxPage> {
     super.initState();
     unawaited(NotificationService.pauseUnreadWatcherForMailbox());
     unawaited(_loadBadgeInfo());
+    unawaited(_initializeMailbox());
   }
 
   Future<void> _loadBadgeInfo() async {
@@ -212,6 +377,8 @@ class _MailboxPageState extends State<MailboxPage> {
 
   @override
   void dispose() {
+    _searchController.dispose();
+    _mailScrollController.dispose();
     _officialActivationTimer?.cancel();
     unawaited(NotificationService.resumeUnreadWatcherAfterMailbox());
     super.dispose();
@@ -233,15 +400,60 @@ class _MailboxPageState extends State<MailboxPage> {
     );
   }
 
-  void _openMail(BuildContext context, MailItem mail) {
-    if (!mail.isRead) {
-      MailService.markAsRead(mail.id, mail.isGlobal);
-    }
+  Future<void> _openMail(BuildContext context, MailItem mail) async {
+    final markRead =
+        (mail.isRead
+                ? Future<void>.value()
+                : MailService.markAsRead(mail.id, mail.isGlobal))
+            .catchError((Object error, StackTrace stackTrace) async {
+              await CrashReportingService.recordCaughtError(
+                error,
+                stackTrace,
+                feature: 'mailbox',
+                operation: 'mark_read',
+              );
+            });
 
-    Navigator.push(
+    if (!context.mounted) return;
+    await Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => MailDetailPage(mail: mail)),
     );
+    await markRead;
+    if (!mounted) return;
+    // 列表不再監聽整個信箱；返回時只同步剛開啟的信件。
+    try {
+      if (mail.isGlobal) {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('official')
+            .doc('official_mail')
+            .get();
+        _officialData = snapshot.data() ?? {};
+      } else {
+        final index = _privateDocs.indexWhere((doc) => doc.id == mail.id);
+        if (index >= 0) {
+          final snapshot = await _privateDocs[index].reference.get();
+          if (snapshot.exists) {
+            _privateDocs[index] = snapshot;
+          } else {
+            _privateDocs.removeAt(index);
+          }
+        }
+      }
+      if (mounted) setState(() {});
+    } catch (error, stackTrace) {
+      await CrashReportingService.recordCaughtError(
+        error,
+        stackTrace,
+        feature: 'mailbox',
+        operation: 'refresh_opened_mail',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('信件狀態同步失敗，請稍後重新開啟信箱')));
+      }
+    }
   }
 
   Future<bool> _confirmAndDelete(BuildContext context, MailItem mail) async {
@@ -273,8 +485,26 @@ class _MailboxPageState extends State<MailboxPage> {
       return false;
     }
 
+    if (!await _confirmMailDeletion(context) || !context.mounted) {
+      return false;
+    }
+
     try {
       await MailService.deleteMail(mail.id, mail.isGlobal);
+      if (mounted) {
+        setState(() {
+          if (mail.isGlobal) {
+            final list = _officialData['list'];
+            if (list is List) {
+              _officialData['list'] = list
+                  .where((raw) => raw is! Map || raw['id'] != mail.id)
+                  .toList();
+            }
+          } else {
+            _privateDocs.removeWhere((doc) => doc.id == mail.id);
+          }
+        });
+      }
       return true;
     } catch (error) {
       if (!context.mounted) return false;
@@ -322,310 +552,471 @@ class _MailboxPageState extends State<MailboxPage> {
         elevation: 0,
         iconTheme: const IconThemeData(color: AppColors.titleText),
       ),
-      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance
-            .collection('official')
-            .doc('official_mail')
-            .snapshots(),
-        builder: (context, globalSnap) {
-          return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance
-                .collection('users')
-                .doc(uid)
-                .collection('mailbox')
-                .snapshots(),
-            builder: (context, privateSnap) {
-              if (globalSnap.hasError || privateSnap.hasError) {
-                return const Center(
-                  child: Text(
-                    '讀取信箱失敗，請稍後再試。',
-                    style: TextStyle(color: AppColors.accentPink),
-                  ),
-                );
-              }
+      body: Builder(
+        builder: (context) {
+          if (_loadError != null && _privateDocs.isEmpty) {
+            return const Center(
+              child: Text(
+                '讀取信箱失敗，請稍後再試。',
+                style: TextStyle(color: AppColors.accentPink),
+              ),
+            );
+          }
 
-              if (!globalSnap.hasData || !privateSnap.hasData) {
-                return const Center(
-                  child: CircularProgressIndicator(
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      AppColors.primaryBlue,
-                    ),
-                  ),
-                );
-              }
-
-              final registeredAt =
-                  FirebaseAuth.instance.currentUser?.metadata.creationTime;
-              final currentUser = FirebaseAuth.instance.currentUser;
-              final currentEmail = currentUser?.email;
-              final now = DateTime.now();
-              DateTime? nextOfficialActivationAt;
-
-              final allMails = <MailItem>[];
-
-              final officialData =
-                  globalSnap.data?.data() ?? <String, dynamic>{};
-              final officialMails = (officialData['list'] as List? ?? const [])
-                  .reversed
-                  .take(100)
-                  .toList();
-
-              for (final rawMail in officialMails) {
-                if (rawMail is! Map) continue;
-                final data = Map<String, dynamic>.from(rawMail);
-                final id = data['id'] as String? ?? '';
-                if (id.isEmpty) continue;
-
-                final rawSendAt = data['createAt'] ?? data['createdAt'];
-                if (rawSendAt is! Timestamp) continue;
-                final sendAt = rawSendAt.toDate();
-
-                if (sendAt.isAfter(now)) {
-                  if (nextOfficialActivationAt == null ||
-                      sendAt.isBefore(nextOfficialActivationAt!)) {
-                    nextOfficialActivationAt = sendAt;
-                  }
-                  continue;
-                }
-
-                if (!OfficialMailEligibility.isAvailable(
-                  mail: data,
-                  uid: uid,
-                  email: currentEmail,
-                  registeredAt: registeredAt,
-                  now: now,
-                )) {
-                  continue;
-                }
-
-                final readBy = List<dynamic>.from(
-                  data['readBy'] as List? ?? const [],
-                );
-                final claimedBy = List<dynamic>.from(
-                  data['claimedBy'] as List? ?? const [],
-                );
-                final deletedBy = List<dynamic>.from(
-                  data['deletedBy'] as List? ?? const [],
-                );
-                if (deletedBy.contains(uid)) continue;
-
-                final type = data['type'] as String? ?? MailType.system.name;
-                final reward = Map<String, dynamic>.from(
-                  data['reward'] as Map? ?? const <String, dynamic>{},
-                );
-
-                allMails.add(
-                  MailItem(
-                    id: id,
-                    title: data['title'] as String? ?? '系統公告',
-                    senderName: data['senderName'] as String? ?? 'SHELTER 官方',
-                    content: data['content'] as String? ?? '',
-                    isRead: readBy.contains(uid),
-                    createdAt: sendAt,
-                    isGlobal: true,
-                    type: type,
-                    envelopeType: data['envelopeType'] as String? ?? 'basic',
-                    attachedCoin: (reward['coin'] as num?)?.toInt() ?? 0,
-                    attachedOldWorldGold:
-                        (reward['old_world_gold'] as num?)?.toInt() ?? 0,
-                    rewardItems: _parseInventoryReward(reward),
-                    rewardTitle: _parseOptionalString(reward['title']),
-                    rewardBadge: _parseOptionalString(reward['badge']),
-                    rewardBadgeNameZh: _badgeNameZh(reward['badge']),
-                    isClaimed: type == MailType.reward.name
-                        ? claimedBy.contains(uid)
-                        : true,
-                  ),
-                );
-              }
-
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) {
-                  _scheduleOfficialActivation(nextOfficialActivationAt);
-                }
-              });
-
-              for (final doc in privateSnap.data!.docs) {
-                final data = doc.data();
-                final senderId = data['senderId'] as String? ?? '';
-                if (senderId.isNotEmpty &&
-                    AppData.blockedUserIds.contains(senderId)) {
-                  continue;
-                }
-                final type = data['type'] as String? ?? MailType.userMsg.name;
-
-                allMails.add(
-                  MailItem(
-                    id: doc.id,
-                    title: data['title'] as String? ?? '無主旨',
-                    senderName: data['senderName'] as String? ?? '系統',
-                    content: data['content'] as String? ?? '',
-                    isRead: data['isRead'] == true,
-                    createdAt:
-                        (data['createdAt'] as Timestamp?)?.toDate() ??
-                        DateTime.fromMillisecondsSinceEpoch(0),
-                    isGlobal: false,
-                    type: type,
-                    envelopeType: data['envelopeType'] as String? ?? 'basic',
-                    attachedCoin: (data['attachedCoin'] as num?)?.toInt() ?? 0,
-                    unsoldItems: _parseUnsoldItems(data),
-                    isClaimed: type == MailType.marketReward.name
-                        ? data['isClaimed'] == true
-                        : true,
-                  ),
-                );
-              }
-
-              allMails.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-              final hasUnread = allMails.any((mail) => !mail.isRead);
-
-              // 直接使用本頁既有的兩個 Firestore streams 計算結果，
-              // 只同步到記憶體快取，不增加任何 Firestore read。
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                NotificationService.setUnreadStatusFromMailbox(
-                  uid: uid,
-                  hasUnread: hasUnread,
-                );
-              });
-
-              if (allMails.isEmpty) {
-                return const Center(
-                  child: Text(
-                    '收件匣是空的...',
-                    style: TextStyle(color: AppColors.bodyText),
-                  ),
-                );
-              }
-
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 16,
+          if (_loading) {
+            return const Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  AppColors.primaryBlue,
                 ),
-                itemCount: allMails.length,
-                itemBuilder: (context, index) {
-                  final mail = allMails[index];
-                  final config = EnvelopeConfig.getConfig(
-                    envelopeType: mail.envelopeType,
-                    mailType: mail.type,
-                    isRead: mail.isRead,
-                    isGlobal: mail.isGlobal,
-                  );
+              ),
+            );
+          }
 
-                  return Dismissible(
-                    key: ValueKey<String>(
-                      '${mail.isGlobal ? 'global' : 'private'}_${mail.id}',
+          final registeredAt =
+              FirebaseAuth.instance.currentUser?.metadata.creationTime;
+          final currentUser = FirebaseAuth.instance.currentUser;
+          final currentEmail = currentUser?.email;
+          final now = DateTime.now();
+          DateTime? nextOfficialActivationAt;
+
+          final allMails = <MailItem>[];
+
+          final officialData = _officialData;
+          final officialMails = (officialData['list'] as List? ?? const [])
+              .reversed
+              .toList();
+
+          for (final rawMail in officialMails) {
+            if (rawMail is! Map) continue;
+            final data = Map<String, dynamic>.from(rawMail);
+            final id = data['id'] as String? ?? '';
+            if (id.isEmpty) continue;
+
+            final rawSendAt = data['createAt'] ?? data['createdAt'];
+            if (rawSendAt is! Timestamp) continue;
+            final sendAt = rawSendAt.toDate();
+
+            if (sendAt.isAfter(now)) {
+              if (nextOfficialActivationAt == null ||
+                  sendAt.isBefore(nextOfficialActivationAt)) {
+                nextOfficialActivationAt = sendAt;
+              }
+              continue;
+            }
+
+            if (!OfficialMailEligibility.isAvailable(
+              mail: data,
+              uid: uid,
+              email: currentEmail,
+              registeredAt: registeredAt,
+              now: now,
+            )) {
+              continue;
+            }
+
+            final readBy = List<dynamic>.from(
+              data['readBy'] as List? ?? const [],
+            );
+            final claimedBy = List<dynamic>.from(
+              data['claimedBy'] as List? ?? const [],
+            );
+            final deletedBy = List<dynamic>.from(
+              data['deletedBy'] as List? ?? const [],
+            );
+            if (deletedBy.contains(uid)) continue;
+
+            final type = data['type'] as String? ?? MailType.system.name;
+            final reward = Map<String, dynamic>.from(
+              data['reward'] as Map? ?? const <String, dynamic>{},
+            );
+
+            allMails.add(
+              MailItem(
+                id: id,
+                title: data['title'] as String? ?? '系統公告',
+                senderName: data['senderName'] as String? ?? 'SHELTER 官方',
+                content: data['content'] as String? ?? '',
+                isRead: readBy.contains(uid),
+                createdAt: sendAt,
+                isGlobal: true,
+                stationNameZh: 'Near Studio',
+                stationNameEn: 'Near Studio',
+                stationId: data['stationId'] is String
+                    ? data['stationId'] as String
+                    : '',
+                type: type,
+                envelopeType: data['envelopeType'] as String? ?? 'basic',
+                attachedCoin: (reward['coin'] as num?)?.toInt() ?? 0,
+                attachedOldWorldGold:
+                    (reward['old_world_gold'] as num?)?.toInt() ?? 0,
+                rewardItems: _parseInventoryReward(reward),
+                rewardTitle: _parseOptionalString(reward['title']),
+                rewardBadge: _parseOptionalString(reward['badge']),
+                rewardBadgeNameZh: _badgeNameZh(reward['badge']),
+                isClaimed: type == MailType.reward.name
+                    ? claimedBy.contains(uid)
+                    : true,
+              ),
+            );
+          }
+
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _scheduleOfficialActivation(nextOfficialActivationAt);
+            }
+          });
+
+          for (final doc in _privateDocs) {
+            final data = doc.data() ?? <String, dynamic>{};
+            final senderId = data['senderId'] as String? ?? '';
+            if (senderId.isNotEmpty &&
+                AppData.blockedUserIds.contains(senderId)) {
+              continue;
+            }
+            final type = data['type'] as String? ?? MailType.userMsg.name;
+
+            allMails.add(
+              MailItem(
+                id: doc.id,
+                title: data['title'] as String? ?? '無主旨',
+                senderName: data['senderName'] as String? ?? '系統',
+                content: data['content'] as String? ?? '',
+                isRead: data['isRead'] == true,
+                createdAt:
+                    (data['createdAt'] as Timestamp?)?.toDate() ??
+                    DateTime.fromMillisecondsSinceEpoch(0),
+                isGlobal: false,
+                stationNameZh: data['stationNameZh'] is String
+                    ? data['stationNameZh'] as String
+                    : '',
+                stationNameEn: data['stationNameEn'] is String
+                    ? data['stationNameEn'] as String
+                    : '',
+                stationId: data['stationId'] is String
+                    ? data['stationId'] as String
+                    : '',
+                type: type,
+                envelopeType: data['envelopeType'] as String? ?? 'basic',
+                attachedCoin: (data['attachedCoin'] as num?)?.toInt() ?? 0,
+                unsoldItems: _parseUnsoldItems(data),
+                isClaimed: type == MailType.marketReward.name
+                    ? data['isClaimed'] == true
+                    : true,
+              ),
+            );
+          }
+
+          final hasUnread = allMails.any((mail) => !mail.isRead);
+
+          // 未載入完所有私人信時，不能因目前頁面沒有未讀就清除未讀提示。
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            if (hasUnread || !_hasMorePrivate) {
+              NotificationService.setUnreadStatusFromMailbox(
+                uid: uid,
+                hasUnread: hasUnread,
+              );
+            }
+          });
+
+          // 未讀取的私人信可能早於此時間，但不會晚於此時間。
+          // 暫不顯示游標之前的官方信，確保兩條來源的全域時間順序。
+          final frontier = _cursor?.data()?['createdAt'];
+          final eligible = mailboxWindow(
+            allMails,
+            category: _category,
+            keyword: _keyword,
+            privateFrontier: _hasMorePrivate && frontier is Timestamp
+                ? frontier.toDate()
+                : null,
+          );
+          final visible = eligible.take(_visibleCount).toList();
+          final hasMore = eligible.length > visible.length || _hasMorePrivate;
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                child: TextField(
+                  controller: _searchController,
+                  enabled: !_loadingMore,
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(
+                    color: AppColors.titleText,
+                    fontSize: 15,
+                  ),
+                  onSubmitted: (_) => _applyFilter(),
+                  decoration: InputDecoration(
+                    hintText: '搜尋寄件人、標題或內容',
+                    hintStyle: const TextStyle(color: AppColors.bodyText),
+                    filled: true,
+                    fillColor: AppColors.cardBackground,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 15),
+                    prefixIcon: IconButton(
+                      tooltip: '搜尋',
+                      onPressed: _loadingMore ? null : () => _applyFilter(),
+                      icon: const Icon(
+                        Icons.search,
+                        color: AppColors.primaryBlue,
+                      ),
                     ),
-                    direction: DismissDirection.endToStart,
-                    confirmDismiss: (_) => _confirmAndDelete(context, mail),
-                    background: Container(
-                      alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.only(right: 24),
-                      margin: const EdgeInsets.only(bottom: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF3A1A1A),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Icon(
-                        Icons.delete_sweep_rounded,
-                        color: AppColors.accentPink,
+                    suffixIcon: IconButton(
+                      tooltip: '清除搜尋',
+                      onPressed: _loadingMore
+                          ? null
+                          : () {
+                              _searchController.clear();
+                              _applyFilter();
+                            },
+                      icon: const Icon(Icons.close, color: AppColors.bodyText),
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: AppColors.primaryBlue.withOpacity(0.28),
                       ),
                     ),
-                    child: Card(
-                      color: mail.isRead
-                          ? AppColors.cardBackground.withOpacity(0.5)
-                          : AppColors.cardBackground,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        side: BorderSide(
-                          color: mail.isRead
-                              ? Colors.transparent
-                              : config.unreadBorderColor,
-                          width: 1.2,
-                        ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: AppColors.primaryBlue,
+                        width: 1.4,
                       ),
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 10,
-                        ),
-                        leading: _buildMailIcon(mail, config),
-                        title: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                mail.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: mail.isRead
-                                      ? AppColors.bodyText
-                                      : AppColors.titleText,
-                                  fontWeight: mail.isRead
-                                      ? FontWeight.normal
-                                      : FontWeight.bold,
-                                  fontSize: 15,
-                                ),
-                              ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: Row(
+                  children: ['全部', '未讀', '未領取', '私人', '官方'].map((category) {
+                    final selected = _category == category;
+                    return Expanded(
+                      child: Align(
+                        child: ChoiceChip(
+                          label: Text(category),
+                          labelPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          visualDensity: VisualDensity.compact,
+                          selected: selected,
+                          showCheckmark: false,
+                          selectedColor: AppColors.primaryBlue.withOpacity(
+                            0.30,
+                          ),
+                          backgroundColor: AppColors.cardBackground,
+                          labelStyle: TextStyle(
+                            color: selected
+                                ? AppColors.titleText
+                                : AppColors.primaryBlue,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          side: BorderSide(
+                            color: AppColors.primaryBlue.withOpacity(
+                              selected ? 0.75 : 0.34,
                             ),
-                            if (mail.hasRewardAttachment) ...[
-                              const SizedBox(width: 8),
-                              _AttachmentStatusBadge(isClaimed: mail.isClaimed),
-                            ],
-                          ],
+                          ),
+                          shape: const StadiumBorder(),
+                          onSelected: _loadingMore
+                              ? null
+                              : (_) => _applyFilter(category: category),
                         ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 5),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                mail.senderName,
-                                style: TextStyle(
-                                  color: config.subtitleColor,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              if (mail.isMarketReward) ...[
-                                const SizedBox(height: 5),
-                                Text(
-                                  '站緣幣 ${mail.attachedCoin}｜回收商品 ${mail.returnedItemCount} 件',
-                                  style: TextStyle(
-                                    color: mail.isClaimed
-                                        ? AppColors.bodyText.withOpacity(0.6)
-                                        : Colors.amberAccent,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ] else if (mail.isOfficialReward) ...[
-                                const SizedBox(height: 5),
-                                Text(
-                                  _officialRewardSummary(mail),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: mail.isClaimed
-                                        ? AppColors.bodyText.withOpacity(0.6)
-                                        : const Color(0xFF4DFF94),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              Expanded(
+                child: NotificationListener<ScrollEndNotification>(
+                  onNotification: (notification) {
+                    if (notification.metrics.extentAfter <= 0 &&
+                        hasMore &&
+                        notification.metrics.pixels > 0 &&
+                        _loadError == null) {
+                      unawaited(
+                        _loadMore(
+                          eligible.length <= _visibleCount,
+                          visible.length,
+                        ),
+                      );
+                    }
+                    return false;
+                  },
+                  child: ListView.builder(
+                    controller: _mailScrollController,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ),
+                    itemCount: visible.length + 1,
+                    itemBuilder: (context, index) {
+                      if (index == visible.length) {
+                        if (_loadingMore) {
+                          return const Center(
+                            child: CircularProgressIndicator(),
+                          );
+                        }
+                        if (hasMore) {
+                          return TextButton(
+                            onPressed: () => _loadMore(
+                              eligible.length <= _visibleCount,
+                              visible.length,
+                            ),
+                            child: Text(
+                              _loadError != null
+                                  ? '讀取失敗，重試'
+                                  : _keyword.isEmpty
+                                  ? '載入較舊信件'
+                                  : visible.isEmpty
+                                  ? '目前批次無符合信件，繼續搜尋較舊信件'
+                                  : '繼續搜尋較舊信件',
+                            ),
+                          );
+                        }
+                        return Text(
+                          visible.isEmpty
+                              ? (_keyword.isEmpty ? '此分類沒有信件' : '沒有符合的信件')
+                              : '已顯示所有符合信件',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: AppColors.bodyText),
+                        );
+                      }
+                      final mail = visible[index];
+                      final config = EnvelopeConfig.getConfig(
+                        envelopeType: mail.envelopeType,
+                        mailType: mail.type,
+                        isRead: mail.isRead,
+                        isGlobal: mail.isGlobal,
+                      );
+
+                      return Dismissible(
+                        key: ValueKey<String>(
+                          '${mail.isGlobal ? 'global' : 'private'}_${mail.id}',
+                        ),
+                        direction: DismissDirection.endToStart,
+                        confirmDismiss: (_) => _confirmAndDelete(context, mail),
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 24),
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF3A1A1A),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Icon(
+                            Icons.delete_sweep_rounded,
+                            color: AppColors.accentPink,
                           ),
                         ),
-                        onTap: () => _openMail(context, mail),
-                      ),
-                    ),
-                  );
-                },
-              );
-            },
+                        child: Card(
+                          color: mail.isRead
+                              ? AppColors.cardBackground.withOpacity(0.5)
+                              : AppColors.cardBackground,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            side: BorderSide(
+                              color: mail.isRead
+                                  ? Colors.transparent
+                                  : config.unreadBorderColor,
+                              width: 1.2,
+                            ),
+                          ),
+                          margin: const EdgeInsets.only(bottom: 12),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 10,
+                            ),
+                            leading: _buildMailIcon(mail, config),
+                            title: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    mail.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: mail.isRead
+                                          ? AppColors.bodyText
+                                          : AppColors.titleText,
+                                      fontWeight: mail.isRead
+                                          ? FontWeight.normal
+                                          : FontWeight.bold,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                ),
+                                if (mail.hasRewardAttachment) ...[
+                                  const SizedBox(width: 8),
+                                  _AttachmentStatusBadge(
+                                    isClaimed: mail.isClaimed,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            subtitle: Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    mail.senderName,
+                                    style: TextStyle(
+                                      color: config.subtitleColor,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  if (mail.isMarketReward) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      '站緣幣 ${mail.attachedCoin}｜回收商品 ${mail.returnedItemCount} 件',
+                                      style: TextStyle(
+                                        color: mail.isClaimed
+                                            ? AppColors.bodyText.withOpacity(
+                                                0.6,
+                                              )
+                                            : Colors.amberAccent,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ] else if (mail.isOfficialReward) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      _officialRewardSummary(mail),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: mail.isClaimed
+                                            ? AppColors.bodyText.withOpacity(
+                                                0.6,
+                                              )
+                                            : const Color(0xFF4DFF94),
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            onTap: () => _openMail(context, mail),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),
@@ -946,6 +1337,8 @@ class _MailDetailPageState extends State<MailDetailPage> {
       return;
     }
 
+    if (!await _confirmMailDeletion(context) || !mounted) return;
+
     setState(() => _isDeleting = true);
 
     try {
@@ -1038,7 +1431,8 @@ class _MailDetailPageState extends State<MailDetailPage> {
                   _buildTitle(config),
                   const SizedBox(height: 12),
                   Text(
-                    '寄件人: ${mail.senderName}\n時間: $dateStr',
+                    '寄件人: ${mail.senderName}\n時間: $dateStr'
+                    '${mail.originName.isEmpty ? '' : '\n來自: ${mail.originName}'}',
                     style: const TextStyle(
                       color: AppColors.bodyText,
                       fontSize: 12,

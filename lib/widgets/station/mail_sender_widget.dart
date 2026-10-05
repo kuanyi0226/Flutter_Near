@@ -11,8 +11,15 @@ import '../../services/station_service.dart';
 class MailSenderWidget extends StatefulWidget {
   /// 目前所在站點 ID，用來讀取 stations/{stationId}/laws/stamp。
   final String stationId;
+  final String stationNameZh;
+  final String stationNameEn;
 
-  const MailSenderWidget({super.key, required this.stationId});
+  const MailSenderWidget({
+    super.key,
+    required this.stationId,
+    this.stationNameZh = '',
+    this.stationNameEn = '',
+  });
 
   @override
   State<MailSenderWidget> createState() => _MailSenderWidgetState();
@@ -142,6 +149,9 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
     try {
       final remainingEnvelopeCount = await MailService.sendPrivateMail(
         targetUserId: _targetUid!,
+        stationId: widget.stationId,
+        stationNameZh: widget.stationNameZh,
+        stationNameEn: widget.stationNameEn,
         title: title,
         content: content,
         envelopeItemId: _selectedEnvelopeItemId,

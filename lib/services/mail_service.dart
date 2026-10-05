@@ -6,6 +6,7 @@ import '../materials/app_data.dart';
 import 'achievement_service.dart';
 import 'crash_reporting_service.dart';
 import 'transaction_service.dart';
+import 'station_service.dart';
 
 /// 定義信件類型
 enum MailType { system, reward, coffeeThank, userMsg, marketReward }
@@ -36,6 +37,24 @@ class MarketClaimResult {
 }
 
 class MailService {
+  static Map<String, String> _stationOrigin(
+    String? stationId, {
+    String? stationNameZh,
+    String? stationNameEn,
+  }) {
+    final id = stationId?.trim() ?? '';
+    final station = id.isEmpty ? null : StationService.getStationById(id);
+    return {
+      'stationId': id,
+      'stationNameZh': stationNameZh?.trim().isNotEmpty == true
+          ? stationNameZh!.trim()
+          : station?.nameZh ?? '',
+      'stationNameEn': stationNameEn?.trim().isNotEmpty == true
+          ? stationNameEn!.trim()
+          : station?.nameEn ?? '',
+    };
+  }
+
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
   static const String plainEnvelopeItemId = '[item]plain_envelope';
   static const String heartEnvelopeItemId = '[item]heart_envelope';
@@ -62,6 +81,7 @@ class MailService {
     required String targetUserId,
     required String senderName,
     String? customMessage,
+    String? stationId,
   }) async {
     final String content =
         (customMessage != null && customMessage.trim().isNotEmpty)
@@ -70,6 +90,7 @@ class MailService {
 
     await _myMailboxRef(targetUserId).add({
       'type': MailType.coffeeThank.name,
+      ..._stationOrigin(stationId),
       'senderId': AppData.stationUser?.uid ?? 'unknown',
       'senderName': senderName,
       'title': '來自 $senderName 的咖啡感謝信',
@@ -187,6 +208,9 @@ class MailService {
     required String content,
     required String envelopeItemId,
     required String envelopeType,
+    String? stationId,
+    String? stationNameZh,
+    String? stationNameEn,
   }) async {
     final user = AppData.stationUser;
     if (user == null) throw Exception('未登入');
@@ -195,6 +219,11 @@ class MailService {
       operation: 'send_private_mail',
       payload: <String, dynamic>{
         'targetUserId': targetUserId,
+        ..._stationOrigin(
+          stationId,
+          stationNameZh: stationNameZh,
+          stationNameEn: stationNameEn,
+        ),
         'title': title,
         'content': content,
         'envelopeItemId': envelopeItemId,

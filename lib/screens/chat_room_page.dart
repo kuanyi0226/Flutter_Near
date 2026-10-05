@@ -2777,7 +2777,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       case StationViewMode.coffee:
         return CoffeeShopWidget(stationId: widget.station.id);
       case StationViewMode.mail:
-        return MailSenderWidget(stationId: widget.station.id);
+        return MailSenderWidget(
+          stationId: widget.station.id,
+          stationNameZh: widget.station.nameZh,
+          stationNameEn: widget.station.nameEn,
+        );
       case StationViewMode.gather:
         return GatheringFieldWidget(stationId: widget.station.id);
       case StationViewMode.limitedTimeEvent:

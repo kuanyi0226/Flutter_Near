@@ -330,6 +330,7 @@ class _CoffeeShopWidgetState extends State<CoffeeShopWidget>
             // 寄出感謝信給對方
             await MailService.sendCoffeeThankYou(
               targetUserId: targetUserId,
+              stationId: widget.stationId,
               senderName: myName,
               customMessage: customMessage,
             );

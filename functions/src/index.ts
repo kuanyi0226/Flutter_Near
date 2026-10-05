@@ -2211,6 +2211,9 @@ function marketSettlementMailData(
 
   return {
     type: "marketReward",
+    stationId: "",
+    stationNameZh: "萬國交易所",
+    stationNameEn: "Marketplace",
     senderId: "system_market",
     senderName: "萬國交易所管理處",
     title: `攤位 #${stallId} 結算通知`,
