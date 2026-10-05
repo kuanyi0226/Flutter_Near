@@ -314,16 +314,7 @@ class CollectableInfoPanel extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    value.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.titleText,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
+                  _ArtifactName(text: value.name),
                   const SizedBox(height: 9),
                   ...common.map(_metaRow),
                 ],
@@ -462,6 +453,182 @@ class CollectableInfoPanel extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _ArtifactName extends StatefulWidget {
+  final String text;
+
+  const _ArtifactName({required this.text});
+
+  @override
+  State<_ArtifactName> createState() => _ArtifactNameState();
+}
+
+class _ArtifactNameState extends State<_ArtifactName>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static const _style = TextStyle(
+    color: AppColors.titleText,
+    fontSize: 18,
+    fontWeight: FontWeight.w900,
+  );
+  static const double _gap = 32;
+  static const double _pixelsPerSecond = 30;
+  final _viewportKey = GlobalKey();
+  late final AnimationController _controller;
+  double _textWidth = 0;
+  double _lineHeight = 0;
+  bool _overflow = false;
+  bool _measurementScheduled = false;
+  bool _tickerEnabled = true;
+  bool _foreground = true;
+
+  String get _text => widget.text.replaceAll(RegExp(r'[\r\n]+'), ' ');
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this);
+    WidgetsBinding.instance.addObserver(this);
+    _foreground =
+        WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncAnimation();
+    _scheduleMeasurement();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ArtifactName oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      _controller.reset();
+      _scheduleMeasurement();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    if (_overflow && _foreground && _tickerEnabled) {
+      if (!_controller.isAnimating) _controller.repeat();
+    } else {
+      _controller.stop();
+    }
+  }
+
+  void _scheduleMeasurement() {
+    if (_measurementScheduled) return;
+    _measurementScheduled = true;
+    // 對話框會查詢內容的 intrinsic width，因此在版面完成後量測。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measurementScheduled = false;
+      if (!mounted) return;
+      final viewport = _viewportKey.currentContext?.findRenderObject();
+      if (viewport is! RenderBox || !viewport.hasSize) return;
+      final painter = TextPainter(
+        text: TextSpan(
+          text: _text,
+          style: DefaultTextStyle.of(context).style.merge(_style),
+        ),
+        maxLines: 1,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout();
+      final width = painter.width;
+      final height = painter.height;
+      painter.dispose();
+      final overflow = viewport.size.width > 0 && width > viewport.size.width;
+      if (_textWidth != width ||
+          _lineHeight != height ||
+          _overflow != overflow) {
+        _controller.stop();
+        _controller.value = 0;
+        _controller.duration = Duration(
+          milliseconds: ((width + _gap) / _pixelsPerSecond * 1000).round(),
+        );
+        setState(() {
+          _textWidth = width;
+          _lineHeight = height;
+          _overflow = overflow;
+        });
+      }
+      _syncAnimation();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _label() => Text(
+    _text,
+    maxLines: 1,
+    softWrap: false,
+    overflow: TextOverflow.clip,
+    style: _style,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        _scheduleMeasurement();
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: ClipRect(
+          key: _viewportKey,
+          child: !_overflow
+              ? SizedBox(width: double.infinity, child: _label())
+              : Semantics(
+                  label: _text,
+                  child: ExcludeSemantics(
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: _lineHeight,
+                      child: AnimatedBuilder(
+                        animation: _controller,
+                        builder: (context, child) => Transform.translate(
+                          offset: Offset(
+                            -_controller.value * (_textWidth + _gap),
+                            0,
+                          ),
+                          child: child,
+                        ),
+                        child: OverflowBox(
+                          alignment: Alignment.centerLeft,
+                          minWidth: _textWidth * 2 + _gap,
+                          maxWidth: _textWidth * 2 + _gap,
+                          child: Row(
+                            textDirection: TextDirection.ltr,
+                            children: [
+                              SizedBox(width: _textWidth, child: _label()),
+                              const SizedBox(width: _gap),
+                              SizedBox(width: _textWidth, child: _label()),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
 }
 
 class _CollectableError extends StatelessWidget {
