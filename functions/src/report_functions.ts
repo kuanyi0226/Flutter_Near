@@ -13,6 +13,7 @@ const allowedContentTypes = new Set([
   "wiki_post",
   "wiki_comment",
   "diary",
+  "private_mail",
 ]);
 
 type ReportCallableRequest = {
@@ -92,6 +93,10 @@ export async function submitUserReportHandler(request: ReportCallableRequest) {
   }
 
   const contentId = requireString(request.data?.contentId, "contentId", 0, 256);
+  const isPrivateMailReport = contentType === "private_mail";
+  if (isPrivateMailReport && (!contentId || contentId.includes("/"))) {
+    throw new HttpsError("invalid-argument", "信件識別碼不合法。");
+  }
   const isDiaryReport = contentType === "diary";
   const diaryIdParts = isDiaryReport ? contentId.split("/") : [];
   const diaryMonthKey = diaryIdParts[0] ?? "";
@@ -203,6 +208,35 @@ export async function submitUserReportHandler(request: ReportCallableRequest) {
         1,
         4096,
       );
+    }
+
+    if (isPrivateMailReport) {
+      const mailRef = userRef.collection("mailbox").doc(contentId);
+      const mailSnapshot = await transaction.get(mailRef);
+      const mailData = mailSnapshot.data() ?? {};
+      const mailType = typeof mailData.type === "string" ?
+        mailData.type : "userMsg";
+      if (
+        !mailSnapshot.exists ||
+        (mailType !== "userMsg" && mailType !== "coffeeThank")
+      ) {
+        throw new HttpsError("not-found", "找不到可檢舉的私人信件。");
+      }
+      reportedUserId = requireString(
+        mailData.senderId,
+        "mail.senderId",
+        1,
+        128,
+      );
+      const mailStationId = typeof mailData.stationId === "string" ?
+        mailData.stationId.trim() : "";
+      verifiedStationId = mailStationId || stationId;
+      const mailTitle = typeof mailData.title === "string" ?
+        mailData.title : "";
+      const mailContent = typeof mailData.content === "string" ?
+        mailData.content : "";
+      verifiedContentId = contentId;
+      verifiedContentSummary = `${mailTitle}\n${mailContent}`.slice(0, 3000);
     }
 
     if (reportedUserId === reporterId || reportedUserId.includes("/")) {

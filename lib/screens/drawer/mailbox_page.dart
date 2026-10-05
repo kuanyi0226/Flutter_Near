@@ -19,11 +19,13 @@ import '../../services/badge_service.dart';
 import '../../services/init_content_cache_service.dart';
 import '../../services/official_mail_eligibility.dart';
 import '../../services/crash_reporting_service.dart';
+import '../../widgets/report_dialog.dart';
 
 /// 統合私人信件與全服信件的顯示模型。
 class MailItem {
   final String id;
   final String title;
+  final String senderId;
   final String senderName;
   final String content;
   final bool isRead;
@@ -48,6 +50,7 @@ class MailItem {
   const MailItem({
     required this.id,
     required this.title,
+    this.senderId = '',
     required this.senderName,
     required this.content,
     required this.isRead,
@@ -69,6 +72,10 @@ class MailItem {
   });
 
   bool get isMarketReward => type == MailType.marketReward.name;
+
+  bool get canReport =>
+      !isGlobal &&
+      (type == MailType.userMsg.name || type == MailType.coffeeThank.name);
 
   String get originName => isGlobal
       ? 'Near Studio'
@@ -680,6 +687,7 @@ class _MailboxPageState extends State<MailboxPage> {
               MailItem(
                 id: doc.id,
                 title: data['title'] as String? ?? '無主旨',
+                senderId: senderId,
                 senderName: data['senderName'] as String? ?? '系統',
                 content: data['content'] as String? ?? '',
                 isRead: data['isRead'] == true,
@@ -1382,6 +1390,24 @@ class _MailDetailPageState extends State<MailDetailPage> {
     }
   }
 
+  Future<void> _reportCurrentMail() {
+    final summary = '${mail.title}\n${mail.content}';
+    return ReportDialog.show(
+      context: context,
+      reportedUserId: mail.senderId.trim().isEmpty
+          ? 'unknown'
+          : mail.senderId.trim(),
+      stationId: mail.stationId.trim().isEmpty
+          ? 'unknown'
+          : mail.stationId.trim(),
+      contentType: 'private_mail',
+      contentId: mail.id,
+      contentSummary: summary.length <= 3000
+          ? summary
+          : summary.substring(0, 3000),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dateStr = DateFormat('yyyy-MM-dd HH:mm').format(mail.createdAt);
@@ -1398,6 +1424,17 @@ class _MailDetailPageState extends State<MailDetailPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         iconTheme: const IconThemeData(color: AppColors.titleText),
+        actions: [
+          if (mail.canReport)
+            IconButton(
+              tooltip: '檢舉信件',
+              onPressed: _reportCurrentMail,
+              icon: const Icon(
+                Icons.report_gmailerrorred_rounded,
+                color: AppColors.accentPink,
+              ),
+            ),
+        ],
       ),
       body: Stack(
         children: [
