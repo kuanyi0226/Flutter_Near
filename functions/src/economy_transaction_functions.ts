@@ -1714,7 +1714,7 @@ async function createChatFeast(uid: string, data: Data): Promise<Data> {
       throw new HttpsError("not-found", "找不到這件釀造酒的製品資料。");
     }
     const artifact = artifactSnapshot.data() ?? {};
-    if (artifact.craftType !== "brew" || artifact.creatorId !== uid) {
+    if (artifact.craftType !== "brew") {
       throw new HttpsError("permission-denied", "這件收藏品不屬於您。");
     }
     const inventory = asInventory(current.inventory);
