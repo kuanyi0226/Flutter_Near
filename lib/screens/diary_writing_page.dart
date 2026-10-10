@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:camera/camera.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,6 +10,7 @@ import '../classes/station.dart';
 import '../materials/app_colors.dart';
 import '../services/achievement_service.dart';
 import '../services/crash_reporting_service.dart';
+import '../services/diary_camera_capture.dart';
 import '../services/diary_service.dart';
 import '../services/guard_service.dart';
 
@@ -24,6 +26,8 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     with WidgetsBindingObserver {
   final _text = TextEditingController();
   CameraController? _camera;
+  Future<void>? _cameraDisposal;
+  final _mobileCapture = DiaryCameraCapture();
   Uint8List? _macFrame;
   final _macPreview = ValueNotifier<Uint8List?>(null);
   Timer? _frameTimer;
@@ -38,6 +42,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   bool _canPop = false;
   bool _cameraLoading = true;
   bool _appActive = true;
+  bool _focusing = false;
   String? _cameraError;
   double _zoom = 1;
   double _pinchStartZoom = 1;
@@ -58,9 +63,13 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     _appActive = state == AppLifecycleState.resumed;
     if (!_appActive) {
       _frameTimer?.cancel();
+      _mobileCapture.clear();
       final camera = _camera;
       _camera = null;
-      if (camera != null) unawaited(camera.dispose());
+      if (camera != null) {
+        _cameraDisposal = _disposeCamera(camera);
+        unawaited(_cameraDisposal!);
+      }
     } else if (_draft == null) {
       _startCamera();
     }
@@ -71,8 +80,9 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     WidgetsBinding.instance.removeObserver(this);
     _frameTimer?.cancel();
     _focusIndicatorTimer?.cancel();
+    _mobileCapture.clear();
     final camera = _camera;
-    if (camera != null) unawaited(camera.dispose());
+    if (camera != null) unawaited(_disposeCamera(camera));
     _macPreview.dispose();
     _text.dispose();
     super.dispose();
@@ -86,6 +96,29 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     }
   }
 
+  Future<void> _disposeCamera(CameraController camera) async {
+    try {
+      if (camera.value.isStreamingImages) await camera.stopImageStream();
+    } catch (error, stack) {
+      await CrashReportingService.recordCaughtError(
+        error,
+        stack,
+        feature: 'diary',
+        operation: 'camera_stop_frames',
+      );
+    }
+    try {
+      await camera.dispose();
+    } catch (error, stack) {
+      await CrashReportingService.recordCaughtError(
+        error,
+        stack,
+        feature: 'diary',
+        operation: 'camera_dispose',
+      );
+    }
+  }
+
   Future<void> _startCamera() async {
     if (!mounted || !_appActive) return;
     _frameTimer?.cancel();
@@ -94,8 +127,16 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
       _cameraError = null;
       _macFrame = null;
       _macPreview.value = null;
+      _mobileCapture.clear();
     });
+    CameraController? initializingCamera;
     try {
+      // 原生相機資源共用，必須先完成舊鏡頭釋放再建立新的控制器。
+      await _cameraDisposal;
+      final previous = _camera;
+      _camera = null;
+      if (previous != null) await _disposeCamera(previous);
+      if (!mounted || !_appActive) return;
       _macCamera = await DiaryService.usesMacCamera();
       if (_macCamera) {
         if (mounted && _appActive && _draft == null) await _pollMacFrame();
@@ -111,25 +152,32 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
         selected,
         ResolutionPreset.high,
         enableAudio: false,
-        imageFormatGroup: ImageFormatGroup.jpeg,
+        imageFormatGroup: defaultTargetPlatform == TargetPlatform.iOS
+            ? ImageFormatGroup.bgra8888
+            : ImageFormatGroup.yuv420,
       );
+      initializingCamera = controller;
       await controller.initialize();
       await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
       await controller.setFlashMode(FlashMode.off);
       final maxZoom = await controller.getMaxZoomLevel();
       if (!mounted || !_appActive) {
-        await controller.dispose();
+        await _disposeCamera(controller);
         return;
       }
-      final old = _camera;
       _camera = controller;
-      if (old != null) unawaited(old.dispose());
+      await _startMobileFrames(controller);
+      if (!mounted || !_appActive || !identical(_camera, controller)) return;
       setState(() {
         _maximumZoom = maxZoom.clamp(1.0, 4.0);
         _zoom = 1;
         _cameraLoading = false;
       });
     } catch (error, stack) {
+      if (initializingCamera != null) {
+        if (identical(_camera, initializingCamera)) _camera = null;
+        await _disposeCamera(initializingCamera);
+      }
       if (error is! DiaryException) {
         await CrashReportingService.recordCaughtError(
           error,
@@ -147,6 +195,19 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
         });
       }
     }
+  }
+
+  Future<void> _startMobileFrames(CameraController camera) async {
+    _mobileCapture.clear();
+    await camera.startImageStream((frame) {
+      if (mounted &&
+          _appActive &&
+          !_busy &&
+          _draft == null &&
+          identical(_camera, camera)) {
+        _mobileCapture.update(frame);
+      }
+    });
   }
 
   Future<void> _pollMacFrame() async {
@@ -184,7 +245,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   }
 
   void _changeZoom(double value) {
-    if (_draft != null || _cameraLoading) return;
+    if (_draft != null || _cameraLoading || _busy) return;
     final zoom = value.clamp(1.0, _maximumZoom);
     if ((zoom - _zoom).abs() < 0.01) return;
     setState(() => _zoom = zoom);
@@ -201,6 +262,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
   Future<void> _focusAt(Offset localPosition, Size previewSize) async {
     if (_draft != null ||
         _busy ||
+        _focusing ||
         _cameraLoading ||
         _macCamera ||
         previewSize.isEmpty) {
@@ -209,33 +271,62 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
     final camera = _camera;
     if (camera == null || !camera.value.isInitialized) return;
 
-    final point = Offset(
-      (localPosition.dx / previewSize.width).clamp(0.0, 1.0).toDouble(),
-      (localPosition.dy / previewSize.height).clamp(0.0, 1.0).toDouble(),
-    );
-    _focusIndicatorTimer?.cancel();
-    setState(() => _focusIndicator = localPosition);
-    _focusIndicatorTimer = Timer(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _focusIndicator = null);
-    });
-
-    try {
-      await camera.setFocusMode(FocusMode.auto);
-    } on CameraException {
-      // 部分鏡頭不支援指定對焦點，保留原本自動對焦。
+    if (!camera.value.focusPointSupported) {
+      _message('此鏡頭不支援點選對焦。');
+      return;
     }
+    final point = diaryFocusPoint(
+      localPosition,
+      previewSize,
+      camera.value.aspectRatio,
+    );
+    _focusing = true;
     try {
       await camera.setFocusPoint(point);
-    } on CameraException {
-      // 部分鏡頭不支援指定對焦點，保留原本自動對焦。
+      // iOS 的 locked 會在指定位置執行一次自動對焦，而非只移動框框。
+      await camera.setFocusMode(FocusMode.locked);
+      if (!mounted || !_appActive || _busy || !identical(_camera, camera)) {
+        return;
+      }
+      _focusIndicatorTimer?.cancel();
+      setState(() => _focusIndicator = localPosition);
+      _focusIndicatorTimer = Timer(const Duration(milliseconds: 900), () {
+        if (mounted) setState(() => _focusIndicator = null);
+      });
+    } catch (error, stack) {
+      if (!mounted || !_appActive || !identical(_camera, camera)) return;
+      await CrashReportingService.recordCaughtError(
+        error,
+        stack,
+        feature: 'diary',
+        operation: 'camera_focus',
+      );
+      _message('對焦失敗，請再點一下拍照區域。');
+    } finally {
+      _focusing = false;
     }
   }
 
   Future<void> _takePhoto() async {
     if (_busy || _draft != null || _cameraLoading) return;
+    final capturedAt = DateTime.now().toUtc();
     final frameAtTap = _macCamera ? _macFrame : null;
+    final camera = _camera;
+    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
+    final mobileFrameAtTap = _macCamera || camera == null
+        ? null
+        : _mobileCapture.capture(
+            rotation: isAndroid ? camera.description.sensorOrientation : 0,
+            mirror:
+                isAndroid &&
+                camera.description.lensDirection == CameraLensDirection.front,
+          );
     if (_macCamera) _frameTimer?.cancel();
-    setState(() => _busy = true);
+    _focusIndicatorTimer?.cancel();
+    setState(() {
+      _busy = true;
+      _focusIndicator = null;
+    });
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) throw const DiaryException('請先登入。');
@@ -243,13 +334,20 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
       if (_macCamera) {
         photo = frameAtTap ?? (throw const DiaryException('Mac 鏡頭尚未就緒。'));
       } else {
-        final camera = _camera;
         if (camera == null || !camera.value.isInitialized) {
           throw const DiaryException('相機尚未就緒。');
         }
-        photo = await (await camera.takePicture()).readAsBytes();
+        if (mobileFrameAtTap == null) {
+          throw const DiaryException('相機畫面尚未就緒，請再試一次。');
+        }
+        await camera.stopImageStream();
+        try {
+          await camera.pausePreview();
+        } on CameraException {
+          // 不支援暫停的裝置仍使用已固定的幀，不重新觸發快門。
+        }
+        photo = await compute(encodeDiaryCameraFrame, mobileFrameAtTap);
       }
-      final capturedAt = DateTime.now().toUtc();
       final compressed = await DiaryService.compressPhoto(
         photo,
         zoom: _macCamera ? _zoom : 1,
@@ -266,13 +364,7 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
       setState(() => _draft = draft);
       _preparePhoto(draft);
       _frameTimer?.cancel();
-      if (!_macCamera && _camera != null) {
-        try {
-          await _camera!.pausePreview();
-        } catch (_) {
-          // 部分 Android 相機不支援暫停預覽；已拍照片仍以儲存版本顯示。
-        }
-      }
+      _mobileCapture.clear();
     } catch (error, stack) {
       if (error is! DiaryException) {
         await CrashReportingService.recordCaughtError(
@@ -287,6 +379,26 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
       if (mounted) {
         setState(() => _busy = false);
         if (_macCamera && _draft == null) _pollMacFrame();
+        if (!_macCamera &&
+            _draft == null &&
+            _appActive &&
+            camera != null &&
+            identical(_camera, camera)) {
+          try {
+            await camera.resumePreview();
+            if (!camera.value.isStreamingImages) {
+              await _startMobileFrames(camera);
+            }
+          } catch (error, stack) {
+            await CrashReportingService.recordCaughtError(
+              error,
+              stack,
+              feature: 'diary',
+              operation: 'camera_resume',
+            );
+            if (mounted && _appActive) await _startCamera();
+          }
+        }
       }
     }
   }
@@ -325,6 +437,8 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
         try {
           await _camera!.resumePreview();
           await _camera!.setZoomLevel(1);
+          await _camera!.setFocusMode(FocusMode.auto);
+          await _startMobileFrames(_camera!);
         } catch (_) {
           await _startCamera();
         }
@@ -372,6 +486,8 @@ class _DiaryWritingPageState extends State<DiaryWritingPage>
           try {
             await _camera!.resumePreview();
             await _camera!.setZoomLevel(1);
+            await _camera!.setFocusMode(FocusMode.auto);
+            await _startMobileFrames(_camera!);
           } catch (_) {
             await _startCamera();
           }
