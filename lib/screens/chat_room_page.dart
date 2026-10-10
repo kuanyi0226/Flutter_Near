@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 新增 Firestore 引用
 import 'package:near/widgets/station/coffee_shop_widget.dart';
 import 'package:near/widgets/station/gathering_field_widget.dart';
@@ -3504,7 +3505,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 valueListenable: _stationWeather,
                 builder: (_, weather, _) => weather == null
                     ? const SizedBox.shrink()
-                    : _buildWeatherCard(weather),
+                    : _buildWeatherCard(
+                        weather,
+                        updatedAt: _stationStatus?.weatherCheckedAt,
+                      ),
               ),
             ),
           ),
@@ -3534,7 +3538,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
-  Widget _buildWeatherCard(WeatherMessageData weather) {
+  Widget _buildWeatherCard(WeatherMessageData weather, {DateTime? updatedAt}) {
+    final updatedTime = updatedAt?.toUtc().add(const Duration(hours: 8));
     final temperatureText = weather.currentTemperatureC == null
         ? '--°C'
         : '${weather.currentTemperatureC!.round()}°C';
@@ -3675,6 +3680,17 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                     ),
                   ],
                 ),
+              ),
+            ),
+          ],
+          if (updatedTime != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              '資料更新時間：${DateFormat('yyyy-MM-dd HH:mm', 'en_US').format(updatedTime)}',
+              style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 9,
+                height: 1.2,
               ),
             ),
           ],
