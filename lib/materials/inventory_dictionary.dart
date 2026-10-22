@@ -176,6 +176,20 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/materials/sunflower.png',
       description: '在房車花盆中照料成熟後採收的完全盛開向日葵，可用於日後製作插花與花束。',
     ),
+    '[material]red_candy': InventoryItemDef(
+      id: '[material]red_candy',
+      nameZh: '紅色糖果',
+      nameEn: 'Red Candy',
+      imagePath: 'assets/img/collections/materials/red_candy.png',
+      description: '萬聖狂歡期間每日簽到取得的糖果，可以送給其他旅人。',
+    ),
+    '[material]halloween_wisp': InventoryItemDef(
+      id: '[material]halloween_wisp',
+      nameZh: '萬聖鬼火',
+      nameEn: 'Halloween Wisp',
+      imagePath: 'assets/img/collections/materials/halloween_wisp.png',
+      description: '萬聖能量凝成的幽藍微光，可在萬聖狂歡活動商店兌換限定物品。',
+    ),
     '[decoration]lighthouse_model': InventoryItemDef(
       id: '[decoration]lighthouse_model',
       nameZh: '燈塔模型',
@@ -406,6 +420,22 @@ class InventoryDictionary {
       nameEn: 'Mazu Summon Sigil',
       imagePath: 'assets/img/guardian/summon/mazu_summon.png',
       description: '用來迎請守護神「媽祖」。',
+    ),
+    '[item]guardian_token_hecate': InventoryItemDef(
+      id: '[item]guardian_token_hecate',
+      nameZh: '獵犬布偶',
+      nameEn: 'Night Hound Plush',
+      imagePath: 'assets/img/guardian/token/hecate_token.png',
+      description:
+          '一隻承載赫卡忒祝福的黑色獵犬布偶，象徵黑夜中的陪伴、守望與引路。即使走進陌生的岔路，也願持有它的人不被恐懼吞沒，在幽暗中找到屬於自己的方向，記錄你與赫卡忒的相遇。',
+    ),
+
+    '[item]guardian_summon_hecate': InventoryItemDef(
+      id: '[item]guardian_summon_hecate',
+      nameZh: '赫卡忒迎神契',
+      nameEn: 'Hecate Summon Sigil',
+      imagePath: 'assets/img/guardian/summon/hecate_summon.png',
+      description: '用來迎請守護神「赫卡忒」。',
     ),
 
     // Limited Time Event：初釀祭素材。活動結束後仍保留在背包中，
