@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 
 import '../materials/app_colors.dart';
 import '../limited_time_events/core/limited_time_event_manager.dart';
+import '../limited_time_events/core/limited_time_event_gate.dart';
 import '../limited_time_events/core/limited_time_event_page.dart';
 import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
@@ -96,22 +97,29 @@ class _HomeDrawerPageState extends State<HomeDrawerPage> {
                       padding: EdgeInsets.zero,
                       shrinkWrap: true,
                       children: [
-                        _DrawerCard(
-                          icon: Icons.radar_rounded,
-                          title: '活動訊號',
-                          subtitle: runningLimitedTimeEventCount > 0
-                              ? '有 $runningLimitedTimeEventCount 個限時活動正在進行'
-                              : '查看目前與過往的限時活動',
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const LimitedTimeEventPage(),
+                        LimitedTimeEventCatalogGate(
+                          child: Column(
+                            children: [
+                              _DrawerCard(
+                                icon: Icons.radar_rounded,
+                                title: '活動訊號',
+                                subtitle: runningLimitedTimeEventCount > 0
+                                    ? '有 $runningLimitedTimeEventCount 個限時活動正在進行'
+                                    : '查看即將開始的限時活動',
+                                onTap: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          const LimitedTimeEventPage(),
+                                    ),
+                                  );
+                                },
                               ),
-                            );
-                          },
+                              const SizedBox(height: 10),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 10),
 
                         _DrawerCard(
                           icon: Icons.person_rounded,

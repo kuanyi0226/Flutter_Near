@@ -41,12 +41,17 @@ import '../widgets/station/station_law_widget.dart';
 import '../widgets/station/info_center_widget.dart';
 import '../regional_events/regional_event_page.dart';
 import '../limited_time_events/core/limited_time_event_manager.dart';
+import '../limited_time_events/core/limited_time_event_gate.dart';
 import '../limited_time_events/core/limited_time_event_module.dart';
+import '../limited_time_events/core/limited_time_event_reward.dart';
+import '../limited_time_events/halloween/halloween_config.dart';
+import '../limited_time_events/halloween/halloween_limited_time_event.dart';
 import '../widgets/collectable/collectable_info_widget.dart';
 import '../widgets/collectable/collectable_picker_widget.dart';
 import '../widgets/collectable/feast_bubble_effect.dart';
 import '../materials/collectable_catalog.dart';
 import '../widgets/interest_widgets.dart';
+import '../widgets/halloween_ghost_effect.dart';
 import 'diary_page.dart';
 import 'diary_writing_page.dart';
 import 'drawer/inventory_page.dart';
@@ -193,6 +198,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       GlobalKey<ScaffoldMessengerState>();
   final Set<String> _claimingBlessingIds = <String>{};
   final Set<String> _cheeringFeastIds = <String>{};
+  final Set<String> _respondingHalloweenMessageIds = <String>{};
+  final Set<String> _respondedHalloweenMessageIds = <String>{};
 
   late ChatroomService _chatroomService;
   late final WeatherService _weatherService;
@@ -1477,6 +1484,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         senderBadge: currentBadge,
       );
 
+      await LimitedTimeEventManager.instance.recordSocialAction(
+        action: LimitedTimeEventSocialAction.chatMessage,
+        userId: user.uid,
+        stationId: widget.station.id,
+      );
+
       AchievementService.trackProgress(achievementId: 'chat_count', count: 1);
     } catch (e) {
       debugPrint("Error sending message: $e");
@@ -1518,7 +1531,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         ),
         Offset.zero & overlay.size,
       ),
-      items: const [
+      items: [
+        if (LimitedTimeEventManager.instance.allows(
+          '2026_halloween',
+          LimitedTimeEventAccess.activeFeature,
+        ))
+          const PopupMenuItem<String>(
+            value: 'halloween_trick_or_treat',
+            child: Row(
+              children: [
+                Icon(Icons.nightlight_round, color: Color(0xFFE5B16F)),
+                SizedBox(width: 10),
+                Text('不給糖就搗蛋', style: TextStyle(color: AppColors.titleText)),
+              ],
+            ),
+          ),
         PopupMenuItem<String>(
           value: 'diary_share',
           child: Row(
@@ -1567,7 +1594,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         ),
       ],
     );
-    if (action == 'diary_share' && mounted) {
+    if (action == 'halloween_trick_or_treat' && mounted) {
+      await _sendHalloweenTrickOrTreat();
+    } else if (action == 'diary_share' && mounted) {
       await _sendDiaryShare();
     } else if (action == 'rv_invitation' && mounted) {
       await _sendRVInvitation();
@@ -1575,6 +1604,105 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       await _openGuardianBlessingComposer();
     } else if (action == 'collectable' && mounted) {
       await _openCollectableComposer();
+    }
+  }
+
+  HalloweenLimitedTimeEvent? get _halloweenEvent {
+    final module = LimitedTimeEventManager.instance.getById('2026_halloween');
+    return module is HalloweenLimitedTimeEvent ? module : null;
+  }
+
+  Future<void> _sendHalloweenTrickOrTreat() async {
+    final event = _halloweenEvent;
+    if (event == null ||
+        !LimitedTimeEventManager.instance.allows(
+          event.limitedTimeEventConfig.id,
+          LimitedTimeEventAccess.activeFeature,
+        ) ||
+        _isSending) {
+      return;
+    }
+    if (isCountdownActive) {
+      _showChatMessage('請稍候 $countdownSeconds 秒再發送訊息。');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.cardBackground,
+        title: const Text(
+          '「不給糖就搗蛋」',
+          style: TextStyle(color: AppColors.titleText),
+        ),
+        content: const Text(
+          '其他旅人可以選擇「給糖」或「搗蛋」，可以從其他玩家手上獲得糖果，或是任由他們惡搞聊天室～',
+          style: TextStyle(color: AppColors.bodyText, height: 1.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('發送'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isSending = true);
+    _startCountdown();
+    try {
+      await event.service.createTrickOrTreatMessage(
+        stationId: widget.station.id,
+      );
+    } catch (error) {
+      if (mounted) {
+        _showChatMessage(error.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _respondToHalloweenMessage(
+    ChatMessage message,
+    String response,
+  ) async {
+    final event = _halloweenEvent;
+    if (event == null ||
+        _respondingHalloweenMessageIds.contains(message.messageId)) {
+      return;
+    }
+    setState(() => _respondingHalloweenMessageIds.add(message.messageId));
+    try {
+      final result = await event.service.respond(
+        stationId: widget.station.id,
+        messageId: message.messageId,
+        response: response,
+      );
+      if (!mounted) return;
+      setState(() => _respondedHalloweenMessageIds.add(message.messageId));
+      if (response == 'give') {
+        _updateCachedInventory(
+          HalloweenConfig.redCandyId,
+          (result['redCandy'] as num?)?.toInt() ?? 0,
+        );
+        _showChatMessage('已送出 1 顆紅色糖果。');
+      } else {
+        _showChatMessage('萬聖幽靈正在惡搞這個聊天室');
+      }
+    } catch (error) {
+      if (mounted) {
+        _showChatMessage(error.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) {
+        setState(
+          () => _respondingHalloweenMessageIds.remove(message.messageId),
+        );
+      }
     }
   }
 
@@ -2370,45 +2498,49 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             module.limitedTimeEventConfig.id;
     final activeColor = AppColors.primaryBlue;
 
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _selectedLimitedTimeEventStationToolId =
-              module.limitedTimeEventConfig.id;
-          _currentView = StationViewMode.limitedTimeEvent;
-        });
-        Navigator.pop(context);
-      },
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: isActive ? activeColor : AppColors.backgroundDark,
-              shape: BoxShape.circle,
-              border: isActive
-                  ? null
-                  : Border.all(color: Colors.white10, width: 0.5),
+    return LimitedTimeEventGate(
+      eventId: module.limitedTimeEventConfig.id,
+      access: LimitedTimeEventAccess.activeOrGraceUi,
+      child: GestureDetector(
+        onTap: () {
+          setState(() {
+            _selectedLimitedTimeEventStationToolId =
+                module.limitedTimeEventConfig.id;
+            _currentView = StationViewMode.limitedTimeEvent;
+          });
+          Navigator.pop(context);
+        },
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isActive ? activeColor : AppColors.backgroundDark,
+                shape: BoxShape.circle,
+                border: isActive
+                    ? null
+                    : Border.all(color: Colors.white10, width: 0.5),
+              ),
+              child: Icon(
+                module.stationToolIcon,
+                color: isActive ? AppColors.backgroundDark : activeColor,
+                size: 24,
+              ),
             ),
-            child: Icon(
-              module.stationToolIcon,
-              color: isActive ? AppColors.backgroundDark : activeColor,
-              size: 24,
+            const SizedBox(height: 8),
+            Text(
+              module.stationToolLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+                color: AppColors.titleText,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            module.stationToolLabel,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-              color: AppColors.titleText,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2928,7 +3060,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             : LimitedTimeEventManager.instance.getById(limitedTimeEventId);
         if (module == null ||
             !module.exposesStationTool ||
-            !(module.isActive || module.isGrace)) {
+            !LimitedTimeEventManager.instance.allows(
+              module.limitedTimeEventConfig.id,
+              LimitedTimeEventAccess.activeOrGraceUi,
+            )) {
           return const Center(
             child: Text(
               '這個限時活動目前沒有可用的站點功能。',
@@ -2968,7 +3103,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             }
 
             final isLoadingMessages = _messagesLoading;
-            final messages = _cachedMessages;
+            final halloweenActive = LimitedTimeEventManager.instance.allows(
+              '2026_halloween',
+              LimitedTimeEventAccess.activeFeature,
+            );
+            final messages = _cachedMessages
+                .where(
+                  (message) =>
+                      !message.isHalloweenTrickOrTreat || halloweenActive,
+                )
+                .toList(growable: false);
             final messageIndexByKey = <Key, int>{
               for (var i = 0; i < messages.length; i++)
                 _messageItemKeys.putIfAbsent(
@@ -3075,6 +3219,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                             ) ??
                             const Color(0xFF8E4A55),
                       ),
+                    ),
+                  ),
+                if (halloweenActive &&
+                    _stationStatus?.isHalloweenEffectActive == true)
+                  Positioned.fill(
+                    child: TickerMode(
+                      enabled: _isAppActive,
+                      child: const HalloweenGhostEffect(),
                     ),
                   ),
               ],
@@ -3435,6 +3587,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         timeString: timeString,
       );
     }
+    if (message.isHalloweenTrickOrTreat) {
+      return _buildHalloweenTrickOrTreatMessage(
+        message,
+        isMe: isMe,
+        timeString: timeString,
+      );
+    }
 
     final messageText = Text(
       message.text,
@@ -3488,6 +3647,128 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         ),
       ),
     );
+  }
+
+  Widget _buildHalloweenTrickOrTreatMessage(
+    ChatMessage message, {
+    required bool isMe,
+    required String timeString,
+  }) {
+    final currentUid = AppData.stationUser?.uid;
+    final hasResponded =
+        message.hasHalloweenResponseFor(currentUid) ||
+        _respondedHalloweenMessageIds.contains(message.messageId);
+    final canRespond =
+        !isMe &&
+        !hasResponded &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        !_respondingHalloweenMessageIds.contains(message.messageId);
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * .78,
+        ),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: <Color>[Color(0xFF513125), Color(0xFF28242F)],
+          ),
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(isMe ? 18 : 4),
+            topRight: Radius.circular(isMe ? 4 : 18),
+            bottomLeft: const Radius.circular(18),
+            bottomRight: const Radius.circular(18),
+          ),
+          border: Border.all(
+            color: const Color(0xFFD49558).withValues(alpha: .65),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Row(
+              children: <Widget>[
+                Icon(Icons.nightlight_round, color: Color(0xFFE5B16F)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '不給糖就搗蛋',
+                    style: TextStyle(
+                      color: AppColors.titleText,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            if (hasResponded)
+              const Text(
+                '你已經與該旅人互動過了',
+                style: TextStyle(color: AppColors.bodyText),
+              )
+            else if (isMe)
+              Text(
+                _halloweenResponseSummary(message),
+                style: TextStyle(color: AppColors.bodyText),
+              )
+            else
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: canRespond
+                          ? () => _respondToHalloweenMessage(message, 'give')
+                          : null,
+                      icon: const Icon(Icons.card_giftcard_rounded, size: 18),
+                      label: const Text('給糖'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: canRespond
+                          ? () => _respondToHalloweenMessage(message, 'trick')
+                          : null,
+                      icon: const Text('👻', style: TextStyle(fontSize: 18)),
+                      label: const Text('搗蛋'),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _halloweenResponseSummary(ChatMessage message) {
+    var candyCount = 0;
+    var trickCount = 0;
+    for (final response in message.halloweenResponses.values) {
+      if (response == 'give') {
+        candyCount++;
+      } else if (response == 'trick') {
+        trickCount++;
+      }
+    }
+    if (candyCount == 0 && trickCount == 0) {
+      return '等待其他旅人回應。';
+    }
+    final summary = <String>[];
+    if (candyCount > 0) {
+      summary.add('收到 $candyCount 顆糖');
+    }
+    if (trickCount > 0) {
+      summary.add('有 $trickCount 人搗蛋');
+    }
+    return summary.join('，');
   }
 
   Widget _buildDiaryShareMessage(

@@ -39,6 +39,8 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
   late final _radio = widget.radioService ?? RadioService();
   final _scroll = ScrollController();
   late final RVPlaylistController _playlist;
+  final GlobalKey<ScaffoldMessengerState> _rvMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   RVStatus _status = const RVStatus();
   List<RVComponent> _draft = [];
   String? _selected;
@@ -277,14 +279,20 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
     }
   }
 
-  void _message(String message) => ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(message),
-      action: message.contains('重新載入')
-          ? SnackBarAction(label: '重新載入', onPressed: _refresh)
-          : null,
-    ),
-  );
+  void _message(String message) {
+    final messenger = _rvMessengerKey.currentState;
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: message.contains('重新載入')
+              ? SnackBarAction(label: '重新載入', onPressed: _refresh)
+              : null,
+        ),
+      );
+  }
 
   Future<void> _refresh() async {
     if (_loading || _saving) return;
@@ -556,6 +564,7 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
     try {
       await showModalBottomSheet<void>(
         context: context,
+        isDismissible: true,
         isScrollControlled: true,
         useSafeArea: true,
         backgroundColor: Colors.transparent,
@@ -595,187 +604,193 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
         side: BorderSide.none,
       ),
     ),
-    child: PopScope(
-      canPop: !_editing && !_saving,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && !_saving && _editing) _cancelEdit();
-      },
-      child: Scaffold(
-        backgroundColor: AppColors.backgroundDark,
-        body: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                child: Card(
-                  elevation: 0,
-                  color: AppColors.cardBackground,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    side: BorderSide(
-                      color: RVPalette.cream.withValues(alpha: .28),
+    child: ScaffoldMessenger(
+      key: _rvMessengerKey,
+      child: PopScope(
+        canPop: !_editing && !_saving,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && !_saving && _editing) _cancelEdit();
+        },
+        child: Scaffold(
+          backgroundColor: AppColors.backgroundDark,
+          body: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                  child: Card(
+                    elevation: 0,
+                    color: AppColors.cardBackground,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      side: BorderSide(
+                        color: RVPalette.cream.withValues(alpha: .28),
+                      ),
                     ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          tooltip: '返回',
-                          onPressed: _saving
-                              ? null
-                              : () => Navigator.maybePop(context),
-                          icon: const Icon(
-                            Icons.arrow_back_rounded,
-                            color: RVPalette.cream,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            tooltip: '返回',
+                            onPressed: _saving
+                                ? null
+                                : () => Navigator.maybePop(context),
+                            icon: const Icon(
+                              Icons.arrow_back_rounded,
+                              color: RVPalette.cream,
+                            ),
                           ),
-                        ),
-                        Expanded(
-                          child: ListenableBuilder(
+                          Expanded(
+                            child: ListenableBuilder(
+                              listenable: _playlist,
+                              builder: (context, _) {
+                                final hasRecords = _status.components.any(
+                                  (component) => component.records.isNotEmpty,
+                                );
+                                final playback = !hasRecords
+                                    ? ''
+                                    : _playlist.muted
+                                    ? '唱片機已暫停'
+                                    : _playlist.label;
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '$_name的房車',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.titleText,
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      height: 16,
+                                      child: playback.isEmpty
+                                          ? null
+                                          : _RVMarqueeText(
+                                              text: playback,
+                                              style: const TextStyle(
+                                                color: RVPalette.cream,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                          ListenableBuilder(
                             listenable: _playlist,
                             builder: (context, _) {
                               final hasRecords = _status.components.any(
                                 (component) => component.records.isNotEmpty,
                               );
-                              final playback = !hasRecords
-                                  ? ''
-                                  : _playlist.muted
-                                  ? '唱片機已暫停'
-                                  : _playlist.label;
-                              return Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '$_name的房車',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: AppColors.titleText,
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  SizedBox(
-                                    height: 16,
-                                    child: playback.isEmpty
-                                        ? null
-                                        : _RVMarqueeText(
-                                            text: playback,
-                                            style: const TextStyle(
-                                              color: RVPalette.cream,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                  ),
-                                ],
+                              if (!hasRecords) {
+                                return const SizedBox(width: 48);
+                              }
+                              return IconButton(
+                                tooltip: _playlist.systemMuted
+                                    ? '已在設定中關閉 BGM'
+                                    : _playlist.muted
+                                    ? '繼續播放'
+                                    : '暫停播放',
+                                onPressed: _playlist.systemMuted
+                                    ? null
+                                    : _playlist.toggleMute,
+                                icon: Icon(
+                                  _playlist.muted
+                                      ? Icons.volume_off_outlined
+                                      : Icons.volume_up_outlined,
+                                  color: RVPalette.cream,
+                                ),
                               );
                             },
                           ),
-                        ),
-                        ListenableBuilder(
-                          listenable: _playlist,
-                          builder: (context, _) {
-                            final hasRecords = _status.components.any(
-                              (component) => component.records.isNotEmpty,
-                            );
-                            if (!hasRecords) {
-                              return const SizedBox(width: 48);
-                            }
-                            return IconButton(
-                              tooltip: _playlist.systemMuted
-                                  ? '已在設定中關閉 BGM'
-                                  : _playlist.muted
-                                  ? '繼續播放'
-                                  : '暫停播放',
-                              onPressed: _playlist.systemMuted
-                                  ? null
-                                  : _playlist.toggleMute,
-                              icon: Icon(
-                                _playlist.muted
-                                    ? Icons.volume_off_outlined
-                                    : Icons.volume_up_outlined,
-                                color: RVPalette.cream,
-                              ),
-                            );
-                          },
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : _error != null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _error!,
-                                style: const TextStyle(
-                                  color: AppColors.bodyText,
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : _error != null
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _error!,
+                                  style: const TextStyle(
+                                    color: AppColors.bodyText,
+                                  ),
                                 ),
-                              ),
-                              TextButton(
-                                onPressed: _subscribeToStatus,
-                                child: const Text('重新載入'),
-                              ),
-                            ],
+                                TextButton(
+                                  onPressed: _subscribeToStatus,
+                                  child: const Text('重新載入'),
+                                ),
+                              ],
+                            ),
                           ),
+                        )
+                      : LayoutBuilder(
+                          builder: (context, bounds) {
+                            final panelHeight = _editing
+                                ? math.min(230.0, bounds.maxHeight * .38)
+                                : math.min(
+                                    _owner ? 126.0 : 88.0,
+                                    bounds.maxHeight * .28,
+                                  );
+                            return Column(
+                              children: [
+                                Expanded(
+                                  child: RVRoomScene(
+                                    components: _editing
+                                        ? _draft
+                                        : _status.components,
+                                    editing: _editing && !_saving,
+                                    owner: _owner,
+                                    viewerUid: _service.currentUid,
+                                    selectedId: _selected,
+                                    controller: _scroll,
+                                    onSelect: _saving ? (_) {} : _open,
+                                    onMove: _move,
+                                    onAdd: (info, x, y) => _add(
+                                      info,
+                                      preferredX: x,
+                                      preferredY: y,
+                                    ),
+                                    onRemove: (item) => _remove(item),
+                                    onInteract: _saving ? null : _open,
+                                    design: _status.design,
+                                    onDeselect: () =>
+                                        setState(() => _selected = null),
+                                  ),
+                                ),
+                                SizedBox(
+                                  height: panelHeight,
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 180),
+                                    child: _editing ? _editor() : _footer(),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
-                      )
-                    : LayoutBuilder(
-                        builder: (context, bounds) {
-                          final panelHeight = _editing
-                              ? math.min(230.0, bounds.maxHeight * .38)
-                              : math.min(
-                                  _owner ? 126.0 : 88.0,
-                                  bounds.maxHeight * .28,
-                                );
-                          return Column(
-                            children: [
-                              Expanded(
-                                child: RVRoomScene(
-                                  components: _editing
-                                      ? _draft
-                                      : _status.components,
-                                  editing: _editing && !_saving,
-                                  owner: _owner,
-                                  viewerUid: _service.currentUid,
-                                  selectedId: _selected,
-                                  controller: _scroll,
-                                  onSelect: _saving ? (_) {} : _open,
-                                  onMove: _move,
-                                  onAdd: (info, x, y) =>
-                                      _add(info, preferredX: x, preferredY: y),
-                                  onRemove: (item) => _remove(item),
-                                  onInteract: _saving ? null : _open,
-                                  design: _status.design,
-                                  onDeselect: () =>
-                                      setState(() => _selected = null),
-                                ),
-                              ),
-                              SizedBox(
-                                height: panelHeight,
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 180),
-                                  child: _editing ? _editor() : _footer(),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

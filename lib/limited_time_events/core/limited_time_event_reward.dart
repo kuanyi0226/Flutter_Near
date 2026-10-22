@@ -9,6 +9,17 @@ class LimitedTimeEventRewardSource {
   static const String regionalEventCompletion = 'regional_event_completion';
 }
 
+class LimitedTimeEventSocialAction {
+  const LimitedTimeEventSocialAction._();
+
+  static const String stationEnter = 'station_enter';
+  static const String chatMessage = 'chat_message';
+  static const String candyResponse = 'candy_response';
+  static const String coffeeLeave = 'coffee_leave';
+  static const String mirageNoteLeave = 'mirage_note_leave';
+  static const String regionalAnomaly = 'regional_anomaly';
+  static const String civilizationEcho = 'civilization_echo';
+}
 
 class LimitedTimeEventStationFacility {
   const LimitedTimeEventStationFacility._();

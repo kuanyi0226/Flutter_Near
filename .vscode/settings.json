@@ -2,6 +2,7 @@
   "dart.env": {
     "PATH": "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   },
+  "debug.toolBarLocation": "floating",
   "java.import.exclusions": [
     "**/android/**",
     "**/ios/build/**",

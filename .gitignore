@@ -56,6 +56,7 @@ android/keystore/
 ios/build/ 
 
 assets/img/raw/
+assets/img/collections/decorations/raw/
 assets/data/all_stations/
 test/
 

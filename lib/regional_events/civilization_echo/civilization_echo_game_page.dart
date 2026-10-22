@@ -517,6 +517,10 @@ class _CivilizationEchoGamePageState extends State<CivilizationEchoGamePage>
         );
         limitedTimeEventRewards = await LimitedTimeEventManager.instance
             .grantRegionalEventCompletionRewards(userId);
+        await LimitedTimeEventManager.instance.recordSocialAction(
+          action: LimitedTimeEventSocialAction.civilizationEcho,
+          userId: userId,
+        );
       }
 
       if (!mounted) return;

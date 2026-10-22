@@ -176,20 +176,6 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/materials/sunflower.png',
       description: '在房車花盆中照料成熟後採收的完全盛開向日葵，可用於日後製作插花與花束。',
     ),
-    '[material]red_candy': InventoryItemDef(
-      id: '[material]red_candy',
-      nameZh: '紅色糖果',
-      nameEn: 'Red Candy',
-      imagePath: 'assets/img/collections/materials/red_candy.png',
-      description: '萬聖狂歡期間每日簽到取得的糖果，可以送給其他旅人。',
-    ),
-    '[material]halloween_wisp': InventoryItemDef(
-      id: '[material]halloween_wisp',
-      nameZh: '萬聖鬼火',
-      nameEn: 'Halloween Wisp',
-      imagePath: 'assets/img/collections/materials/halloween_wisp.png',
-      description: '萬聖能量凝成的幽藍微光，可在萬聖狂歡活動商店兌換限定物品。',
-    ),
     '[decoration]lighthouse_model': InventoryItemDef(
       id: '[decoration]lighthouse_model',
       nameZh: '燈塔模型',
@@ -481,6 +467,20 @@ class InventoryDictionary {
       nameEn: 'Oak Barrel',
       imagePath: 'assets/img/collections/materials/oak_barrel.png',
       description: '保存狀況良好的舊世橡木桶。可於一年一度的初釀祭製作獨一無二風味的佳釀。\n獲取方式：限時活動素材。',
+    ),
+    '[material]red_candy': InventoryItemDef(
+      id: '[material]red_candy',
+      nameZh: '紅色糖果',
+      nameEn: 'Red Candy',
+      imagePath: 'assets/img/collections/materials/red_candy.png',
+      description: '限時活動「萬聖狂歡」期間每日簽到取得的糖果，可以送給其他旅人。',
+    ),
+    '[material]halloween_wisp': InventoryItemDef(
+      id: '[material]halloween_wisp',
+      nameZh: '萬聖鬼火',
+      nameEn: 'Halloween Wisp',
+      imagePath: 'assets/img/collections/materials/halloween_wisp.png',
+      description: '限時活動「萬聖狂歡」累積萬聖能量凝成的幽藍鬼火，可在萬聖狂歡活動商店兌換限定物品。',
     ),
   };
 

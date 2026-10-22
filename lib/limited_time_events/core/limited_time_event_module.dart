@@ -55,6 +55,14 @@ abstract class LimitedTimeEventModule {
     return const LimitedTimeEventStationVisitResult();
   }
 
+  bool supportsSocialAction(String action) => false;
+
+  Future<void> recordSocialAction({
+    required String action,
+    required String userId,
+    String? stationId,
+  }) async {}
+
   bool get exposesStationTool => false;
   String get stationToolLabel => limitedTimeEventConfig.nameZh;
   IconData get stationToolIcon => Icons.hourglass_bottom_rounded;

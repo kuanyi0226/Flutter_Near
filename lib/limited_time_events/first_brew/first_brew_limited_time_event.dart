@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../core/limited_time_event_config.dart';
+import '../core/limited_time_event_gate.dart';
+import '../core/limited_time_event_manager.dart';
 import '../core/limited_time_event_module.dart';
 import '../core/limited_time_event_reward.dart';
 import 'first_brew_config.dart';
@@ -15,26 +17,20 @@ class FirstBrewLimitedTimeEvent extends LimitedTimeEventModule {
   late final FirstBrewService service;
 
   static const List<_FirstBrewStationVisitRewardRule>
-      _stationVisitRewardRules = <_FirstBrewStationVisitRewardRule>[
-        _FirstBrewStationVisitRewardRule(
-          triggerId: 'september_wheat_station_visit',
-          inventoryKey: FirstBrewConfig.septemberWheatKey,
-          dropRate: 0.50,
-          timeWindow: LimitedTimeEventTimeWindow.hours(
-            startHour: 6,
-            endHour: 18,
-          ),
-        ),
-        _FirstBrewStationVisitRewardRule(
-          triggerId: 'twilight_spice_station_visit',
-          inventoryKey: FirstBrewConfig.twilightSpiceKey,
-          dropRate: 0.70,
-          timeWindow: LimitedTimeEventTimeWindow.hours(
-            startHour: 18,
-            endHour: 6,
-          ),
-        ),
-      ];
+  _stationVisitRewardRules = <_FirstBrewStationVisitRewardRule>[
+    _FirstBrewStationVisitRewardRule(
+      triggerId: 'september_wheat_station_visit',
+      inventoryKey: FirstBrewConfig.septemberWheatKey,
+      dropRate: 0.50,
+      timeWindow: LimitedTimeEventTimeWindow.hours(startHour: 6, endHour: 18),
+    ),
+    _FirstBrewStationVisitRewardRule(
+      triggerId: 'twilight_spice_station_visit',
+      inventoryKey: FirstBrewConfig.twilightSpiceKey,
+      dropRate: 0.70,
+      timeWindow: LimitedTimeEventTimeWindow.hours(startHour: 18, endHour: 6),
+    ),
+  ];
 
   static const int _firstBloomStationFacilityDailyLimit = 5;
 
@@ -119,7 +115,10 @@ class FirstBrewLimitedTimeEvent extends LimitedTimeEventModule {
   Future<List<LimitedTimeEventReward>> grantStationFacilityRewards({
     required LimitedTimeEventStationFacilityContext context,
   }) async {
-    if (!isActive) {
+    if (!LimitedTimeEventManager.instance.allows(
+      limitedTimeEventConfig.id,
+      LimitedTimeEventAccess.activeFeature,
+    )) {
       return const <LimitedTimeEventReward>[];
     }
 
@@ -154,7 +153,10 @@ class FirstBrewLimitedTimeEvent extends LimitedTimeEventModule {
   Future<LimitedTimeEventStationVisitResult> grantStationVisitRewards({
     required LimitedTimeEventStationVisitContext context,
   }) async {
-    if (!isActive) {
+    if (!LimitedTimeEventManager.instance.allows(
+      limitedTimeEventConfig.id,
+      LimitedTimeEventAccess.activeFeature,
+    )) {
       return const LimitedTimeEventStationVisitResult();
     }
 
@@ -199,9 +201,13 @@ class FirstBrewLimitedTimeEvent extends LimitedTimeEventModule {
   IconData get stationToolIcon => Icons.wine_bar_rounded;
 
   @override
-  Widget buildOverviewPage(BuildContext context) => FirstBrewPage(
-    limitedTimeEventConfig: limitedTimeEventConfig,
-    service: service,
+  Widget buildOverviewPage(BuildContext context) => LimitedTimeEventGate(
+    eventId: limitedTimeEventConfig.id,
+    access: LimitedTimeEventAccess.activeOrGraceUi,
+    child: FirstBrewPage(
+      limitedTimeEventConfig: limitedTimeEventConfig,
+      service: service,
+    ),
   );
 
   @override
@@ -211,14 +217,17 @@ class FirstBrewLimitedTimeEvent extends LimitedTimeEventModule {
     required String stationNameZh,
     required String stationNameEn,
   }) {
-    return BrewingCellarWidget(
-      service: service,
-      stationId: stationId,
-      stationNameZh: stationNameZh,
+    return LimitedTimeEventGate(
+      eventId: limitedTimeEventConfig.id,
+      access: LimitedTimeEventAccess.activeOrGraceUi,
+      child: BrewingCellarWidget(
+        service: service,
+        stationId: stationId,
+        stationNameZh: stationNameZh,
+      ),
     );
   }
 }
-
 
 class _FirstBrewStationVisitRewardRule {
   final String triggerId;

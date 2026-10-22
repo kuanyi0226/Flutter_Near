@@ -9,6 +9,7 @@ class ChatMessage {
   static const String weatherType = 'weather';
   static const String diaryShareType = 'diary_share';
   static const String rvInvitationType = 'rv_invitation';
+  static const String halloweenTrickOrTreatType = 'halloween_trick_or_treat';
   static const List<String> rvInvitationOptions = <String>[
     '來人呀！幫我的植物澆水',
     '來我的房車聽歌吧！',
@@ -28,6 +29,12 @@ class ChatMessage {
 
   /// 房車邀請的固定附言；null 代表「無」。
   final String? rvInvitationText;
+
+  /// 萬聖訊息中，各玩家對此訊息的回應。key 是 responder uid，value 是
+  /// `give` 或 `trick`。保留舊版單一回應欄位以相容活動更新前的訊息。
+  final Map<String, String> halloweenResponses;
+  final String? halloweenResponseType;
+  final String? halloweenResponderUid;
 
   /// Guardian blessing fields. Null for normal chat messages.
   final String? guardianId;
@@ -59,6 +66,9 @@ class ChatMessage {
     this.senderAvatar,
     this.senderBadge,
     this.rvInvitationText,
+    this.halloweenResponses = const <String, String>{},
+    this.halloweenResponseType,
+    this.halloweenResponderUid,
     this.guardianId,
     this.tokenItemId,
     this.blessingText,
@@ -82,6 +92,14 @@ class ChatMessage {
   bool get isDiaryShare => messageType == diaryShareType;
 
   bool get isRVInvitation => messageType == rvInvitationType;
+
+  bool get isHalloweenTrickOrTreat => messageType == halloweenTrickOrTreatType;
+
+  bool hasHalloweenResponseFor(String? uid) {
+    if (uid == null || uid.isEmpty) return false;
+    if (halloweenResponses.containsKey(uid)) return true;
+    return halloweenResponderUid == uid && halloweenResponseType != null;
+  }
 
   bool get isClaimed => claimedBy != null && claimedBy!.isNotEmpty;
 
@@ -130,6 +148,31 @@ class ChatMessage {
             rvInvitationOptions.contains(rawRVInvitationText)
         ? rawRVInvitationText
         : null;
+    final rawHalloweenResponse = json['halloweenResponse'];
+    final halloweenResponse = rawHalloweenResponse is Map
+        ? Map<String, dynamic>.from(rawHalloweenResponse)
+        : const <String, dynamic>{};
+    final rawHalloweenResponses = json['halloweenResponses'];
+    final halloweenResponses = <String, String>{};
+    if (rawHalloweenResponses is Map) {
+      rawHalloweenResponses.forEach((key, value) {
+        if (key is! String) return;
+        final rawType = value is Map ? value['type'] : value;
+        if (rawType == 'give' || rawType == 'trick') {
+          halloweenResponses[key] = rawType as String;
+        }
+      });
+    }
+    final legacyResponderUid = halloweenResponse['responderUid'];
+    final legacyResponseType = halloweenResponse['type'];
+    if (legacyResponderUid is String &&
+        legacyResponseType is String &&
+        (legacyResponseType == 'give' || legacyResponseType == 'trick')) {
+      halloweenResponses.putIfAbsent(
+        legacyResponderUid,
+        () => legacyResponseType,
+      );
+    }
 
     return ChatMessage(
       messageId: messageId,
@@ -143,6 +186,9 @@ class ChatMessage {
       senderAvatar: json['senderAvatar'] as String?,
       senderBadge: json['senderBadge'] as String?,
       rvInvitationText: rvInvitationText,
+      halloweenResponses: Map<String, String>.unmodifiable(halloweenResponses),
+      halloweenResponseType: halloweenResponse['type'] as String?,
+      halloweenResponderUid: halloweenResponse['responderUid'] as String?,
       guardianId: json['guardianId'] as String?,
       tokenItemId: json['tokenItemId'] as String?,
       blessingText: json['blessingText'] as String?,

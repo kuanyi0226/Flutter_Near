@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../materials/app_colors.dart';
 import '../core/limited_time_event_config.dart';
+import '../core/limited_time_event_manager.dart';
 import 'first_brew_config.dart';
 import 'first_brew_service.dart';
 
@@ -17,7 +18,9 @@ class FirstBrewPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final phase = limitedTimeEventConfig.phaseAt(DateTime.now());
+    final phase =
+        LimitedTimeEventManager.instance.phaseOf(limitedTimeEventConfig.id) ??
+        LimitedTimeEventPhase.archived;
     final config = service.firstBrewConfig;
 
     return Scaffold(

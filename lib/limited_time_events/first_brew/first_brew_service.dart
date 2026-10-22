@@ -10,6 +10,7 @@ import '../../services/notification_service.dart';
 import '../../services/station_service.dart';
 import '../../services/transaction_service.dart';
 import '../core/limited_time_event_config.dart';
+import '../core/limited_time_event_manager.dart';
 import '../core/limited_time_event_reward.dart';
 import 'first_brew_config.dart';
 import 'first_brew_models.dart';
@@ -20,13 +21,13 @@ class FirstBrewService {
     required this.firstBrewConfig,
     FirebaseFirestore? firestore,
     LocalDatabaseService? localDatabase,
-  }) : _firestore = firestore ?? FirebaseFirestore.instance,
-       _localDatabase = localDatabase ?? LocalDatabaseService.instance;
+  }) : _providedFirestore = firestore,
+       _providedLocalDatabase = localDatabase;
 
   final LimitedTimeEventConfig limitedTimeEventConfig;
   final FirstBrewConfig firstBrewConfig;
-  final FirebaseFirestore _firestore;
-  final LocalDatabaseService _localDatabase;
+  final FirebaseFirestore? _providedFirestore;
+  final LocalDatabaseService? _providedLocalDatabase;
   final Map<String, Map<String, dynamic>> _inventoryCache =
       <String, Map<String, dynamic>>{};
   final Map<String, FirstBrewCellarState> _cellarCache =
@@ -35,16 +36,24 @@ class FirstBrewService {
   static const String _stationCollection = 'limited_time_event';
   static const Duration _cellarCacheTtl = Duration(seconds: 5);
 
-  LimitedTimeEventPhase phaseAt([DateTime? now]) =>
-      limitedTimeEventConfig.phaseAt(now ?? DateTime.now());
+  FirebaseFirestore get _firestore =>
+      _providedFirestore ?? FirebaseFirestore.instance;
 
-  bool get isActive =>
-      limitedTimeEventConfig.enabled &&
-      phaseAt() == LimitedTimeEventPhase.active;
+  LocalDatabaseService get _localDatabase =>
+      _providedLocalDatabase ?? LocalDatabaseService.instance;
+
+  bool get isActive => LimitedTimeEventManager.instance.allows(
+    limitedTimeEventConfig.id,
+    LimitedTimeEventAccess.activeFeature,
+  );
 
   bool get isGracePeriod =>
-      limitedTimeEventConfig.enabled &&
-      phaseAt() == LimitedTimeEventPhase.grace;
+      LimitedTimeEventManager.instance.isGrace(limitedTimeEventConfig.id);
+
+  bool get isAvailable => LimitedTimeEventManager.instance.allows(
+    limitedTimeEventConfig.id,
+    LimitedTimeEventAccess.activeOrGraceData,
+  );
 
   bool get canStartBrewing => isActive;
 
@@ -166,6 +175,7 @@ class FirstBrewService {
     String userId, {
     bool forceRefresh = false,
   }) async {
+    if (!isAvailable) return <String, dynamic>{};
     final cached = _inventoryCache[userId];
     if (!forceRefresh && cached != null) {
       return Map<String, dynamic>.from(cached);
@@ -274,6 +284,7 @@ class FirstBrewService {
     bool forceRefresh = false,
   }) async {
     final now = DateTime.now();
+    if (!isAvailable) return _emptyCellarState(now);
     final cached = _cellarCache[stationId];
     final cacheAge = cached == null ? null : now.difference(cached.loadedAt);
     if (!forceRefresh &&
@@ -311,6 +322,11 @@ class FirstBrewService {
   /// the stream does not write on every clock tick, so opening the cellar adds
   /// only one document listener and only receives actual station changes.
   Stream<FirstBrewCellarState> watchBrewingSlots({required String stationId}) {
+    if (!isAvailable) {
+      return Stream<FirstBrewCellarState>.value(
+        _emptyCellarState(DateTime.now()),
+      );
+    }
     final ref = _stationLimitedTimeEventRef(stationId);
     return ref.snapshots().map((snapshot) {
       final now = DateTime.now();
@@ -323,6 +339,7 @@ class FirstBrewService {
   }
 
   Future<void> cleanExpiredSlots({required String stationId}) async {
+    if (!isAvailable) return;
     final now = DateTime.now();
     final ref = _stationLimitedTimeEventRef(stationId);
     await _firestore.runTransaction((transaction) async {
@@ -481,6 +498,16 @@ class FirstBrewService {
     );
     return FirstBrewCellarState(slots: result, loadedAt: loadedAt);
   }
+
+  FirstBrewCellarState _emptyCellarState(DateTime loadedAt) =>
+      FirstBrewCellarState(
+        slots: List<FirstBrewSlot>.generate(
+          firstBrewConfig.cellarSlotCount,
+          FirstBrewSlot.empty,
+          growable: false,
+        ),
+        loadedAt: loadedAt,
+      );
 
   DocumentReference<Map<String, dynamic>> _stationLimitedTimeEventRef(
     String stationId,

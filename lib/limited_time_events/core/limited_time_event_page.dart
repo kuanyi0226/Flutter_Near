@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../materials/app_colors.dart';
 import 'limited_time_event_config.dart';
+import 'limited_time_event_gate.dart';
 import 'limited_time_event_manager.dart';
 import 'limited_time_event_module.dart';
 
@@ -18,7 +19,6 @@ class LimitedTimeEventPage extends StatelessWidget {
       ...manager.graceLimitedTimeEvents,
     ];
     final upcoming = manager.upcomingLimitedTimeEvents;
-    final archived = manager.archivedLimitedTimeEvents;
 
     return Scaffold(
       backgroundColor: AppColors.backgroundDark,
@@ -43,9 +43,7 @@ class LimitedTimeEventPage extends StatelessWidget {
             _LimitedTimeEventSection(title: '進行中', modules: active),
           if (upcoming.isNotEmpty)
             _LimitedTimeEventSection(title: '即將開始', modules: upcoming),
-          if (archived.isNotEmpty)
-            _LimitedTimeEventSection(title: '過往活動', modules: archived),
-          if (active.isEmpty && upcoming.isEmpty && archived.isEmpty)
+          if (active.isEmpty && upcoming.isEmpty)
             const _EmptyLimitedTimeEventState(),
         ],
       ),
@@ -78,7 +76,11 @@ class _LimitedTimeEventSection extends StatelessWidget {
           ...modules.map(
             (module) => Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: _LimitedTimeEventCard(module: module),
+              child: LimitedTimeEventGate(
+                eventId: module.limitedTimeEventConfig.id,
+                access: LimitedTimeEventAccess.catalogUi,
+                child: _LimitedTimeEventCard(module: module),
+              ),
             ),
           ),
         ],
@@ -109,20 +111,27 @@ class _LimitedTimeEventCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final config = module.limitedTimeEventConfig;
-    final phase = module.phaseAt();
+    final phase =
+        LimitedTimeEventManager.instance.phaseOf(config.id) ??
+        LimitedTimeEventPhase.archived;
+    final canOpen =
+        phase == LimitedTimeEventPhase.active ||
+        phase == LimitedTimeEventPhase.grace;
 
     return Material(
       color: AppColors.cardBackground,
       borderRadius: BorderRadius.circular(20),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => module.buildOverviewPage(context),
-            ),
-          );
-        },
+        onTap: canOpen
+            ? () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => module.buildOverviewPage(context),
+                  ),
+                );
+              }
+            : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -228,7 +237,10 @@ class _PhaseChip extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: const TextStyle(color: AppColors.bodyText, fontSize: 11),
+        style: const TextStyle(
+          color: Color.fromARGB(255, 247, 255, 158),
+          fontSize: 11,
+        ),
       ),
     );
   }

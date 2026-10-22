@@ -327,6 +327,10 @@ class _RegionalEventGamePageState extends State<RegionalEventGamePage>
         );
         limitedTimeEventRewards = await LimitedTimeEventManager.instance
             .grantRegionalEventCompletionRewards(userId);
+        await LimitedTimeEventManager.instance.recordSocialAction(
+          action: LimitedTimeEventSocialAction.regionalAnomaly,
+          userId: userId,
+        );
       }
 
       if (!mounted) return;

@@ -34,6 +34,45 @@ let officialMarketCache: {
 let officialMarketRequest: Promise<Map<string, OfficialMarketItem>> | null =
   null;
 
+type HalloweenShopItem = {
+  itemId: string;
+  price: number;
+  purchaseOnce: boolean;
+};
+type HalloweenRuntimeConfig = {
+  startAt: Date;
+  endAt: Date;
+  graceEndAt: Date;
+  dailyCandy: number;
+  badgeCandyRequired: number;
+  fireEnergyStep: number;
+  shopItems: Map<string, HalloweenShopItem>;
+};
+
+const halloweenEventId = "2026_halloween";
+const halloweenRedCandyId = "[material]red_candy";
+const halloweenWispId = "[material]halloween_wisp";
+const halloweenBadgeId = "2026_halloween";
+const halloweenConfigCacheMs = 15 * 60 * 1000;
+let halloweenConfigCache: {
+  expiresAt: number;
+  config: HalloweenRuntimeConfig;
+} | null = null;
+let halloweenConfigRequest: Promise<HalloweenRuntimeConfig> | null = null;
+
+type FirstBrewRuntimeConfig = {
+  eventId: string;
+  startAt: Date;
+  endAt: Date;
+  graceEndAt: Date;
+  claimWindowHours: number;
+};
+const firstBrewConfigCacheMs = 15 * 60 * 1000;
+const firstBrewConfigCache = new Map<string, {
+  expiresAt: number;
+  config: FirstBrewRuntimeConfig;
+}>();
+
 const protectedInventoryItemPattern =
   /^\[(material|item|decoration|avatar_memory|collectable)\][A-Za-z0-9_-]{1,180}$/;
 
@@ -185,6 +224,298 @@ async function loadOfficialMarket(): Promise<Map<string, OfficialMarketItem>> {
   } finally {
     if (officialMarketRequest === request) officialMarketRequest = null;
   }
+}
+
+function parseHalloweenConfig(raw: string): HalloweenRuntimeConfig {
+  const root = asObject(JSON.parse(raw));
+  const events = Array.isArray(root.events) ? root.events : [];
+  const event = events.map(asObject).find((item) => item.id === halloweenEventId);
+  if (!event || event.type !== "halloween" || event.enabled !== true) {
+    throw new HttpsError("failed-precondition", "萬聖狂歡目前未開放。");
+  }
+  const startAt = new Date(requireString(event.startAt, "startAt", 80));
+  const endAt = new Date(requireString(event.endAt, "endAt", 80));
+  const graceEndAt = new Date(requireString(
+    event.graceEndAt ?? event.endAt,
+    "graceEndAt",
+    80,
+  ));
+  if (
+    !Number.isFinite(startAt.getTime()) ||
+    !Number.isFinite(endAt.getTime()) ||
+    !Number.isFinite(graceEndAt.getTime()) ||
+    graceEndAt < endAt
+  ) {
+    throw new Error("Halloween date config is invalid");
+  }
+  const config = asObject(event.config);
+  const rawShopItems = Array.isArray(config.shopItems) ? config.shopItems : [];
+  const shopItems = new Map<string, HalloweenShopItem>();
+  for (const rawItem of rawShopItems) {
+    const item = asObject(rawItem);
+    const itemId = requireInventoryId(item.itemId);
+    if (![
+      "[item]guardian_summon_hecate",
+      "[decoration]lighthouse_model",
+      "[decoration]jack_o_lantern",
+    ].includes(itemId)) {
+      throw new Error("Halloween shop item is not allowed");
+    }
+    if (shopItems.has(itemId)) throw new Error("Halloween shop item duplicated");
+    shopItems.set(itemId, {
+      itemId,
+      price: requireInt(item.price, "price", 1, 10000),
+      purchaseOnce: item.purchaseOnce === true,
+    });
+  }
+  return {
+    startAt,
+    endAt,
+    graceEndAt,
+    dailyCandy: requireInt(config.dailyCandy ?? 5, "dailyCandy", 1, 100),
+    badgeCandyRequired: requireInt(
+      config.badgeCandyRequired ?? 15,
+      "badgeCandyRequired",
+      1,
+      100000,
+    ),
+    fireEnergyStep: requireInt(
+      config.fireEnergyStep ?? 20,
+      "fireEnergyStep",
+      1,
+      10000,
+    ),
+    shopItems,
+  };
+}
+
+async function loadHalloweenConfig(): Promise<HalloweenRuntimeConfig> {
+  const now = Date.now();
+  if (halloweenConfigCache && halloweenConfigCache.expiresAt > now) {
+    return halloweenConfigCache.config;
+  }
+  if (halloweenConfigRequest) return halloweenConfigRequest;
+  const request = (async () => {
+    const template = await admin.remoteConfig().getTemplate();
+    const parameter = template.parameterGroups?.init_data?.parameters
+      .limited_time_events ?? template.parameters.limited_time_events;
+    const raw = remoteConfigDefaultString(parameter);
+    if (!raw) throw new Error("Remote Config limited_time_events is empty");
+    const config = parseHalloweenConfig(raw);
+    halloweenConfigCache = {
+      expiresAt: Date.now() + halloweenConfigCacheMs,
+      config,
+    };
+    return config;
+  })();
+  halloweenConfigRequest = request;
+  try {
+    return await request;
+  } finally {
+    if (halloweenConfigRequest === request) halloweenConfigRequest = null;
+  }
+}
+
+function requireHalloweenActive(config: HalloweenRuntimeConfig, now: Date): void {
+  if (now < config.startAt || now > config.endAt) {
+    throw new HttpsError("failed-precondition", "萬聖狂歡目前未開放。");
+  }
+}
+
+function requireHalloweenAvailable(
+  config: HalloweenRuntimeConfig,
+  now: Date,
+): void {
+  if (now < config.startAt || now > config.graceEndAt) {
+    throw new HttpsError("failed-precondition", "萬聖狂歡已結束。");
+  }
+}
+
+async function loadFirstBrewRuntimeConfig(
+  eventId: string,
+): Promise<FirstBrewRuntimeConfig> {
+  const cached = firstBrewConfigCache.get(eventId);
+  if (cached && cached.expiresAt > Date.now()) return cached.config;
+
+  const template = await admin.remoteConfig().getTemplate();
+  const parameter = template.parameterGroups?.init_data?.parameters
+    .limited_time_events ?? template.parameters.limited_time_events;
+  const raw = remoteConfigDefaultString(parameter);
+  if (!raw) throw new Error("Remote Config limited_time_events is empty");
+  const root = asObject(JSON.parse(raw));
+  const events = Array.isArray(root.events) ? root.events : [];
+  const event = events.map(asObject).find((item) => item.id === eventId);
+  if (!event || event.type !== "first_brew" || event.enabled !== true) {
+    throw new HttpsError("failed-precondition", "初釀祭目前未開放。");
+  }
+  const startAt = new Date(requireString(event.startAt, "startAt", 80));
+  const endAt = new Date(requireString(event.endAt, "endAt", 80));
+  const graceEndAt = new Date(requireString(
+    event.graceEndAt ?? event.endAt,
+    "graceEndAt",
+    80,
+  ));
+  if (
+    !Number.isFinite(startAt.getTime()) ||
+    !Number.isFinite(endAt.getTime()) ||
+    !Number.isFinite(graceEndAt.getTime()) ||
+    graceEndAt < endAt
+  ) {
+    throw new Error("First Brew date config is invalid");
+  }
+  const config = asObject(event.config);
+  const result: FirstBrewRuntimeConfig = {
+    eventId,
+    startAt,
+    endAt,
+    graceEndAt,
+    claimWindowHours: requireInt(
+      config.claimWindowHours ?? 24,
+      "claimWindowHours",
+      1,
+      168,
+    ),
+  };
+  firstBrewConfigCache.set(eventId, {
+    expiresAt: Date.now() + firstBrewConfigCacheMs,
+    config: result,
+  });
+  return result;
+}
+
+function requireFirstBrewActive(
+  config: FirstBrewRuntimeConfig,
+  now: Date,
+): void {
+  if (now < config.startAt || now > config.endAt) {
+    throw new HttpsError("failed-precondition", "初釀祭目前未開放。");
+  }
+}
+
+function requireFirstBrewAvailable(
+  config: FirstBrewRuntimeConfig,
+  now: Date,
+): void {
+  if (now < config.startAt || now > config.graceEndAt) {
+    throw new HttpsError("failed-precondition", "初釀祭收取期間已結束。");
+  }
+}
+
+function halloweenPlayerRef(uid: string): admin.firestore.DocumentReference {
+  return db.collection("limited_time_events").doc(halloweenEventId)
+    .collection("players").doc(uid);
+}
+
+function halloweenPlayerData(value: unknown): Data {
+  const source = asObject(value);
+  return {
+    blueCandyReceived: Math.max(0, safeInt(source.blueCandyReceived)),
+    halloweenEnergy: Math.max(0, safeInt(source.halloweenEnergy)),
+    claimedFireLevels: Math.max(0, safeInt(source.claimedFireLevels)),
+    pumpkinBadgeClaimed: source.pumpkinBadgeClaimed === true,
+    purchasedOnceItems: Array.isArray(source.purchasedOnceItems) ?
+      source.purchasedOnceItems.filter((item): item is string =>
+        typeof item === "string") : [],
+    dailyActions: asObject(source.dailyActions),
+  };
+}
+
+function halloweenActionPoints(action: string): number {
+  const points: Record<string, number> = {
+    daily_check_in: 5,
+    station_enter: 3,
+    chat_message: 3,
+    candy_response: 10,
+    coffee_leave: 5,
+    mirage_note_leave: 10,
+    regional_anomaly: 5,
+    civilization_echo: 5,
+  };
+  const value = points[action];
+  if (value === undefined) {
+    throw new HttpsError("invalid-argument", "萬聖能量行為不合法。");
+  }
+  return value;
+}
+
+function halloweenActionToken(action: string, stationId: string | null): string {
+  const stationScoped = new Set(["chat_message", "coffee_leave", "mirage_note_leave"]);
+  if (stationScoped.has(action)) {
+    if (!stationId) throw new HttpsError("invalid-argument", "缺少站點資料。");
+    return `${action}:${stationId}`;
+  }
+  return action;
+}
+
+function applyHalloweenEnergy(
+  rawPlayer: unknown,
+  action: string,
+  stationId: string | null,
+  now: Date,
+): {player: Data; addedEnergy: number; alreadyRecorded: boolean} {
+  const player = halloweenPlayerData(rawPlayer);
+  const dayKey = taipeiDateKey(now);
+  const token = halloweenActionToken(action, stationId);
+  const dailyActions = asObject(player.dailyActions);
+  const actions = Array.isArray(dailyActions[dayKey]) ?
+    (dailyActions[dayKey] as unknown[]).filter(
+      (item): item is string => typeof item === "string",
+    ) : [];
+  if (actions.includes(token)) {
+    return {player, addedEnergy: 0, alreadyRecorded: true};
+  }
+  const addedEnergy = halloweenActionPoints(action);
+  return {
+    player: {
+      ...player,
+      halloweenEnergy: safeInt(player.halloweenEnergy) + addedEnergy,
+      dailyActions: {[dayKey]: [...actions, token]},
+    },
+    addedEnergy,
+    alreadyRecorded: false,
+  };
+}
+
+function writeHalloweenPlayer(
+  transaction: admin.firestore.Transaction,
+  ref: admin.firestore.DocumentReference,
+  exists: boolean,
+  player: Data,
+): void {
+  const value = {
+    ...player,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+  if (exists) transaction.update(ref, value);
+  else transaction.set(ref, value);
+}
+
+function halloweenStatusPayload(player: Data, inventory: Inventory): Data {
+  return {
+    blueCandyReceived: Math.max(0, safeInt(player.blueCandyReceived)),
+    halloweenEnergy: Math.max(0, safeInt(player.halloweenEnergy)),
+    claimedFireLevels: Math.max(0, safeInt(player.claimedFireLevels)),
+    pumpkinBadgeClaimed: player.pumpkinBadgeClaimed === true,
+    purchasedOnceItems: Array.isArray(player.purchasedOnceItems) ?
+      player.purchasedOnceItems : [],
+    redCandy: countInInventory(inventory, halloweenRedCandyId),
+    halloweenWisps: countInInventory(inventory, halloweenWispId),
+  };
+}
+
+function halloweenResponseMap(value: unknown): Data {
+  const source = asObject(value);
+  const result: Data = {};
+  for (const [uid, rawResponse] of Object.entries(source)) {
+    const response = asObject(rawResponse);
+    if (
+      uid.length > 0 &&
+      (response.type === "give" || response.type === "trick")
+    ) {
+      result[uid] = response;
+    }
+  }
+  return result;
 }
 
 function countInInventory(inventory: Inventory, itemId: string): number {
@@ -1852,6 +2183,9 @@ const firstBrewMaterialIds = new Set([
 ]);
 
 async function grantFirstBrewMaterial(uid: string, data: Data): Promise<Data> {
+  const eventId = requireId(data.eventId, "eventId", 120);
+  const runtimeConfig = await loadFirstBrewRuntimeConfig(eventId);
+  requireFirstBrewActive(runtimeConfig, new Date());
   const itemId = requireInventoryId(data.itemId);
   if (!firstBrewMaterialIds.has(itemId)) {
     throw new HttpsError("invalid-argument", "初釀祭素材不合法。");
@@ -1956,6 +2290,9 @@ function firstBrewColorHex(attribute: string, intensity: number): string {
 
 async function startFirstBrew(uid: string, data: Data): Promise<Data> {
   const eventId = requireId(data.eventId, "eventId", 120);
+  const runtimeConfig = await loadFirstBrewRuntimeConfig(eventId);
+  const requestStartedAt = new Date();
+  requireFirstBrewActive(runtimeConfig, requestStartedAt);
   const stationId = requireId(data.stationId, "stationId", 120);
   const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 19);
   const brewHours = requireInt(data.brewHours, "brewHours", 1, 168);
@@ -1966,6 +2303,19 @@ async function startFirstBrew(uid: string, data: Data): Promise<Data> {
     1,
     168,
   );
+  if (claimWindowHours !== runtimeConfig.claimWindowHours) {
+    throw new HttpsError("invalid-argument", "初釀祭收取期限設定不合法。");
+  }
+  const claimDeadline = new Date(
+    requestStartedAt.getTime() +
+      (brewHours + runtimeConfig.claimWindowHours) * 60 * 60 * 1000,
+  );
+  if (claimDeadline > runtimeConfig.graceEndAt) {
+    throw new HttpsError(
+      "failed-precondition",
+      "距離初釀祭收取期限不足，請選擇較短的釀造時間。",
+    );
+  }
   const maxIngredients = requireInt(
     data.maxIngredientUnits,
     "maxIngredientUnits",
@@ -2086,6 +2436,8 @@ async function startFirstBrew(uid: string, data: Data): Promise<Data> {
 
 async function claimFirstBrew(uid: string, data: Data): Promise<Data> {
   const eventId = requireId(data.eventId, "eventId", 120);
+  const runtimeConfig = await loadFirstBrewRuntimeConfig(eventId);
+  requireFirstBrewAvailable(runtimeConfig, new Date());
   const stationId = requireId(data.stationId, "stationId", 120);
   const stationName = requireString(data.stationName, "stationName", 120);
   const slotIndex = requireInt(data.slotIndex, "slotIndex", 0, 19);
@@ -3153,6 +3505,327 @@ async function rvMessageBoardPost(uid: string, data: Data): Promise<Data> {
   });
 }
 
+async function halloweenStatus(uid: string): Promise<Data> {
+  const config = await loadHalloweenConfig();
+  requireHalloweenAvailable(config, new Date());
+  const [userSnapshot, playerSnapshot] = await Promise.all([
+    userRef(uid).get(),
+    halloweenPlayerRef(uid).get(),
+  ]);
+  const inventory = asInventory(userData(userSnapshot).inventory);
+  return halloweenStatusPayload(
+    halloweenPlayerData(playerSnapshot.data()),
+    inventory,
+  );
+}
+
+async function halloweenRecordAction(uid: string, data: Data): Promise<Data> {
+  const config = await loadHalloweenConfig();
+  const now = new Date();
+  requireHalloweenActive(config, now);
+  const action = requireId(data.action, "action", 80);
+  const stationId = data.stationId === undefined ? null :
+    requireId(data.stationId, "stationId", 120);
+  const playerRef = halloweenPlayerRef(uid);
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const [userSnapshot, playerSnapshot] = await transaction.getAll(ref, playerRef);
+    const current = userData(userSnapshot);
+    const inventory = asInventory(current.inventory);
+    const result = applyHalloweenEnergy(
+      playerSnapshot.data(),
+      action,
+      stationId,
+      now,
+    );
+    let grantedCandy = 0;
+    if (!result.alreadyRecorded && action === "daily_check_in") {
+      grantedCandy = config.dailyCandy;
+      incrementInventory(inventory, halloweenRedCandyId, grantedCandy);
+      writeUserEconomy(transaction, ref, {inventory});
+    }
+    if (!result.alreadyRecorded) {
+      writeHalloweenPlayer(
+        transaction,
+        playerRef,
+        playerSnapshot.exists,
+        result.player,
+      );
+    }
+    return {
+      ...halloweenStatusPayload(result.player, inventory),
+      addedEnergy: result.addedEnergy,
+      alreadyRecorded: result.alreadyRecorded,
+      grantedCandy,
+    };
+  });
+}
+
+async function halloweenClaimFires(uid: string): Promise<Data> {
+  const config = await loadHalloweenConfig();
+  const now = new Date();
+  requireHalloweenAvailable(config, now);
+  const playerRef = halloweenPlayerRef(uid);
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const [userSnapshot, playerSnapshot] = await transaction.getAll(ref, playerRef);
+    const current = userData(userSnapshot);
+    const inventory = asInventory(current.inventory);
+    const player = halloweenPlayerData(playerSnapshot.data());
+    const earnedLevels = Math.floor(
+      safeInt(player.halloweenEnergy) / config.fireEnergyStep,
+    );
+    const claimedLevels = safeInt(player.claimedFireLevels);
+    const claimable = Math.max(0, earnedLevels - claimedLevels);
+    if (claimable <= 0) {
+      throw new HttpsError("failed-precondition", "目前沒有可領取的萬聖鬼火。");
+    }
+    incrementInventory(inventory, halloweenWispId, claimable);
+    const nextPlayer = {...player, claimedFireLevels: earnedLevels};
+    writeUserEconomy(transaction, ref, {inventory});
+    writeHalloweenPlayer(transaction, playerRef, playerSnapshot.exists, nextPlayer);
+    return halloweenStatusPayload(nextPlayer, inventory);
+  });
+}
+
+async function halloweenClaimBadge(uid: string): Promise<Data> {
+  const config = await loadHalloweenConfig();
+  const now = new Date();
+  requireHalloweenAvailable(config, now);
+  const playerRef = halloweenPlayerRef(uid);
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const [userSnapshot, playerSnapshot] = await transaction.getAll(ref, playerRef);
+    const current = userData(userSnapshot);
+    const inventory = asInventory(current.inventory);
+    const player = halloweenPlayerData(playerSnapshot.data());
+    if (player.pumpkinBadgeClaimed === true) {
+      throw new HttpsError("already-exists", "南瓜徽章已經領取過了。");
+    }
+    if (safeInt(player.blueCandyReceived) < config.badgeCandyRequired) {
+      throw new HttpsError("failed-precondition", "收到的糖果數量尚未達成。");
+    }
+    const badges = Array.isArray(current.badges) ?
+      current.badges.filter((item): item is string => typeof item === "string") : [];
+    const badgeValue = `${halloweenBadgeId}_${taipeiDateKey(now)}`;
+    if (!badges.some((value) =>
+      value.replace(/^\[selected\]/, "").startsWith(`${halloweenBadgeId}_`)
+    )) {
+      transaction.update(ref, {badges: [...badges, badgeValue]});
+    }
+    const nextPlayer = {...player, pumpkinBadgeClaimed: true};
+    writeHalloweenPlayer(transaction, playerRef, playerSnapshot.exists, nextPlayer);
+    return halloweenStatusPayload(nextPlayer, inventory);
+  });
+}
+
+async function halloweenBuyItem(uid: string, data: Data): Promise<Data> {
+  const config = await loadHalloweenConfig();
+  const now = new Date();
+  requireHalloweenAvailable(config, now);
+  const itemId = requireInventoryId(data.itemId);
+  const shopItem = config.shopItems.get(itemId);
+  if (!shopItem) throw new HttpsError("invalid-argument", "活動商店沒有這項物品。");
+  const playerRef = halloweenPlayerRef(uid);
+  const ref = userRef(uid);
+  return db.runTransaction(async (transaction) => {
+    const [userSnapshot, playerSnapshot] = await transaction.getAll(ref, playerRef);
+    const current = userData(userSnapshot);
+    const inventory = asInventory(current.inventory);
+    const player = halloweenPlayerData(playerSnapshot.data());
+    const purchased = Array.isArray(player.purchasedOnceItems) ?
+      player.purchasedOnceItems.filter((value): value is string =>
+        typeof value === "string") : [];
+    if (shopItem.purchaseOnce && purchased.includes(itemId)) {
+      throw new HttpsError("already-exists", "這項限定物品已經兌換過了。");
+    }
+    decrementInventory(inventory, halloweenWispId, shopItem.price, "萬聖鬼火不足。");
+    incrementInventory(inventory, itemId, 1);
+    const nextPlayer = {
+      ...player,
+      purchasedOnceItems: shopItem.purchaseOnce ? [...purchased, itemId] : purchased,
+    };
+    writeUserEconomy(transaction, ref, {inventory});
+    writeHalloweenPlayer(transaction, playerRef, playerSnapshot.exists, nextPlayer);
+    return halloweenStatusPayload(nextPlayer, inventory);
+  });
+}
+
+async function halloweenCreateMessage(uid: string, data: Data): Promise<Data> {
+  const config = await loadHalloweenConfig();
+  const now = new Date();
+  requireHalloweenActive(config, now);
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const ref = userRef(uid);
+  const playerRef = halloweenPlayerRef(uid);
+  const messageRef = db.collection("stations").doc(stationId)
+    .collection("messages")
+    .doc(`${Date.now()}_${randomUUID().replace(/-/g, "").substring(0, 8)}`);
+  return db.runTransaction(async (transaction) => {
+    const [snapshot, playerSnapshot] = await transaction.getAll(ref, playerRef);
+    const current = userData(snapshot);
+    const player = halloweenPlayerData(playerSnapshot.data());
+    const dayKey = taipeiDateKey(now);
+    const dailyActions = asObject(player.dailyActions);
+    const actions = Array.isArray(dailyActions[dayKey])
+      ? (dailyActions[dayKey] as unknown[]).filter(
+        (item): item is string => typeof item === "string",
+      )
+      : [];
+    const messageToken = "halloween_trick_or_treat_message";
+    if (actions.includes(messageToken)) {
+      throw new HttpsError("already-exists", "今天已經發送過不給糖就搗蛋了。");
+    }
+    const energy = applyHalloweenEnergy(player, "chat_message", stationId, now);
+    const energyActions = asObject(energy.player.dailyActions);
+    const nextActions = Array.isArray(energyActions[dayKey])
+      ? (energyActions[dayKey] as unknown[]).filter(
+        (item): item is string => typeof item === "string",
+      )
+      : [];
+    const nextPlayer = {
+      ...energy.player,
+      dailyActions: {
+        [dayKey]: [...nextActions, messageToken],
+      },
+    };
+    writeHalloweenPlayer(
+      transaction,
+      playerRef,
+      playerSnapshot.exists,
+      nextPlayer,
+    );
+    transaction.set(messageRef, {
+      messageId: messageRef.id,
+      messageType: "halloween_trick_or_treat",
+      text: "不給糖就搗蛋",
+      senderId: uid,
+      senderName: typeof current.userName === "string" ? current.userName : "過客",
+      senderImgUrl: optionalString(current.imgUrl, 2000),
+      sentTime: admin.firestore.FieldValue.serverTimestamp(),
+      halloweenResponses: {},
+    });
+    return {messageId: messageRef.id, addedEnergy: energy.addedEnergy};
+  });
+}
+
+async function halloweenRespond(uid: string, data: Data): Promise<Data> {
+  const config = await loadHalloweenConfig();
+  const now = new Date();
+  requireHalloweenActive(config, now);
+  const stationId = requireId(data.stationId, "stationId", 120);
+  const messageId = requireString(data.messageId, "messageId", 180);
+  const response = requireId(data.response, "response", 20);
+  if (response !== "give" && response !== "trick") {
+    throw new HttpsError("invalid-argument", "回應不合法。");
+  }
+  const stationRef = db.collection("stations").doc(stationId);
+  const messageRef = stationRef.collection("messages").doc(messageId);
+  const responderRef = userRef(uid);
+  const responderPlayerRef = halloweenPlayerRef(uid);
+  const statusRef = stationRef.collection("station_status").doc("status");
+  return db.runTransaction(async (transaction) => {
+    const messageSnapshot = await transaction.get(messageRef);
+    const message = messageSnapshot.data();
+    if (!message || message.messageType !== "halloween_trick_or_treat") {
+      throw new HttpsError("not-found", "找不到這則不給糖就搗蛋訊息。");
+    }
+    const authorUid = requireId(message.senderId, "senderId", 128);
+    if (authorUid === uid) {
+      throw new HttpsError("permission-denied", "不能回應自己發出的訊息。");
+    }
+    const responses = halloweenResponseMap(message.halloweenResponses);
+    const legacyResponse = asObject(message.halloweenResponse);
+    const legacyResponderUid = legacyResponse.responderUid;
+    const legacyResponseType = legacyResponse.type;
+    if (
+      typeof legacyResponderUid === "string" &&
+      (legacyResponseType === "give" || legacyResponseType === "trick") &&
+      responses[legacyResponderUid] === undefined
+    ) {
+      responses[legacyResponderUid] = legacyResponse;
+    }
+    if (responses[uid] !== undefined) {
+      throw new HttpsError("already-exists", "你已經回應過這則訊息了。");
+    }
+    const authorPlayerRef = halloweenPlayerRef(authorUid);
+    const [responderSnapshot, responderPlayerSnapshot, authorPlayerSnapshot,
+      statusSnapshot] = await transaction.getAll(
+      responderRef,
+      responderPlayerRef,
+      authorPlayerRef,
+      statusRef,
+    );
+    const responder = userData(responderSnapshot);
+    const inventory = asInventory(responder.inventory);
+    let authorPlayer = halloweenPlayerData(authorPlayerSnapshot.data());
+    if (response === "give") {
+      decrementInventory(inventory, halloweenRedCandyId, 1, "紅色糖果不足。");
+      authorPlayer = {
+        ...authorPlayer,
+        blueCandyReceived: safeInt(authorPlayer.blueCandyReceived) + 1,
+      };
+      writeUserEconomy(transaction, responderRef, {inventory});
+      writeHalloweenPlayer(
+        transaction,
+        authorPlayerRef,
+        authorPlayerSnapshot.exists,
+        authorPlayer,
+      );
+    }
+    const energy = applyHalloweenEnergy(
+      responderPlayerSnapshot.data(),
+      "candy_response",
+      null,
+      now,
+    );
+    if (!energy.alreadyRecorded) {
+      writeHalloweenPlayer(
+        transaction,
+        responderPlayerRef,
+        responderPlayerSnapshot.exists,
+        energy.player,
+      );
+    }
+    let effectEndsAt: admin.firestore.Timestamp | null = null;
+    if (response === "trick") {
+      const status = statusSnapshot.data() ?? {};
+      const events = asObject(status.events);
+      const currentEvent = asObject(events[halloweenEventId]);
+      const currentEnd = timestampToDate(currentEvent.effectEndsAt);
+      const base = currentEnd && currentEnd > now ? currentEnd : now;
+      effectEndsAt = admin.firestore.Timestamp.fromMillis(
+        base.getTime() + 10 * 60 * 1000,
+      );
+      const update = {
+        [`events.${halloweenEventId}`]: {
+          effectEndsAt,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+      };
+      if (statusSnapshot.exists) transaction.update(statusRef, update);
+      else transaction.set(statusRef, {events: {[halloweenEventId]: update[`events.${halloweenEventId}`]}});
+    }
+    transaction.update(messageRef, {
+      halloweenResponses: {
+        ...responses,
+        [uid]: {
+          type: response,
+          responderUid: uid,
+          respondedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+      },
+    });
+    return {
+      response,
+      effectEndsAt: effectEndsAt?.toMillis(),
+      blueCandyReceived: safeInt(authorPlayer.blueCandyReceived),
+      redCandy: countInInventory(inventory, halloweenRedCandyId),
+      addedEnergy: energy.addedEnergy,
+    };
+  });
+}
+
 export const executeEconomyTransaction = onCall(
   {
     timeoutSeconds: 60,
@@ -3165,6 +3838,20 @@ export const executeEconomyTransaction = onCall(
     const operation = requireString(data.operation, "operation", 100);
 
     switch (operation) {
+      case "halloween_status":
+        return halloweenStatus(uid);
+      case "halloween_record_action":
+        return halloweenRecordAction(uid, data);
+      case "halloween_claim_fires":
+        return halloweenClaimFires(uid);
+      case "halloween_claim_badge":
+        return halloweenClaimBadge(uid);
+      case "halloween_buy_item":
+        return halloweenBuyItem(uid, data);
+      case "halloween_create_message":
+        return halloweenCreateMessage(uid, data);
+      case "halloween_respond":
+        return halloweenRespond(uid, data);
       case "rv_update":
         return updateRV(uid, data);
       case "rv_owner_name": {

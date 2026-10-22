@@ -6,6 +6,20 @@ import 'limited_time_event_module.dart';
 import 'limited_time_event_reward.dart';
 import 'limited_time_event_registry.dart';
 
+enum LimitedTimeEventAccess {
+  /// 活動列表入口：即將開始、進行中、保留期皆可見。
+  catalogUi,
+
+  /// 活動內容與收取 UI：只允許進行中或保留期。
+  activeOrGraceUi,
+
+  /// 會產生獎勵、行為紀錄或活動效果的操作。
+  activeFeature,
+
+  /// 只供狀態讀取、既有成果收取或活動商店結算。
+  activeOrGraceData,
+}
+
 class LimitedTimeEventManager {
   LimitedTimeEventManager._();
 
@@ -44,19 +58,90 @@ class LimitedTimeEventManager {
   List<LimitedTimeEventModule> get graceLimitedTimeEvents =>
       _wherePhase(LimitedTimeEventPhase.grace);
 
+  /// 活動入口只顯示尚未開始、進行中或仍在保留期的活動。
+  /// graceEndAt 之後的 archived 活動不再出現在任何限時活動 UI。
+  List<LimitedTimeEventModule> get visibleLimitedTimeEvents =>
+      allLimitedTimeEvents
+          .where(
+            (module) => allows(
+              module.limitedTimeEventConfig.id,
+              LimitedTimeEventAccess.catalogUi,
+            ),
+          )
+          .toList(growable: false);
+
   List<LimitedTimeEventModule> get stationToolModules => allLimitedTimeEvents
       .where(
         (module) =>
             module.exposesStationTool &&
-            (module.phaseAt() == LimitedTimeEventPhase.active ||
-                module.phaseAt() == LimitedTimeEventPhase.grace),
+            allows(
+              module.limitedTimeEventConfig.id,
+              LimitedTimeEventAccess.activeOrGraceUi,
+            ),
       )
       .toList(growable: false);
 
   LimitedTimeEventModule? getById(String id) => _modules[id];
 
-  bool isActive(String id) => getById(id)?.isActive == true;
-  bool isGrace(String id) => getById(id)?.isGrace == true;
+  LimitedTimeEventPhase? phaseOf(String id, [DateTime? now]) {
+    final module = getById(id);
+    if (!_initialized || module == null || !module.isEnabled) return null;
+    return module.phaseAt(now ?? DateTime.now());
+  }
+
+  /// 所有限時活動 UI、資料讀取與功能執行的統一生命週期判斷。
+  ///
+  /// 設定只來自 initializeFromRemoteConfigJson 已下載並解析的
+  /// limited_time_events；活動頁與 service 不再各自解析日期。
+  bool allows(String id, LimitedTimeEventAccess access, [DateTime? now]) {
+    final phase = phaseOf(id, now);
+    if (phase == null) return false;
+    return switch (access) {
+      LimitedTimeEventAccess.catalogUi =>
+        phase != LimitedTimeEventPhase.archived,
+      LimitedTimeEventAccess.activeOrGraceUi ||
+      LimitedTimeEventAccess.activeOrGraceData =>
+        phase == LimitedTimeEventPhase.active ||
+            phase == LimitedTimeEventPhase.grace,
+      LimitedTimeEventAccess.activeFeature =>
+        phase == LimitedTimeEventPhase.active,
+    };
+  }
+
+  /// 將活動專屬資料存取包在同一層生命週期檢查內。
+  /// 不符合期間時 action 不會被呼叫，因此不會產生 local DB / Firebase 存取。
+  Future<T> runWithAccess<T>({
+    required String eventId,
+    required LimitedTimeEventAccess access,
+    required Future<T> Function() action,
+    String unavailableMessage = '限時活動目前未開放。',
+  }) async {
+    if (!allows(eventId, access)) {
+      throw StateError(unavailableMessage);
+    }
+    return await action();
+  }
+
+  /// 提供 UI gate 在下一個 phase 邊界自行刷新，不建立 Firebase listener。
+  DateTime? nextPhaseBoundary(String id, [DateTime? now]) {
+    final module = getById(id);
+    if (!_initialized || module == null || !module.isEnabled) return null;
+    final current = now ?? DateTime.now();
+    final config = module.limitedTimeEventConfig;
+    return switch (module.phaseAt(current)) {
+      LimitedTimeEventPhase.upcoming => config.startAt,
+      LimitedTimeEventPhase.active => config.endAt.add(
+        const Duration(milliseconds: 1),
+      ),
+      LimitedTimeEventPhase.grace => config.graceEndAt.add(
+        const Duration(milliseconds: 1),
+      ),
+      LimitedTimeEventPhase.archived => null,
+    };
+  }
+
+  bool isActive(String id) => allows(id, LimitedTimeEventAccess.activeFeature);
+  bool isGrace(String id) => phaseOf(id) == LimitedTimeEventPhase.grace;
 
   /// 所有既有功能統一呼叫這個入口取得限時活動獎勵。
   ///
@@ -77,10 +162,7 @@ class LimitedTimeEventManager {
     for (final module in eligibleModules) {
       try {
         rewards.addAll(
-          await module.grantRewards(
-            source: source,
-            userId: userId,
-          ),
+          await module.grantRewards(source: source, userId: userId),
         );
       } catch (error, stackTrace) {
         // 某一個限時活動獎勵失敗，不應讓原本的簽到/採集等核心功能失敗。
@@ -123,6 +205,31 @@ class LimitedTimeEventManager {
     );
   }
 
+  Future<void> recordSocialAction({
+    required String action,
+    required String userId,
+    String? stationId,
+  }) async {
+    if (!_initialized || userId.trim().isEmpty) return;
+    for (final module in activeLimitedTimeEvents.where(
+      (module) => module.supportsSocialAction(action),
+    )) {
+      try {
+        await module.recordSocialAction(
+          action: action,
+          userId: userId,
+          stationId: stationId,
+        );
+      } catch (error, stackTrace) {
+        debugPrint(
+          '[LimitedTimeEventManager] social action failed '
+          '(${module.limitedTimeEventConfig.id}/$action): $error',
+        );
+        debugPrintStack(stackTrace: stackTrace);
+      }
+    }
+  }
+
   /// 成功使用任一站點設施後的通用入口。
   ///
   /// Widget 只需要提供 facilityId；Manager 會：
@@ -149,12 +256,32 @@ class LimitedTimeEventManager {
 
     final usedAtUtc = (usedAt ?? DateTime.now()).toUtc();
 
+    final eligibleModules = _initialized
+        ? activeLimitedTimeEvents
+              .where(
+                (module) =>
+                    allows(
+                      module.limitedTimeEventConfig.id,
+                      LimitedTimeEventAccess.activeFeature,
+                      usedAtUtc,
+                    ) &&
+                    module.supportsStationFacility(normalizedFacilityId),
+              )
+              .toList(growable: false)
+        : const <LimitedTimeEventModule>[];
+
+    // 沒有進行中的活動需要這項設施時，不讀寫限時活動專用 SQLite。
+    // 一般設施操作已在呼叫端完成，不受這個 early return 影響。
+    if (eligibleModules.isEmpty) {
+      return const LimitedTimeEventRewardSummary();
+    }
+
     try {
       final todayUses =
           await StationService.getLocalStationFacilityUsesForTaipeiDay(
-        userId: normalizedUserId,
-        dayContaining: usedAtUtc,
-      );
+            userId: normalizedUserId,
+            dayContaining: usedAtUtc,
+          );
 
       final todayRewardCounts = <String, int>{};
       for (final use in todayUses) {
@@ -163,17 +290,6 @@ class LimitedTimeEventManager {
               (todayRewardCounts[entry.key] ?? 0) + entry.value;
         }
       }
-
-      final eligibleModules = _initialized
-          ? allLimitedTimeEvents
-              .where(
-                (module) =>
-                    module.phaseAt(usedAtUtc) ==
-                        LimitedTimeEventPhase.active &&
-                    module.supportsStationFacility(normalizedFacilityId),
-              )
-              .toList(growable: false)
-          : const <LimitedTimeEventModule>[];
 
       final context = LimitedTimeEventStationFacilityContext(
         userId: normalizedUserId,
@@ -251,6 +367,24 @@ class LimitedTimeEventManager {
     }
 
     final visitedAtUtc = (visitedAt ?? DateTime.now()).toUtc();
+    final activeModules = _initialized
+        ? activeLimitedTimeEvents
+              .where(
+                (module) => allows(
+                  module.limitedTimeEventConfig.id,
+                  LimitedTimeEventAccess.activeFeature,
+                  visitedAtUtc,
+                ),
+              )
+              .toList(growable: false)
+        : const <LimitedTimeEventModule>[];
+
+    // 沒有進行中的活動時，不建立限時活動的本機進站紀錄。
+    // 聊天室與一般進站流程不依賴這份紀錄，因此直接返回即可。
+    if (activeModules.isEmpty) {
+      return const LimitedTimeEventRewardSummary();
+    }
+
     final visitDateKey = StationService.taipeiDateKey(visitedAtUtc);
     final lockKey = '$normalizedUserId|$normalizedStationId|$visitDateKey';
 
@@ -260,11 +394,12 @@ class LimitedTimeEventManager {
     }
 
     try {
-      final previousVisits = await StationService.getLocalStationVisitsForTaipeiDay(
-        userId: normalizedUserId,
-        stationId: normalizedStationId,
-        dayContaining: visitedAtUtc,
-      );
+      final previousVisits =
+          await StationService.getLocalStationVisitsForTaipeiDay(
+            userId: normalizedUserId,
+            stationId: normalizedStationId,
+            dayContaining: visitedAtUtc,
+          );
 
       final previouslyTriggeredKeys = <String>{
         for (final visit in previousVisits) ...visit.triggerKeys,
@@ -282,30 +417,21 @@ class LimitedTimeEventManager {
       final rewards = <LimitedTimeEventReward>[];
       final triggeredKeys = <String>{};
 
-      if (_initialized) {
-        final activeModules = allLimitedTimeEvents
-            .where(
-              (module) =>
-                  module.phaseAt(visitedAtUtc) == LimitedTimeEventPhase.active,
-            )
-            .toList(growable: false);
-
-        for (final module in activeModules) {
-          try {
-            final result = await module.grantStationVisitRewards(
-              context: context,
-            );
-            rewards.addAll(result.rewards);
-            triggeredKeys.addAll(result.triggeredKeys);
-          } catch (error, stackTrace) {
-            // 活動素材失敗不能阻止玩家進聊天室，也不影響其他活動。
-            debugPrint(
-              '[LimitedTimeEventManager] station visit reward failed '
-              '(${module.limitedTimeEventConfig.id}/$normalizedStationId): '
-              '$error',
-            );
-            debugPrintStack(stackTrace: stackTrace);
-          }
+      for (final module in activeModules) {
+        try {
+          final result = await module.grantStationVisitRewards(
+            context: context,
+          );
+          rewards.addAll(result.rewards);
+          triggeredKeys.addAll(result.triggeredKeys);
+        } catch (error, stackTrace) {
+          // 活動素材失敗不能阻止玩家進聊天室，也不影響其他活動。
+          debugPrint(
+            '[LimitedTimeEventManager] station visit reward failed '
+            '(${module.limitedTimeEventConfig.id}/$normalizedStationId): '
+            '$error',
+          );
+          debugPrintStack(stackTrace: stackTrace);
         }
       }
 

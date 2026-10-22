@@ -16,6 +16,7 @@ class ChatRoomStationStatus {
   final WeatherMessageData? weatherData;
   final String diaryDateKey;
   final Set<String> diaryUserIds;
+  final DateTime? halloweenEffectEndsAt;
 
   const ChatRoomStationStatus({
     required this.feast,
@@ -25,6 +26,7 @@ class ChatRoomStationStatus {
     required this.diaryDateKey,
     required this.diaryUserIds,
     this.weatherData,
+    this.halloweenEffectEndsAt,
   });
 
   factory ChatRoomStationStatus.fromData(Map<String, dynamic>? data) {
@@ -35,6 +37,15 @@ class ChatRoomStationStatus {
         : const <String, dynamic>{};
     final rawCheckedAt = weather['checkedAt'];
     final rawWeatherData = weather['weatherData'];
+    final rawEvents = data?['events'];
+    final events = rawEvents is Map
+        ? Map<String, dynamic>.from(rawEvents)
+        : const <String, dynamic>{};
+    final rawHalloween = events['2026_halloween'];
+    final halloween = rawHalloween is Map
+        ? Map<String, dynamic>.from(rawHalloween)
+        : const <String, dynamic>{};
+    final rawHalloweenEnd = halloween['effectEndsAt'];
     final checkedAt = rawCheckedAt is Timestamp
         ? rawCheckedAt.toDate()
         : rawCheckedAt is DateTime
@@ -57,8 +68,14 @@ class ChatRoomStationStatus {
       diaryUserIds: (data?['diaryUserIds'] as List? ?? const <dynamic>[])
           .whereType<String>()
           .toSet(),
+      halloweenEffectEndsAt: rawHalloweenEnd is Timestamp
+          ? rawHalloweenEnd.toDate()
+          : null,
     );
   }
+
+  bool get isHalloweenEffectActive =>
+      halloweenEffectEndsAt?.isAfter(DateTime.now()) == true;
 
   static String taipeiDateKey(DateTime value) {
     final date = value.toUtc().add(const Duration(hours: 8));
