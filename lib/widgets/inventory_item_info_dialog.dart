@@ -7,7 +7,11 @@ Future<void> showInventoryItemInfoDialog(
   BuildContext context,
   InventoryItemDef item,
 ) {
-  final category = item.id.startsWith('[material]') ? '素材' : '道具';
+  final category = item.id.startsWith('[material]')
+      ? '素材'
+      : item.id.startsWith('[decoration]')
+      ? '房車裝飾'
+      : '道具';
 
   return showDialog<void>(
     context: context,

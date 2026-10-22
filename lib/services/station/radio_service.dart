@@ -1014,7 +1014,9 @@ class RadioService {
     Set<String> soloTrackIds = const <String>{},
     StudioInstrumentDownloadConfirmation? confirmInstrumentDownload,
     void Function()? onCompleted,
+    bool Function()? isPlaybackAllowed,
   }) async {
+    if (isPlaybackAllowed?.call() == false) return false;
     await stopMusicPlayback(stopVoices: true);
     await prepareStudioAudioOutput();
 
@@ -1062,7 +1064,10 @@ class RadioService {
         (instrumentId) => prepareStudioInstrument(instrumentId),
       ),
     );
+    // 房車可能在下載樂器期間離開前景，避免載完後才突然開始播放。
+    if (isPlaybackAllowed?.call() == false) return false;
     await _ensureStudioEngineReady();
+    if (isPlaybackAllowed?.call() == false) return false;
 
     final generation = ++_musicPlaybackGeneration;
     final playbackStartMs = startPositionMs

@@ -19,6 +19,7 @@ import './drawer/profile_page.dart';
 import './drawer/my_houses_page.dart';
 import 'drawer/inventory_page.dart';
 import 'diary_page.dart';
+import 'rv_page.dart';
 
 class HomeDrawerPage extends StatefulWidget {
   const HomeDrawerPage({super.key});
@@ -170,6 +171,26 @@ class _HomeDrawerPageState extends State<HomeDrawerPage> {
                                   ),
                                 );
                               },
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        _DrawerCard(
+                          icon: Icons.airport_shuttle_outlined,
+                          title: '我的房車',
+                          subtitle: '打造自己的小天地',
+                          onTap: () {
+                            final user = AppData.stationUser;
+                            if (user == null) return;
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => RVPage(
+                                  uid: user.uid,
+                                  ownerName: user.userName,
+                                ),
+                              ),
                             );
                           },
                         ),

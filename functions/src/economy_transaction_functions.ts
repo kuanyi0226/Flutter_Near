@@ -2,6 +2,13 @@ import {randomInt, randomUUID} from "node:crypto";
 import * as admin from "firebase-admin";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 import {achievementRewards} from "./generated/achievement_rewards";
+import {
+  RVPlantSpecies,
+  validateRVComponents,
+  rvDecorationDelta,
+  rvRecordDelta,
+} from "./rv_schema";
+import {createHash} from "node:crypto";
 
 if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
@@ -28,7 +35,7 @@ let officialMarketRequest: Promise<Map<string, OfficialMarketItem>> | null =
   null;
 
 const protectedInventoryItemPattern =
-  /^\[(material|item|avatar_memory|collectable)\][A-Za-z0-9_-]{1,180}$/;
+  /^\[(material|item|decoration|avatar_memory|collectable)\][A-Za-z0-9_-]{1,180}$/;
 
 function requireAuthUid(auth: {uid: string} | undefined): string {
   if (!auth?.uid) throw new HttpsError("unauthenticated", "請先登入。");
@@ -2666,6 +2673,486 @@ async function performGuardianGacha(uid: string, data: Data): Promise<Data> {
   });
 }
 
+async function updateRV(uid: string, data: Data): Promise<Data> {
+  const requestedComponents = validateRVComponents(data.components);
+  const baseRevision = requireInt(data.baseRevision, "baseRevision", 0, Number.MAX_SAFE_INTEGER - 1);
+  const mutationId = requireId(data.mutationId, "mutationId", 80);
+  const digest = createHash("sha256").update(JSON.stringify({
+    baseRevision,
+    components: requestedComponents,
+  })).digest("hex");
+  const rvRef = userRef(uid).collection("rv").doc("status");
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(rvRef);
+    const current = snapshot.data();
+    if (current && (current.schemaVersion !== 1 || !Number.isSafeInteger(current.revision))) {
+      throw new HttpsError("failed-precondition", "房車版本不相容，請更新 App。");
+    }
+    if (current?.lastMutationId === mutationId) {
+      if (current.lastMutationDigest !== digest) throw new HttpsError("invalid-argument", "交易識別碼已使用。");
+      return {status: current};
+    }
+    if ((current?.revision ?? 0) !== baseRevision) {
+      throw new HttpsError("aborted", "房車已在另一裝置更新，請重新載入後再編輯。");
+    }
+    // 無法辨識的舊內容必須拒絕修改，不能默默丟棄保管中的資源。
+    const previous = current ? validateRVComponents(current.components) : [];
+    const previousById = new Map(previous.map((component) => [component.id, component]));
+    // 佈置交易不能直接改寫成長值；同一花盆保留後端目前植物狀態。
+    const components = requestedComponents.map((component) => {
+      if (component.kind !== "flowerpot") return component;
+      const {plant: _submittedPlant, ...layout} = component;
+      const previousComponent = previousById.get(component.id);
+      return previousComponent?.kind === "flowerpot" && previousComponent.plant ?
+        {...layout, plant: previousComponent.plant} : layout;
+    });
+    const delta = rvRecordDelta(previous, components);
+    const decorationDelta = rvDecorationDelta(previous, components);
+    let inventory: Inventory | undefined;
+    let ownerName = current?.ownerName;
+    {
+      const user = await transaction.get(userRef(uid));
+      const owner = userData(user);
+      ownerName = typeof owner.userName === "string" ? owner.userName : "旅人";
+      if (owner.isBanned === true && (!timestampToDate(owner.banExpiresAt) || timestampToDate(owner.banExpiresAt)!.getTime() > Date.now())) {
+        throw new HttpsError("permission-denied", "目前無法編輯房車。");
+      }
+      inventory = asInventory(owner.inventory);
+      const addedIds = [...delta].filter(([, amount]) => amount > 0).map(([id]) => id);
+      const artifacts = addedIds.length ? await transaction.getAll(...addedIds.map((id) => db.collection("artifacts").doc(id))) : [];
+      for (const artifact of artifacts) {
+        if (!artifact.exists || artifact.data()?.craftType !== "vinyl") {
+          throw new HttpsError("failed-precondition", "找不到這張黑膠，未變更背包。");
+        }
+      }
+      for (const [id, amount] of delta) {
+        const key = `[collectable]vinyl_${id}`;
+        if (amount > 0) decrementInventory(inventory, key, amount, "背包中的黑膠數量不足。");
+        else incrementInventory(inventory, key, -amount);
+      }
+      for (const [inventoryId, amount] of decorationDelta) {
+        if (amount > 0) {
+          decrementInventory(inventory, inventoryId, amount, "背包中的裝飾數量不足。");
+        } else {
+          incrementInventory(inventory, inventoryId, -amount);
+        }
+      }
+    }
+    const status = {
+      schemaVersion: 1, revision: baseRevision + 1, components, ownerName,
+      wallStyle: typeof current?.wallStyle === "string" ? current.wallStyle : "muted_green_wall_v1",
+      floorStyle: typeof current?.floorStyle === "string" ? current.floorStyle : "aged_wood_floor_v1",
+      lastMutationId: mutationId, lastMutationDigest: digest,
+      updatedAt: admin.firestore.Timestamp.now(),
+    };
+    if (inventory && (delta.size > 0 || decorationDelta.size > 0)) {
+      writeUserEconomy(transaction, userRef(uid), {inventory});
+    }
+    transaction.set(rvRef, status);
+    return {status};
+  });
+}
+
+const rvPlantDefinitions: Record<RVPlantSpecies, {
+  maturity: number; seedId: string; materialId: string;
+}> = {
+  red_rose: {
+    maturity: 30,
+    seedId: "[item]red_rose_seed",
+    materialId: "[material]red_rose",
+  },
+  lily: {
+    maturity: 40,
+    seedId: "[item]lily_seed",
+    materialId: "[material]lily",
+  },
+  hyacinth: {
+    maturity: 80,
+    seedId: "[item]hyacinth_seed",
+    materialId: "[material]hyacinth",
+  },
+  sunflower: {
+    maturity: 80,
+    seedId: "[item]sunflower_seed",
+    materialId: "[material]sunflower",
+  },
+};
+
+function requireRVPlantSpecies(value: unknown): RVPlantSpecies {
+  if (value === "red_rose" || value === "lily" ||
+      value === "hyacinth" || value === "sunflower") return value;
+  throw new HttpsError("invalid-argument", "不支援的植物種類。");
+}
+
+function rvHalfYearKey(date: Date): string {
+  const taipei = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+  const year = taipei.getUTCFullYear();
+  const half = taipei.getUTCMonth() < 6 ? "01" : "07";
+  return `${year}_${half}`;
+}
+
+function rvPlantActorKey(instanceId: string, uid: string): string {
+  return createHash("sha256").update(`${instanceId}:${uid}`).digest("hex");
+}
+
+function rvPlantIsDead(
+  plant: {plantedAt: admin.firestore.Timestamp; lastWateredAt?: admin.firestore.Timestamp},
+  now: Date,
+): boolean {
+  const lastCare = plant.lastWateredAt ?? plant.plantedAt;
+  return now.getTime() >= lastCare.toMillis() + 7 * 24 * 60 * 60 * 1000;
+}
+
+function rvUserIsBanned(data: Data, now: Date): boolean {
+  if (data.isBanned !== true) return false;
+  const expiresAt = timestampToDate(data.banExpiresAt);
+  return expiresAt === null || expiresAt.getTime() > now.getTime();
+}
+
+function rvActorName(data: Data): string {
+  const value = data.userName;
+  if (typeof value !== "string" || value.trim().length === 0) return "旅人";
+  return value.trim().slice(0, 120);
+}
+
+async function rvVisit(uid: string, data: Data): Promise<Data> {
+  const ownerUid = requireId(data.ownerUid, "ownerUid", 128);
+  if (uid === ownerUid) return {recorded: false};
+  const rvRef = userRef(ownerUid).collection("rv").doc("status");
+  const actorRef = userRef(uid);
+  const ownerRef = userRef(ownerUid);
+  const ownerBlockRef = blockListRef(ownerUid);
+  const actorBlockRef = blockListRef(uid);
+  const now = new Date();
+  const nowTimestamp = admin.firestore.Timestamp.fromDate(now);
+  const bucket = rvHalfYearKey(now);
+  const dayKey = taipeiDateKey(now);
+  const historyRef = userRef(ownerUid)
+    .collection("rv")
+    .doc("history")
+    .collection("guest_interactions")
+    .doc(bucket);
+
+  return db.runTransaction(async (transaction) => {
+    const [rvSnapshot, actorSnapshot, ownerSnapshot, ownerBlockSnapshot,
+      actorBlockSnapshot, historySnapshot] = await transaction.getAll(
+      rvRef, actorRef, ownerRef, ownerBlockRef, actorBlockRef, historyRef,
+    );
+    const rvData = rvSnapshot.data();
+    if (!rvData || rvData.schemaVersion !== 1) {
+      throw new HttpsError("failed-precondition", "找不到可訪問的房車。");
+    }
+    const actorData = userData(actorSnapshot);
+    const ownerData = userData(ownerSnapshot);
+    if (rvUserIsBanned(actorData, now) || rvUserIsBanned(ownerData, now)) {
+      throw new HttpsError("permission-denied", "目前無法訪問這間房車。");
+    }
+    if (blockedUidSet(ownerBlockSnapshot.data()?.block_list).has(uid) ||
+        blockedUidSet(actorBlockSnapshot.data()?.block_list).has(ownerUid)) {
+      throw new HttpsError("permission-denied", "無法訪問這間房車。");
+    }
+
+    const historyData = historySnapshot.data() ?? {};
+    const visitActorKeys = historyData.visitDay === dayKey &&
+      Array.isArray(historyData.visitActorKeys) ?
+      historyData.visitActorKeys.filter((value): value is string =>
+        typeof value === "string") : [];
+    const actorKey = createHash("sha256")
+      .update(`${dayKey}:${uid}`)
+      .digest("hex");
+    if (visitActorKeys.includes(actorKey)) return {recorded: false};
+    const events = Array.isArray(historyData.events) ? historyData.events : [];
+    const nextHistory = {
+      ownerUid,
+      bucket,
+      visitDay: dayKey,
+      visitActorKeys: [...visitActorKeys, actorKey].slice(-1000),
+      events: [...events, {
+        actorUid: uid,
+        actorName: rvActorName(actorData),
+        type: "visit",
+        at: nowTimestamp,
+      }].slice(-1000),
+      updatedAt: nowTimestamp,
+    };
+    if (historySnapshot.exists) transaction.update(historyRef, nextHistory);
+    else transaction.set(historyRef, nextHistory);
+    return {recorded: true};
+  });
+}
+
+async function rvPlantAction(uid: string, data: Data): Promise<Data> {
+  const ownerUid = requireId(data.ownerUid, "ownerUid", 128);
+  const componentId = requireId(data.componentId, "componentId", 80);
+  const mutationId = requireId(data.mutationId, "mutationId", 80);
+  const action = requireString(data.action, "action", 20);
+  if (!["plant", "water", "fertilize", "harvest", "remove"].includes(action)) {
+    throw new HttpsError("invalid-argument", "不支援的花盆操作。");
+  }
+  const rvRef = userRef(ownerUid).collection("rv").doc("status");
+  const actorRef = userRef(uid);
+  const ownerRef = userRef(ownerUid);
+  const ownerBlockRef = blockListRef(ownerUid);
+  const actorBlockRef = blockListRef(uid);
+  const now = new Date();
+  const nowTimestamp = admin.firestore.Timestamp.fromDate(now);
+  const historyRef = userRef(ownerUid)
+    .collection("rv")
+    .doc("history")
+    .collection("guest_interactions")
+    .doc(rvHalfYearKey(now));
+
+  return db.runTransaction(async (transaction) => {
+    const refs = uid === ownerUid ?
+      [rvRef, ownerRef, ownerBlockRef] :
+      [rvRef, actorRef, ownerRef, ownerBlockRef, actorBlockRef];
+    const snapshots = await transaction.getAll(...refs);
+    const rvSnapshot = snapshots[0];
+    const actorSnapshot = snapshots[1];
+    const ownerSnapshot = uid === ownerUid ? snapshots[1] : snapshots[2];
+    const ownerBlockSnapshot = uid === ownerUid ? snapshots[2] : snapshots[3];
+    const actorBlockSnapshot = uid === ownerUid ? null : snapshots[4];
+    const historySnapshot = uid !== ownerUid &&
+      (action === "water" || action === "fertilize") ?
+      await transaction.get(historyRef) : null;
+    const current = rvSnapshot.data();
+    if (!current || current.schemaVersion !== 1 ||
+        !Number.isSafeInteger(current.revision)) {
+      throw new HttpsError("failed-precondition", "找不到可互動的房車。");
+    }
+    const recentMutations = Array.isArray(current.recentPlantMutations) ?
+      current.recentPlantMutations.filter((value): value is string =>
+        typeof value === "string") : [];
+    if (recentMutations.includes(mutationId)) return {status: current};
+
+    const actorData = userData(actorSnapshot);
+    const ownerData = userData(ownerSnapshot);
+    if (rvUserIsBanned(actorData, now) || rvUserIsBanned(ownerData, now)) {
+      throw new HttpsError("permission-denied", "目前無法使用花盆。");
+    }
+    if (uid !== ownerUid &&
+        (blockedUidSet(ownerBlockSnapshot.data()?.block_list).has(uid) ||
+          blockedUidSet(actorBlockSnapshot?.data()?.block_list).has(ownerUid))) {
+      throw new HttpsError("permission-denied", "無法與這間房車互動。");
+    }
+
+    const components = validateRVComponents(current.components);
+    const componentIndex = components.findIndex((component) =>
+      component.id === componentId && component.kind === "flowerpot");
+    if (componentIndex < 0) {
+      throw new HttpsError("not-found", "找不到這個花盆。");
+    }
+    const component = components[componentIndex];
+    let plant = component.plant;
+    const ownerOnly = action === "plant" || action === "harvest" ||
+      action === "remove";
+    if (ownerOnly && uid !== ownerUid) {
+      throw new HttpsError("permission-denied", "只有房車主人可以進行這個操作。");
+    }
+
+    let actorInventory: Inventory | null = null;
+    let ownerInventory: Inventory | null = null;
+    let interactionType: "water" | "fertilize" | null = null;
+    if (action === "plant") {
+      if (plant) throw new HttpsError("failed-precondition", "花盆已經有植物。");
+      const species = requireRVPlantSpecies(data.species);
+      const definition = rvPlantDefinitions[species];
+      ownerInventory = asInventory(ownerData.inventory);
+      decrementInventory(ownerInventory, definition.seedId, 1, "背包中沒有這種種子。");
+      plant = {
+        instanceId: randomUUID().replace(/-/g, ""),
+        species,
+        growth: 0,
+        plantedAt: nowTimestamp,
+        wateredActors: [],
+        fertilizedActors: [],
+      };
+    } else {
+      if (!plant) throw new HttpsError("failed-precondition", "花盆目前沒有植物。");
+      const definition = rvPlantDefinitions[plant.species];
+      const isDead = rvPlantIsDead(plant, now);
+      const isMature = plant.growth >= definition.maturity;
+      const actorKey = rvPlantActorKey(plant.instanceId, uid);
+      const dayKey = taipeiDateKey(now).replace(
+        /^(\d{4})(\d{2})(\d{2})$/,
+        "$1_$2_$3",
+      );
+      if (action === "water") {
+        if (isDead || isMature) {
+          throw new HttpsError("failed-precondition", "這株植物目前不能澆水。");
+        }
+        const wateredActors = plant.waterDay === dayKey ?
+          [...plant.wateredActors] : [];
+        if (wateredActors.includes(actorKey)) {
+          throw new HttpsError("already-exists", "今天已經澆過水了。");
+        }
+        wateredActors.push(actorKey);
+        plant = {
+          ...plant,
+          growth: Math.min(definition.maturity, plant.growth + 1),
+          lastWateredAt: nowTimestamp,
+          waterDay: dayKey,
+          wateredActors,
+        };
+        interactionType = "water";
+      } else if (action === "fertilize") {
+        if (isDead || isMature) {
+          throw new HttpsError("failed-precondition", "這株植物目前不能施肥。");
+        }
+        if (plant.waterDay !== dayKey || !plant.wateredActors.includes(actorKey)) {
+          throw new HttpsError("failed-precondition", "請先在今天替植物澆水。");
+        }
+        if (plant.fertilizedActors.includes(actorKey)) {
+          throw new HttpsError("already-exists", "你已經替這株植物施過肥了。");
+        }
+        actorInventory = asInventory(actorData.inventory);
+        decrementInventory(actorInventory, "[item]fertilizer", 1, "背包中沒有肥料。");
+        plant = {
+          ...plant,
+          growth: Math.min(definition.maturity, plant.growth + 10),
+          fertilizedActors: [...plant.fertilizedActors, actorKey],
+        };
+        interactionType = "fertilize";
+      } else if (action === "harvest") {
+        // 成熟值是採收的唯一條件。成熟後不再因最後澆水時間而阻擋採收，
+        // 避免前端顯示可採收、後端卻將同一株成熟植物判為枯萎。
+        if (!isMature) {
+          throw new HttpsError("failed-precondition", "這株植物還不能採收。");
+        }
+        ownerInventory = asInventory(ownerData.inventory);
+        incrementInventory(ownerInventory, definition.materialId, 1);
+        plant = undefined;
+      } else if (action === "remove") {
+        if (!isDead) {
+          throw new HttpsError("failed-precondition", "只有枯萎植物可以剷除。");
+        }
+        plant = undefined;
+      }
+    }
+
+    components[componentIndex] = {
+      ...component,
+      ...(plant ? {plant} : {}),
+    };
+    if (!plant) delete components[componentIndex].plant;
+    const status = {
+      ...current,
+      revision: (current.revision as number) + 1,
+      components,
+      recentPlantMutations: [...recentMutations, mutationId].slice(-100),
+      updatedAt: nowTimestamp,
+    };
+    if (ownerInventory) {
+      writeUserEconomy(transaction, ownerRef, {inventory: ownerInventory});
+    }
+    if (actorInventory) {
+      writeUserEconomy(transaction, actorRef, {inventory: actorInventory});
+    }
+    if (interactionType && uid !== ownerUid) {
+      const historyData = historySnapshot?.data() ?? {};
+      const events = Array.isArray(historyData.events) ? historyData.events : [];
+      const nextHistory = {
+        ownerUid,
+        bucket: rvHalfYearKey(now),
+        events: [...events, {
+          actorUid: uid,
+          actorName: rvActorName(actorData),
+          componentId,
+          plantInstanceId: component.plant?.instanceId ?? plant?.instanceId,
+          targetItemId: rvPlantDefinitions[component.plant!.species].materialId,
+          type: interactionType,
+          at: nowTimestamp,
+        }].slice(-1000),
+        updatedAt: nowTimestamp,
+      };
+      if (historySnapshot?.exists) transaction.update(historyRef, nextHistory);
+      else transaction.set(historyRef, nextHistory);
+    }
+    transaction.set(rvRef, status);
+    return {status};
+  });
+}
+
+async function rvMessageBoardPost(uid: string, data: Data): Promise<Data> {
+  const ownerUid = requireId(data.ownerUid, "ownerUid", 128);
+  if (uid === ownerUid) {
+    throw new HttpsError("permission-denied", "留言板只開放訪客留言。");
+  }
+  const text = requireString(data.text, "text", 120);
+  if (text.length === 0 ||
+      /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+    throw new HttpsError("invalid-argument", "留言內容不正確。");
+  }
+  const now = new Date();
+  const nowTimestamp = admin.firestore.Timestamp.fromDate(now);
+  const dayKey = taipeiDateKey(now);
+  const year = dayKey.substring(0, 4);
+  const rvRef = userRef(ownerUid).collection("rv").doc("status");
+  const actorRef = userRef(uid);
+  const ownerRef = userRef(ownerUid);
+  const ownerBlockRef = blockListRef(ownerUid);
+  const actorBlockRef = blockListRef(uid);
+  const historyRef = userRef(ownerUid)
+    .collection("rv")
+    .doc("history")
+    .collection("message_board")
+    .doc(year);
+
+  return db.runTransaction(async (transaction) => {
+    const [rvSnapshot, actorSnapshot, ownerSnapshot, ownerBlockSnapshot,
+      actorBlockSnapshot, historySnapshot] = await transaction.getAll(
+      rvRef, actorRef, ownerRef, ownerBlockRef, actorBlockRef, historyRef,
+    );
+    const rvData = rvSnapshot.data();
+    if (!rvData || rvData.schemaVersion !== 1) {
+      throw new HttpsError("failed-precondition", "找不到可留言的房車。");
+    }
+    const components = validateRVComponents(rvData.components);
+    if (!components.some((component) => component.kind === "message_board")) {
+      throw new HttpsError("failed-precondition", "房車目前沒有留言板。");
+    }
+    const actorData = userData(actorSnapshot);
+    const ownerData = userData(ownerSnapshot);
+    if (rvUserIsBanned(actorData, now) || rvUserIsBanned(ownerData, now)) {
+      throw new HttpsError("permission-denied", "目前無法使用留言板。");
+    }
+    if (blockedUidSet(ownerBlockSnapshot.data()?.block_list).has(uid) ||
+        blockedUidSet(actorBlockSnapshot.data()?.block_list).has(ownerUid)) {
+      throw new HttpsError("permission-denied", "無法在這間房車留言。");
+    }
+    const history = historySnapshot.data() ?? {};
+    const dailyActorKeys = history.messageDay === dayKey &&
+      Array.isArray(history.dailyActorKeys) ?
+      history.dailyActorKeys.filter((value): value is string =>
+        typeof value === "string") : [];
+    const actorDayKey = createHash("sha256")
+      .update(`${dayKey}:${uid}`)
+      .digest("hex");
+    if (dailyActorKeys.includes(actorDayKey)) {
+      throw new HttpsError("already-exists", "今天已經在這塊留言板留過言了。");
+    }
+    const message = {
+      id: randomUUID().replace(/-/g, ""),
+      actorUid: uid,
+      actorName: rvActorName(actorData),
+      text,
+      at: nowTimestamp,
+    };
+    const messages = Array.isArray(history.messages) ? history.messages : [];
+    const nextHistory = {
+      ownerUid,
+      year,
+      messageDay: dayKey,
+      dailyActorKeys: [...dailyActorKeys, actorDayKey].slice(-1000),
+      messages: [...messages, message].slice(-1000),
+      updatedAt: nowTimestamp,
+    };
+    if (historySnapshot.exists) transaction.update(historyRef, nextHistory);
+    else transaction.set(historyRef, nextHistory);
+    return {message};
+  });
+}
+
 export const executeEconomyTransaction = onCall(
   {
     timeoutSeconds: 60,
@@ -2678,6 +3165,26 @@ export const executeEconomyTransaction = onCall(
     const operation = requireString(data.operation, "operation", 100);
 
     switch (operation) {
+      case "rv_update":
+        return updateRV(uid, data);
+      case "rv_owner_name": {
+        const ownerId = requireId(data.ownerUid, "ownerUid", 128);
+        const [owner, blockedByOwner, blockedByViewer] = await Promise.all([
+          userRef(ownerId).get(), blockListRef(ownerId).get(), blockListRef(uid).get(),
+        ]);
+        if (blockedUidSet(blockedByOwner.data()?.block_list).has(uid) ||
+            blockedUidSet(blockedByViewer.data()?.block_list).has(ownerId)) {
+          throw new HttpsError("permission-denied", "無法查看這間房車。");
+        }
+        const name = userData(owner).userName;
+        return {ownerName: typeof name === "string" ? name : "旅人"};
+      }
+      case "rv_plant_action":
+        return rvPlantAction(uid, data);
+      case "rv_visit":
+        return rvVisit(uid, data);
+      case "rv_message_board_post":
+        return rvMessageBoardPost(uid, data);
       case "exchange_paint_bottle":
         return exchangePaintBottle(uid, data);
       case "daily_check_in":

@@ -112,6 +112,7 @@ class ChatroomService {
     String? senderTitle,
     String? senderAvatar,
     String? senderBadge,
+    String? rvInvitationText,
   }) async {
     final now = DateTime.now();
     final messageId = _timestampMessageId(now);
@@ -127,6 +128,7 @@ class ChatroomService {
       senderTitle: senderTitle,
       senderAvatar: senderAvatar,
       senderBadge: senderBadge,
+      rvInvitationText: rvInvitationText,
       sentTime: now,
     );
 

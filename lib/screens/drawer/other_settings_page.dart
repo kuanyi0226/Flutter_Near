@@ -251,16 +251,14 @@ class _OtherSettingsPageState extends State<OtherSettingsPage> {
     }
 
     try {
-      final notificationReady =
-          await NotificationService.setMailNotificationsEnabled(
-            uid: user.uid,
-            enabled: _mailNotifEnabled,
-          );
-
-      if (_mailNotifEnabled && !notificationReady) {
-        throw Exception(
-          '系統通知尚未完成註冊。請確認 iOS Push Notifications、'
-          'Remote notifications 與 APNs 金鑰設定。',
+      final mailSettingChanged =
+          _persistedSettings['mailNotification'] != _mailNotifEnabled;
+      if (mailSettingChanged) {
+        // 推播 token/APNs 尚未就緒時，仍先保存使用者偏好；App 啟動或
+        // token 更新後會再次註冊。通知基礎設施不可連帶阻擋 BGM 設定。
+        await NotificationService.setMailNotificationsEnabled(
+          uid: user.uid,
+          enabled: _mailNotifEnabled,
         );
       }
 

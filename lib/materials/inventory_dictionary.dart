@@ -148,6 +148,83 @@ class InventoryDictionary {
       description:
           '由天然植物與礦物素材形成的染料粉末，可用於染色與物品外觀加工。\n獲取方式：完成站點「區域事件-文明回響(風暴後的森林)」有機率掉落。',
     ),
+    '[material]red_rose': InventoryItemDef(
+      id: '[material]red_rose',
+      nameZh: '紅玫瑰',
+      nameEn: 'Red Rose',
+      imagePath: 'assets/img/collections/materials/red_rose.png',
+      description: '在房車花盆中照料成熟後採收的完全盛開紅玫瑰，可用於日後製作插花與花束。',
+    ),
+    '[material]lily': InventoryItemDef(
+      id: '[material]lily',
+      nameZh: '百合',
+      nameEn: 'Lily',
+      imagePath: 'assets/img/collections/materials/lily.png',
+      description: '在房車花盆中照料成熟後採收的完全盛開百合，可用於日後製作插花與花束。',
+    ),
+    '[material]hyacinth': InventoryItemDef(
+      id: '[material]hyacinth',
+      nameZh: '風信子',
+      nameEn: 'Hyacinth',
+      imagePath: 'assets/img/collections/materials/hyacinth.png',
+      description: '在房車花盆中照料成熟後採收的完全盛開風信子，可用於日後製作插花與花束。',
+    ),
+    '[material]sunflower': InventoryItemDef(
+      id: '[material]sunflower',
+      nameZh: '向日葵',
+      nameEn: 'Sunflower',
+      imagePath: 'assets/img/collections/materials/sunflower.png',
+      description: '在房車花盆中照料成熟後採收的完全盛開向日葵，可用於日後製作插花與花束。',
+    ),
+    '[decoration]lighthouse_model': InventoryItemDef(
+      id: '[decoration]lighthouse_model',
+      nameZh: '燈塔模型',
+      nameEn: 'Lighthouse Model',
+      imagePath: 'assets/img/collections/decorations/lighthouse_model.png',
+      description: '以廢土燈塔為原型製成的小型手作模型，能源球仍留著溫柔微光，可於房車內擺放。',
+    ),
+    '[decoration]jack_o_lantern': InventoryItemDef(
+      id: '[decoration]jack_o_lantern',
+      nameZh: '南瓜燈',
+      nameEn: 'Jack-o-lantern',
+      imagePath: 'assets/img/collections/decorations/jack_o_lantern.png',
+      description: '一顆帶著暖光笑臉的萬聖節南瓜燈，可於房車內擺放。',
+    ),
+    '[item]red_rose_seed': InventoryItemDef(
+      id: '[item]red_rose_seed',
+      nameZh: '紅玫瑰種子',
+      nameEn: 'Red Rose Seeds',
+      imagePath: 'assets/img/collections/items/red_rose_seed.png',
+      description: '可種入房車花盆的紅玫瑰種子。',
+    ),
+    '[item]lily_seed': InventoryItemDef(
+      id: '[item]lily_seed',
+      nameZh: '百合種子',
+      nameEn: 'Lily Seeds',
+      imagePath: 'assets/img/collections/items/lily_seed.png',
+      description: '可種入房車花盆的百合種子。',
+    ),
+    '[item]hyacinth_seed': InventoryItemDef(
+      id: '[item]hyacinth_seed',
+      nameZh: '風信子種子',
+      nameEn: 'Hyacinth Seeds',
+      imagePath: 'assets/img/collections/items/hyacinth_seed.png',
+      description: '可種入房車花盆的風信子種子。',
+    ),
+    '[item]sunflower_seed': InventoryItemDef(
+      id: '[item]sunflower_seed',
+      nameZh: '向日葵種子',
+      nameEn: 'Sunflower Seeds',
+      imagePath: 'assets/img/collections/items/sunflower_seed.png',
+      description: '可種入房車花盆的向日葵種子。',
+    ),
+    '[item]fertilizer': InventoryItemDef(
+      id: '[item]fertilizer',
+      nameZh: '肥料',
+      nameEn: 'Fertilizer',
+      imagePath: 'assets/img/collections/items/fertilizer.png',
+      description: '可為房車花盆中的植物增加 10 點成長值；每人對同一株植物只能施肥一次。',
+    ),
     '[item]resonance_proposal': InventoryItemDef(
       id: '[item]resonance_proposal',
       nameZh: '共鳴議案',
@@ -376,6 +453,10 @@ class InventoryDictionary {
       description: '保存狀況良好的舊世橡木桶。可於一年一度的初釀祭製作獨一無二風味的佳釀。\n獲取方式：限時活動素材。',
     ),
   };
+
+  /// 房車裝飾的顯示資料與庫存 ID 只由這份字典提供。
+  static Iterable<InventoryItemDef> get decorations =>
+      items.values.where((item) => item.id.startsWith('[decoration]'));
 
   // 取得道具定義，若查無此道具則回傳預設未知物品
   static InventoryItemDef get(String id) {

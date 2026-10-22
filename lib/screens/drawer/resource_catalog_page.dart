@@ -28,6 +28,7 @@ class _ResourceCatalogPageState extends State<ResourceCatalogPage> {
     final query = _searchController.text.trim().toLowerCase();
 
     return InventoryDictionary.items.values
+        .where((item) => !item.id.startsWith('[decoration]'))
         .where((item) {
           final categoryMatches = switch (_category) {
             _ResourceCategory.all => true,

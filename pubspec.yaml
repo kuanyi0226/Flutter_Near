@@ -112,10 +112,12 @@ flutter:
     - assets/data/interests/
     - assets/data/countries.geojson
     - assets/img/
+    - assets/img/rv/
     - assets/img/lighthouse.jpg
     - assets/img/google_icon.png
     - assets/img/collections/materials/
     - assets/img/collections/items/
+    - assets/img/collections/decorations/
     - assets/img/collections/collectable/
     - assets/img/avatars/
     - assets/img/firmament_station/

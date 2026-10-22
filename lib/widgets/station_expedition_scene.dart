@@ -13,6 +13,7 @@ class StationExpeditionScene extends StatefulWidget {
     required this.onStationTap,
     required this.onOpenStationList,
     required this.onBack,
+    this.onOpenRV,
     this.isLoading = false,
     this.errorMessage,
     this.onRetry,
@@ -22,6 +23,7 @@ class StationExpeditionScene extends StatefulWidget {
   final ValueChanged<Station> onStationTap;
   final VoidCallback onOpenStationList;
   final VoidCallback onBack;
+  final VoidCallback? onOpenRV;
   final bool isLoading;
   final String? errorMessage;
   final VoidCallback? onRetry;
@@ -250,6 +252,7 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
               ),
               _buildVignette(),
               _buildTopControls(context),
+              if (widget.onOpenRV != null) _buildRVEntrance(context),
               _buildStatusPanel(context),
               if (widget.errorMessage == null && !widget.isLoading)
                 Positioned(
@@ -493,6 +496,27 @@ class _StationExpeditionSceneState extends State<StationExpeditionScene>
       ),
     );
   }
+
+  Widget _buildRVEntrance(BuildContext context) => Positioned(
+    left: 12,
+    top: MediaQuery.paddingOf(context).top + 64,
+    child: _CockpitButton(
+      key: const Key('station-enter-rv-button'),
+      tooltip: '進入自己的房車',
+      onTap: widget.onOpenRV!,
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.airport_shuttle_outlined, size: 18),
+          SizedBox(width: 7),
+          Text(
+            '進入房車',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _buildStatusPanel(BuildContext context) {
     final String message;

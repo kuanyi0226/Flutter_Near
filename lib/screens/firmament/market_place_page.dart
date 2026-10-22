@@ -1899,6 +1899,7 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
     '全部物資',
     '素材',
     '道具',
+    '裝飾',
     '收藏品',
   ];
 
@@ -2639,6 +2640,8 @@ class _SetupStallDialogState extends State<_SetupStallDialog> {
       case 2:
         return itemId.startsWith('[item]');
       case 3:
+        return itemId.startsWith('[decoration]');
+      case 4:
         return itemId.startsWith('[collectable]');
       default:
         return true;

@@ -265,7 +265,7 @@ class _TurntableWidgetState extends State<TurntableWidget>
                       _armController,
                     ]),
                     builder: (context, _) {
-                      return _GramophoneView(
+                      return TurntableDeck(
                         hasVinyl: _insertedVinyl != null,
                         vinylImagePath: _vinylImagePath,
                         recordTurns: _recordRotationController.value,
@@ -589,14 +589,15 @@ class _TurntableWidgetState extends State<TurntableWidget>
   }
 }
 
-class _GramophoneView extends StatelessWidget {
+class TurntableDeck extends StatelessWidget {
   final bool hasVinyl;
   final String vinylImagePath;
   final double recordTurns;
   final double armProgress;
   final bool isPlaying;
 
-  const _GramophoneView({
+  const TurntableDeck({
+    super.key,
     required this.hasVinyl,
     required this.vinylImagePath,
     required this.recordTurns,

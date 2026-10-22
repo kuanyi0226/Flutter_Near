@@ -4,14 +4,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../classes/station.dart';
 import '../materials/app_colors.dart';
+import '../materials/app_data.dart';
 import '../services/location_service.dart';
 import '../services/station_service.dart';
 import '../widgets/station_expedition_scene.dart';
 import 'chat_room_page.dart';
+import 'rv_page.dart';
 
 class StationSelectionPage extends StatefulWidget {
   const StationSelectionPage({super.key});
@@ -326,9 +329,44 @@ class _StationSelectionPageState extends State<StationSelectionPage>
       errorMessage: !_isLoading && !_hasPermission ? _errorMessage : null,
       onRetry: _retryFetchingLocation,
       onBack: () => Navigator.maybePop(context),
+      onOpenRV: _openOwnRV,
       onOpenStationList: _showStationList,
       onStationTap: _enterStation,
     );
+  }
+
+  Future<void> _openOwnRV() async {
+    if (_isStationRouteOpen) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('請先登入，再進入自己的房車。')));
+      return;
+    }
+    _isStationRouteOpen = true;
+    _stopRefreshTimer();
+    try {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RVPage(
+            uid: uid,
+            ownerName: AppData.stationUser?.uid == uid
+                ? AppData.stationUser?.userName
+                : null,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        _isStationRouteOpen = false;
+        if (_isAppActive) {
+          await _updateNearbyStations();
+          if (mounted) _startRefreshTimer();
+        }
+      }
+    }
   }
 
   Future<void> _enterStation(Station station) async {

@@ -12,6 +12,7 @@ import 'package:near/widgets/station/coffee_shop_widget.dart';
 import 'package:near/widgets/station/gathering_field_widget.dart';
 import 'package:near/widgets/station/mail_sender_widget.dart';
 import '../classes/station.dart';
+import 'rv_page.dart';
 import '../classes/chat_message.dart';
 import '../classes/artifact.dart';
 import '../services/achievement_service.dart';
@@ -1529,6 +1530,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           ),
         ),
         PopupMenuItem<String>(
+          value: 'rv_invitation',
+          child: Row(
+            children: [
+              Icon(
+                Icons.airport_shuttle_outlined,
+                color: AppColors.primaryBlue,
+              ),
+              SizedBox(width: 10),
+              Text('發送房車邀請', style: TextStyle(color: AppColors.titleText)),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
           value: 'guardian_blessing',
           child: Row(
             children: [
@@ -1555,6 +1569,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
     if (action == 'diary_share' && mounted) {
       await _sendDiaryShare();
+    } else if (action == 'rv_invitation' && mounted) {
+      await _sendRVInvitation();
     } else if (action == 'guardian_blessing' && mounted) {
       await _openGuardianBlessingComposer();
     } else if (action == 'collectable' && mounted) {
@@ -1612,6 +1628,114 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       );
     } catch (_) {
       if (mounted) _showChatMessage('分享旅行日記失敗，請稍後再試。');
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _sendRVInvitation() async {
+    final user = AppData.stationUser;
+    if (user == null || _isSending) return;
+    if (isCountdownActive) {
+      _showChatMessage('請稍候 $countdownSeconds 秒再發送訊息。');
+      return;
+    }
+
+    var selectedInvitation = '';
+    final invitation = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.cardBackground,
+          title: const Text(
+            '發送房車邀請？',
+            style: TextStyle(color: AppColors.titleText),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '任何人都能透過本站聊天室進入你的房車。',
+                  style: TextStyle(color: AppColors.bodyText, height: 1.5),
+                ),
+                const SizedBox(height: 16),
+                InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: '邀請函內容',
+                    labelStyle: TextStyle(color: AppColors.bodyText),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Colors.white24),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: AppColors.primaryBlue),
+                    ),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: selectedInvitation,
+                      isExpanded: true,
+                      dropdownColor: AppColors.cardBackground,
+                      style: const TextStyle(color: AppColors.titleText),
+                      items: <String>['', ...ChatMessage.rvInvitationOptions]
+                          .map((value) {
+                            return DropdownMenuItem<String>(
+                              value: value,
+                              child: Text(
+                                value.isEmpty ? '無' : value,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          })
+                          .toList(growable: false),
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setDialogState(() => selectedInvitation = value);
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, selectedInvitation),
+              child: const Text('確認發送'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (invitation == null || !mounted) return;
+
+    setState(() => _isSending = true);
+    _startCountdown();
+    try {
+      await _getChatInventoryOnce();
+      await _chatroomService.createMessage(
+        senderId: user.uid,
+        text: '歡迎參觀我的房車',
+        senderName: user.userName,
+        senderImgUrl: user.imgUrl,
+        senderTitle: _selectedTitle(_chatUserData),
+        senderAvatar: _selectedAvatar(_chatUserData),
+        senderBadge: _selectedBadge(_chatUserData),
+        messageType: ChatMessage.rvInvitationType,
+        rvInvitationText: invitation.isEmpty ? null : invitation,
+      );
+    } catch (_) {
+      if (mounted) _showChatMessage('發送房車邀請失敗，請稍後再試。');
     } finally {
       if (mounted) setState(() => _isSending = false);
     }
@@ -3304,6 +3428,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         timeString: timeString,
       );
     }
+    if (message.isRVInvitation) {
+      return _buildRVInvitationMessage(
+        message,
+        isMe: isMe,
+        timeString: timeString,
+      );
+    }
 
     final messageText = Text(
       message.text,
@@ -3435,6 +3566,107 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         padding: const EdgeInsets.symmetric(horizontal: 20),
                       ),
                       child: const Text('查看'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRVInvitationMessage(
+    ChatMessage message, {
+    required bool isMe,
+    required String timeString,
+  }) {
+    return _buildMessageFrame(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: GestureDetector(
+        onLongPress: () {
+          HapticFeedback.heavyImpact();
+          _showMessageMenu(message, isMe);
+        },
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * .74,
+          ),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(isMe ? 18 : 4),
+              topRight: Radius.circular(isMe ? 4 : 18),
+              bottomLeft: const Radius.circular(18),
+              bottomRight: const Radius.circular(18),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: AppColors.backgroundDark.withValues(alpha: .55),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.airport_shuttle_outlined,
+                  size: 30,
+                  color: isMe ? Colors.white : AppColors.primaryBlue,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '歡迎參觀我的房車',
+                      style: TextStyle(
+                        color: isMe ? Colors.white : AppColors.titleText,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (message.rvInvitationText case final invitation?) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        invitation,
+                        style: TextStyle(
+                          color: isMe
+                              ? Colors.white.withValues(alpha: .78)
+                              : AppColors.bodyText,
+                          fontSize: 12,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: message.senderId.isEmpty
+                          ? null
+                          : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => RVPage(
+                                  uid: message.senderId,
+                                  ownerName: message.senderName,
+                                ),
+                              ),
+                            ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                      ),
+                      child: const Text('參觀'),
                     ),
                   ],
                 ),

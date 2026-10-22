@@ -76,6 +76,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
   List<MapEntry<String, int>> _materialItems = [];
   List<MapEntry<String, int>> _usableItems = [];
+  List<MapEntry<String, int>> _decorationItems = [];
   List<MapEntry<String, int>> _collectableItems = [];
   List<MapEntry<String, List<int>>> _memoryItems = [];
 
@@ -92,6 +93,7 @@ class _InventoryPageState extends State<InventoryPage> {
   int _currentTab = 0;
   int? _selectedMaterialIndex;
   int? _selectedItemIndex;
+  int? _selectedDecorationIndex;
   int? _selectedCollectableIndex;
   int? _selectedMemoryIndex;
 
@@ -135,6 +137,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
         List<MapEntry<String, int>> loadedMats = [];
         List<MapEntry<String, int>> loadedItems = [];
+        List<MapEntry<String, int>> loadedDecorations = [];
         List<MapEntry<String, int>> loadedCollectables = [];
         List<MapEntry<String, List<int>>> loadedMems = [];
         List<String> loadedAvatars = avatarsList
@@ -168,6 +171,11 @@ class _InventoryPageState extends State<InventoryPage> {
                 loadedItems.add(MapEntry(key, qty));
               }
             }
+          } else if (key.startsWith('[decoration]')) {
+            if (value is num) {
+              final qty = value.toInt();
+              if (qty > 0) loadedDecorations.add(MapEntry(key, qty));
+            }
           } else if (key.startsWith(CollectableRef.inventoryPrefix)) {
             // 玩家製作品 / 收藏品。Artifact-backed 的資料稍後 Local-first 查詢。
             if (value is num) {
@@ -200,6 +208,7 @@ class _InventoryPageState extends State<InventoryPage> {
           setState(() {
             _materialItems = loadedMats;
             _usableItems = loadedItems;
+            _decorationItems = loadedDecorations;
             _collectableItems = loadedCollectables;
             _artifactByInventoryKey = artifactByInventoryKey;
             _memoryItems = loadedMems;
@@ -210,6 +219,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
             if (_materialItems.isNotEmpty) _selectedMaterialIndex = 0;
             if (_usableItems.isNotEmpty) _selectedItemIndex = 0;
+            if (_decorationItems.isNotEmpty) _selectedDecorationIndex = 0;
             if (_collectableItems.isNotEmpty) _selectedCollectableIndex = 0;
             if (_memoryItems.isNotEmpty) _selectedMemoryIndex = 0;
             _isLoading = false;
@@ -591,9 +601,11 @@ class _InventoryPageState extends State<InventoryPage> {
               const SizedBox(width: 12),
               _buildTabItem('道具', 1),
               const SizedBox(width: 12),
-              _buildTabItem('收藏', 2),
+              _buildTabItem('裝飾', 2),
               const SizedBox(width: 12),
-              _buildTabItem('記憶殘片', 3),
+              _buildTabItem('收藏', 3),
+              const SizedBox(width: 12),
+              _buildTabItem('記憶殘片', 4),
             ],
           ),
         ),
@@ -639,8 +651,9 @@ class _InventoryPageState extends State<InventoryPage> {
     int itemCount = 0;
     if (_currentTab == 0) itemCount = _materialItems.length;
     if (_currentTab == 1) itemCount = _usableItems.length;
-    if (_currentTab == 2) itemCount = _collectableItems.length;
-    if (_currentTab == 3) itemCount = _memoryItems.length;
+    if (_currentTab == 2) itemCount = _decorationItems.length;
+    if (_currentTab == 3) itemCount = _collectableItems.length;
+    if (_currentTab == 4) itemCount = _memoryItems.length;
 
     // 前 25 格維持 5x5；超過 25 件後 itemCount 直接繼續增加。
     // GridView 會每 5 個自動建立下一 row，並保持垂直捲動。
@@ -661,9 +674,12 @@ class _InventoryPageState extends State<InventoryPage> {
         if (_currentTab == 0) isSelected = (_selectedMaterialIndex == index);
         if (_currentTab == 1) isSelected = (_selectedItemIndex == index);
         if (_currentTab == 2) {
+          isSelected = (_selectedDecorationIndex == index);
+        }
+        if (_currentTab == 3) {
           isSelected = (_selectedCollectableIndex == index);
         }
-        if (_currentTab == 3) isSelected = (_selectedMemoryIndex == index);
+        if (_currentTab == 4) isSelected = (_selectedMemoryIndex == index);
 
         return GestureDetector(
           onTap: () {
@@ -671,8 +687,9 @@ class _InventoryPageState extends State<InventoryPage> {
               setState(() {
                 if (_currentTab == 0) _selectedMaterialIndex = index;
                 if (_currentTab == 1) _selectedItemIndex = index;
-                if (_currentTab == 2) _selectedCollectableIndex = index;
-                if (_currentTab == 3) _selectedMemoryIndex = index;
+                if (_currentTab == 2) _selectedDecorationIndex = index;
+                if (_currentTab == 3) _selectedCollectableIndex = index;
+                if (_currentTab == 4) _selectedMemoryIndex = index;
               });
             }
           },
@@ -709,7 +726,10 @@ class _InventoryPageState extends State<InventoryPage> {
   Widget _buildActiveSlot(int index) {
     if (_currentTab == 0) return _buildGeneralItemSlot(_materialItems[index]);
     if (_currentTab == 1) return _buildGeneralItemSlot(_usableItems[index]);
-    if (_currentTab == 2)
+    if (_currentTab == 2) {
+      return _buildGeneralItemSlot(_decorationItems[index]);
+    }
+    if (_currentTab == 3)
       return _buildCollectableSlot(_collectableItems[index]);
     return _buildMemorySlot(_memoryItems[index]);
   }
@@ -1019,6 +1039,23 @@ class _InventoryPageState extends State<InventoryPage> {
     }
 
     if (_currentTab == 2) {
+      if (_selectedDecorationIndex == null ||
+          _selectedDecorationIndex! >= _decorationItems.length) {
+        return _emptyDetail();
+      }
+      final itemData = _decorationItems[_selectedDecorationIndex!];
+      final def = InventoryDictionary.get(itemData.key);
+      return _detailLayout(
+        def.nameEn,
+        def.nameZh,
+        def.description,
+        def.imagePath,
+        null,
+        imageFit: BoxFit.contain,
+      );
+    }
+
+    if (_currentTab == 3) {
       if (_selectedCollectableIndex == null ||
           _selectedCollectableIndex! >= _collectableItems.length) {
         return _emptyDetail();

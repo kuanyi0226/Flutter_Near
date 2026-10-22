@@ -8,6 +8,12 @@ class ChatMessage {
   static const String feastType = 'feast';
   static const String weatherType = 'weather';
   static const String diaryShareType = 'diary_share';
+  static const String rvInvitationType = 'rv_invitation';
+  static const List<String> rvInvitationOptions = <String>[
+    '來人呀！幫我的植物澆水',
+    '來我的房車聽歌吧！',
+    '我的房車有新的裝潢',
+  ];
 
   final String messageId;
   final String messageType;
@@ -19,6 +25,9 @@ class ChatMessage {
   final String? senderTitle;
   final String? senderAvatar;
   final String? senderBadge;
+
+  /// 房車邀請的固定附言；null 代表「無」。
+  final String? rvInvitationText;
 
   /// Guardian blessing fields. Null for normal chat messages.
   final String? guardianId;
@@ -49,6 +58,7 @@ class ChatMessage {
     this.senderTitle,
     this.senderAvatar,
     this.senderBadge,
+    this.rvInvitationText,
     this.guardianId,
     this.tokenItemId,
     this.blessingText,
@@ -70,6 +80,8 @@ class ChatMessage {
   bool get isWeather => messageType == weatherType && weatherData != null;
 
   bool get isDiaryShare => messageType == diaryShareType;
+
+  bool get isRVInvitation => messageType == rvInvitationType;
 
   bool get isClaimed => claimedBy != null && claimedBy!.isNotEmpty;
 
@@ -112,6 +124,12 @@ class ChatMessage {
     final weatherData = rawWeatherData is Map
         ? WeatherMessageData.tryParse(Map<String, dynamic>.from(rawWeatherData))
         : null;
+    final rawRVInvitationText = json['rvInvitationText'];
+    final rvInvitationText =
+        rawRVInvitationText is String &&
+            rvInvitationOptions.contains(rawRVInvitationText)
+        ? rawRVInvitationText
+        : null;
 
     return ChatMessage(
       messageId: messageId,
@@ -124,6 +142,7 @@ class ChatMessage {
       senderTitle: json['senderTitle'] as String?,
       senderAvatar: json['senderAvatar'] as String?,
       senderBadge: json['senderBadge'] as String?,
+      rvInvitationText: rvInvitationText,
       guardianId: json['guardianId'] as String?,
       tokenItemId: json['tokenItemId'] as String?,
       blessingText: json['blessingText'] as String?,
@@ -156,6 +175,10 @@ class ChatMessage {
       if (collectableData != null) 'collectableData': collectableData,
       if (feastEndsAt != null) 'feastEndsAt': Timestamp.fromDate(feastEndsAt!),
       if (weatherData != null) 'weatherData': weatherData!.toMap(),
+      if (isRVInvitation &&
+          rvInvitationText != null &&
+          rvInvitationOptions.contains(rvInvitationText))
+        'rvInvitationText': rvInvitationText,
     };
   }
 }
