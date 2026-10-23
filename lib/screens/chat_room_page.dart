@@ -204,6 +204,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   late ChatroomService _chatroomService;
   late final WeatherService _weatherService;
   StreamSubscription<List<ChatMessage>>? _messageSubscription;
+  Timer? _deferredInitializationTimer;
+  bool _deferredStationInitializationStarted = false;
   List<ChatMessage> _cachedMessages = const <ChatMessage>[];
   bool _messagesLoading = true;
   bool _initialMessagesSynced = false;
@@ -294,8 +296,39 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _chatroomService = ChatroomService(stationId: widget.station.id);
     _weatherService = WeatherService();
     _radioService = RadioService();
-    _chatInventoryFuture = _loadChatInventory();
+    // 首批訊息優先。若網路沒有及時回應，最多保留三秒優先窗口，
+    // 避免非必要初始化永久停住。
+    _deferredInitializationTimer = Timer(
+      const Duration(seconds: 3),
+      _startDeferredStationInitialization,
+    );
     _loadStream();
+
+    if (widget.isDimensionalConnection && widget.dimensionalEndTime != null) {
+      // 次元連結倒數屬於必要狀態，不等待訊息載入。
+      _startDimensionalTimer();
+    }
+  }
+
+  void _startDeferredStationInitialization() {
+    if (_deferredStationInitializationStarted ||
+        !mounted ||
+        _routeExitInProgress) {
+      return;
+    }
+    _deferredStationInitializationStarted = true;
+    _deferredInitializationTimer?.cancel();
+    _deferredInitializationTimer = null;
+
+    // 讓訊息完成後的畫面先繪製，再啟動其餘站點功能。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _routeExitInProgress) return;
+      _initializeDeferredStationResources();
+    });
+  }
+
+  void _initializeDeferredStationResources() {
+    _chatInventoryFuture = _loadChatInventory();
     _stationStatusSubscription = _chatroomService.streamChatRoomStatus().listen(
       (status) {
         if (!mounted) return;
@@ -333,9 +366,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       unawaited(_handleLimitedTimeEventStationVisit());
     });
 
-    if (widget.isDimensionalConnection && widget.dimensionalEndTime != null) {
-      _startDimensionalTimer();
-    } else {
+    if (!widget.isDimensionalConnection) {
       _startLocationCheckTimer();
     }
 
@@ -969,6 +1000,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _feastTicker = null;
     _weatherStatusExpiryTimer?.cancel();
     _weatherStatusExpiryTimer = null;
+    _deferredInitializationTimer?.cancel();
+    _deferredInitializationTimer = null;
     unawaited(_stationStatusSubscription?.cancel());
     _stationStatusSubscription = null;
     unawaited(_messageSubscription?.cancel());
@@ -983,9 +1016,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _routeExitInProgress = true;
     _stopStationResources();
     if (mounted) setState(() {});
-    await _leaveInterestPresenceOnce();
-    if (!mounted) return;
+    final presenceLeaveFuture = _leaveInterestPresenceOnce();
     if (Navigator.canPop(context)) Navigator.of(context).pop(result);
+    await presenceLeaveFuture;
   }
 
   Future<void> _leaveAndRemoveChatRoute() async {
@@ -995,9 +1028,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _routeExitInProgress = true;
     _stopStationResources();
     if (mounted) setState(() {});
-    await _leaveInterestPresenceOnce();
-    if (!navigator.mounted || !chatRoute.isActive) return;
-    navigator.removeRoute(chatRoute);
+    final presenceLeaveFuture = _leaveInterestPresenceOnce();
+    if (navigator.mounted && chatRoute.isActive) {
+      navigator.removeRoute(chatRoute);
+    }
+    await presenceLeaveFuture;
   }
 
   void _handleWikiEditorVisibilityChanged(bool isVisible) {
@@ -1109,6 +1144,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               _hasMoreMessages = messages.length >= _messageLimit;
               _messagesError = null;
             });
+            if (isInitialSnapshot) {
+              _startDeferredStationInitialization();
+            }
             if (isInitialSnapshot && !snapshotFromCache) {
               _initialMessagesSynced = true;
             }
@@ -1174,6 +1212,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               _isLoadingMoreMessages = false;
               _messagesError = error;
             });
+            if (!isLoadingMore) {
+              _startDeferredStationInitialization();
+            }
           },
         );
   }

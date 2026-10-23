@@ -378,21 +378,23 @@ class _StationSelectionPageState extends State<StationSelectionPage>
     _stopRefreshTimer();
 
     try {
-      await StationService.trackStationVisit(station.id);
-      if (!mounted) return;
+      // 每日走訪紀錄不影響聊天室讀取與站點權限，背景執行即可。
+      // 服務內仍保留 SQLite 去重與 Firestore transaction，避免改變資料語意。
+      unawaited(StationService.trackStationVisit(station.id));
       await Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => ChatRoomPage(station: station)),
       );
     } finally {
       if (mounted) {
-        _isStationRouteOpen = false;
+        setState(() {
+          _isStationRouteOpen = false;
+          _isEnteringStation = false;
+        });
         if (_isAppActive) {
-          await _updateNearbyStations();
-        }
-        if (mounted) {
           _startRefreshTimer();
-          setState(() => _isEnteringStation = false);
+          // 返回選站頁後先恢復點擊；定位刷新不再阻塞下一次進站。
+          unawaited(_updateNearbyStations());
         }
       }
     }
