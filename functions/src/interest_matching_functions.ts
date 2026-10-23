@@ -1240,20 +1240,26 @@ export const respondToStationMatch = onCall(async (request) => {
     const reasonIds = stringList(match.reasonIds, 3);
     const requesterTopicPreviews = matchTopicPreviews(match.requesterTopicPreviews);
     const recipientTopicPreviews = matchTopicPreviews(match.recipientTopicPreviews);
-    const requesterCard = publicCard(
-      recipientUser.data() ?? {},
-      sharedCategoryIds,
-      reasonIds,
-      commonQuestionIds,
-      requesterTopicPreviews,
-    );
-    const recipientCard = publicCard(
-      requesterUser.data() ?? {},
-      sharedCategoryIds,
-      reasonIds,
-      commonQuestionIds,
-      recipientTopicPreviews,
-    );
+    const requesterCard = {
+      ...publicCard(
+        recipientUser.data() ?? {},
+        sharedCategoryIds,
+        reasonIds,
+        commonQuestionIds,
+        requesterTopicPreviews,
+      ),
+      uid: recipientUid,
+    };
+    const recipientCard = {
+      ...publicCard(
+        requesterUser.data() ?? {},
+        sharedCategoryIds,
+        reasonIds,
+        commonQuestionIds,
+        recipientTopicPreviews,
+      ),
+      uid: requesterUid,
+    };
     const inboxExpiresAt = admin.firestore.Timestamp.fromMillis(nowMs + acceptedMatchTtlMs);
     match.status = "accepted";
     match.expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + matchTtlMs);

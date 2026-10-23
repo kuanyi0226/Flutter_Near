@@ -19,6 +19,7 @@ import '../services/achievement_service.dart';
 import '../services/auth_service.dart';
 import '../services/avatar_cache_manager.dart';
 import '../services/badge_service.dart';
+import '../services/contact_service.dart';
 import '../services/station/chatroom_service.dart';
 import '../services/station/radio_service.dart';
 import '../services/location_service.dart';
@@ -226,6 +227,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   Timer? _feastTicker;
 
   final InterestService _interestService = InterestService();
+  final ContactService _contactService = ContactService();
   StationMatchingSnapshot? _matchingSnapshot;
   Timer? _presenceRefreshTimer;
   Timer? _matchingTriggerTimer;
@@ -713,6 +715,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       final uid = AppData.stationUser?.uid;
       if (uid != null && uid.isNotEmpty) {
         try {
+          await _contactService.upsertMatchedContact(
+            ownerUid: uid,
+            cardData: result.cardData,
+          );
+        } catch (_) {
+          _chatMessengerKey.currentState?.showSnackBar(
+            const SnackBar(content: Text('已交換呼號，但通訊錄暫時無法更新')),
+          );
+        }
+        try {
           if (await _interestService.hasSeenResonanceCard(uid, matchId)) {
             return;
           }
@@ -721,7 +733,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           // SQLite 暫時失敗時仍顯示本次卡片；記憶體集合可避免同頁重複。
         }
       }
-      if (mounted && !_routeExitInProgress) _showResonanceCard(result.cardData);
+      if (mounted && !_routeExitInProgress) {
+        await _showResonanceExchangePrompt(result.cardData);
+      }
       return;
     }
     if (result.status != 'pending' || _shownMatchPromptIds.contains(matchId)) {
@@ -907,6 +921,29 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         child: ResonanceCard(data: cardData, messenger: messenger),
       ),
     );
+  }
+
+  Future<void> _showResonanceExchangePrompt(
+    Map<String, dynamic> cardData,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('呼號交換完成'),
+          content: const Text('雙方都同意交換呼號，可以到荒野通訊局透過呼號寄信給對方。'),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('查看對方興趣小卡'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && !_routeExitInProgress) _showResonanceCard(cardData);
   }
 
   @override

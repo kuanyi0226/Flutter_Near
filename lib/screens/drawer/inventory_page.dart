@@ -14,6 +14,7 @@ import '../../services/station/radio_service.dart';
 import '../../widgets/turntable_widget.dart';
 import '../../widgets/stamp_book_widget.dart';
 import '../../services/transaction_service.dart';
+import 'contacts_page.dart';
 import 'resource_catalog_page.dart';
 
 class _InventoryImageFallback extends StatelessWidget {
@@ -332,6 +333,12 @@ class _InventoryPageState extends State<InventoryPage> {
     ).push(MaterialPageRoute<void>(builder: (_) => const StampBookWidget()));
   }
 
+  Future<void> _openContacts() {
+    return Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const ContactsPage()));
+  }
+
   // 🌟 3. 新增合成投影的方法
   Future<void> _synthesizeAvatar(String avatarId) async {
     final uid = AppData.stationUser?.uid;
@@ -505,6 +512,8 @@ class _InventoryPageState extends State<InventoryPage> {
                   _openResourceCatalog();
                 case 'stamps':
                   _openStampBook();
+                case 'contacts':
+                  _openContacts();
               }
             },
             itemBuilder: (context) => const [
@@ -525,6 +534,16 @@ class _InventoryPageState extends State<InventoryPage> {
                     Icon(Icons.auto_stories_rounded, color: Color(0xFFD7B56D)),
                     SizedBox(width: 10),
                     Text('紀念章冊', style: TextStyle(color: AppColors.titleText)),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'contacts',
+                child: Row(
+                  children: [
+                    Icon(Icons.contacts_rounded, color: Color(0xFFD7B56D)),
+                    SizedBox(width: 10),
+                    Text('通訊錄', style: TextStyle(color: AppColors.titleText)),
                   ],
                 ),
               ),

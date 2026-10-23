@@ -6,6 +6,8 @@ import 'package:firebase_storage/firebase_storage.dart';
 import '../../services/mail_service.dart';
 import '../../materials/app_data.dart';
 import '../../materials/inventory_dictionary.dart';
+import '../../screens/drawer/contacts_page.dart';
+import '../../services/contact_service.dart';
 import '../../services/station_service.dart';
 
 class MailSenderWidget extends StatefulWidget {
@@ -44,6 +46,11 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
   // 呼號鎖定資料
   final TextEditingController _targetNameCtrl = TextEditingController();
   final List<int> _frequencyCode = [0, 0, 0, 0];
+  final List<FixedExtentScrollController> _frequencyControllers =
+      List<FixedExtentScrollController>.generate(
+        4,
+        (_) => FixedExtentScrollController(),
+      );
   String? _targetUid;
 
   // 撰寫資料
@@ -59,6 +66,9 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
   @override
   void dispose() {
     _targetNameCtrl.dispose();
+    for (final controller in _frequencyControllers) {
+      controller.dispose();
+    }
     _titleCtrl.dispose();
     _contentCtrl.dispose();
     super.dispose();
@@ -101,6 +111,39 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
         backgroundColor: isError ? Colors.red.shade800 : Colors.brown.shade700,
       ),
     );
+  }
+
+  Future<void> _selectContact() async {
+    FocusScope.of(context).unfocus();
+    final contact = await Navigator.of(context).push<ContactEntry>(
+      MaterialPageRoute<ContactEntry>(
+        builder: (_) => const ContactsPage(selectionMode: true),
+      ),
+    );
+    if (!mounted || contact == null) return;
+    if (!RegExp(r'^\d{4}$').hasMatch(contact.callSign)) {
+      _showMessage('這位聯絡人的呼號不是 4 位數字，無法自動填入', isError: true);
+      return;
+    }
+
+    final digits = contact.callSign
+        .split('')
+        .map(int.parse)
+        .toList(growable: false);
+    setState(() {
+      _targetNameCtrl.text = contact.nickname;
+      _targetUid = null;
+      for (var index = 0; index < _frequencyCode.length; index += 1) {
+        _frequencyCode[index] = digits[index];
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (var index = 0; index < _frequencyControllers.length; index += 1) {
+        final controller = _frequencyControllers[index];
+        if (controller.hasClients) controller.jumpToItem(digits[index]);
+      }
+    });
   }
 
   // ==========================================
@@ -623,6 +666,19 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
             ),
           ),
 
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _selectContact,
+            icon: const Icon(Icons.contacts_rounded, size: 18),
+            label: const Text('從通訊錄自動填入'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.cyanAccent,
+              side: BorderSide(
+                color: Colors.cyanAccent.withValues(alpha: 0.55),
+              ),
+            ),
+          ),
+
           // 🌟 修改：動態縮減間距
           SizedBox(height: isKeyboardUp ? 12 : 20),
 
@@ -767,6 +823,7 @@ class _MailSenderWidgetState extends State<MailSenderWidget> {
         border: Border.all(color: Colors.white12),
       ),
       child: ListWheelScrollView.useDelegate(
+        controller: _frequencyControllers[index],
         itemExtent: 45,
         physics: const FixedExtentScrollPhysics(),
         perspective: 0.005,
