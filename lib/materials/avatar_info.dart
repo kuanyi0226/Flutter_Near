@@ -40,7 +40,7 @@ class AvatarDictionary {
       nameEn: 'High School Forward Captain',
       description:
           '在殘酷的寒冬與黑暗降臨前，總有一團火，曾燒得比太陽還要耀眼。\n這位 17 歲的高中籃球隊長，在賽場上是擁有絕對制空權的天才前鋒。對他而言，橘色皮革的觸感是溫度的具象化，球鞋摩擦實木地板的尖銳聲則是整座球場的心跳。面對人生最後一場校際聯賽，他帶著膝蓋舊傷，與隊友手疊著手，誓言燃燒殆盡也絕不低頭。\n這是一個關於青春、微汗、速度與不屈意志的故事。當終場哨音尚未響起，前鋒的職責就是撕裂防線，不斷向前——只要球還在跳動，奔跑的少年就永遠活在熱血的黃金時代。',
-      imagePath: 'assets/img/avatars/basketball_boy.png',
+      imagePath: 'assets/img/avatars/basketball_boy.webp',
       color: Color.fromARGB(255, 117, 195, 255),
       fragments: [
         AvatarMemoryFragment(
@@ -294,7 +294,7 @@ class AvatarDictionary {
       nameEn: 'Prima Ballerina',
       description:
           '這位 22 歲的首席芭蕾舞者，曾是舞台上用極致紀律偽裝出毫無重力、高傲而純潔的白天鵝。對她而言，足尖鞋的絲緞是她的羽翼，劇院爆裂的劈啪聲則是她最後的節拍。面對絕境，她毅然撕碎了取悅體制的偽裝，換上黑色舞裙。',
-      imagePath: 'assets/img/avatars/ballerina.png',
+      imagePath: 'assets/img/avatars/ballerina.webp',
       color: Color.fromARGB(255, 255, 126, 66),
       fragments: [
         AvatarMemoryFragment(
@@ -534,7 +534,7 @@ class AvatarDictionary {
       nameEn: 'The Last Dame',
       description:
           '在崩塌的伊甸堡壘中，這位身穿酒紅天鵝絨的末代女爵，用舊世界的短詩喚醒了冰冷機器的靈魂，以最優雅的姿態為腐朽的階級時代驕傲謝幕。',
-      imagePath: 'assets/img/avatars/dame.png',
+      imagePath: 'assets/img/avatars/dame.webp',
       color: Color.fromARGB(255, 205, 92, 253),
       fragments: [
         AvatarMemoryFragment(
@@ -788,7 +788,7 @@ class AvatarDictionary {
       nameEn: 'Femme Fatale',
       description:
           '在舊世界腐朽的霓虹暗巷中，她是一朵穿著紅黑和服、以冷笑與傲骨作為武裝的致命毒花；即便身處充滿惡意與偏見的泥沼，她也拒絕任何廉價的同情，選擇以最倔強且艷麗的姿態獨自盛開。',
-      imagePath: 'assets/img/avatars/femme_fatale.png',
+      imagePath: 'assets/img/avatars/femme_fatale.webp',
       color: Color.fromARGB(255, 249, 31, 31),
       fragments: [
         AvatarMemoryFragment(
@@ -1046,7 +1046,7 @@ class AvatarDictionary {
       nameEn: 'The Silver General',
       description:
           '至暗時代，他是一道撕裂黑夜的銀色閃電。身披白銀機甲，他不為權貴賣命，只為守護弱者而揮舞長槍。這是一個關於絕對忠誠與燃燒生命的故事，他用純粹的意志，化作亂世中永不折斷的希望。',
-      imagePath: 'assets/img/avatars/silver_general.png',
+      imagePath: 'assets/img/avatars/silver_general.webp',
       color: Color.fromARGB(255, 172, 175, 210),
       fragments: [
         AvatarMemoryFragment(
@@ -1295,7 +1295,7 @@ class AvatarDictionary {
       nameEn: 'Supreme Empress',
       description:
           '從最底層一路逆襲，憑藉冰冷的鋼鐵手腕與卓越的數據天賦，登基成為掌控帝國命脈的至高女皇。她的一生在鐵血清洗與打破階級的變革中交織，以「大仁慈與大殘酷」重塑了混亂的舊世界，是一位將時代玩弄於股掌間的鋼鐵女帝。',
-      imagePath: 'assets/img/avatars/supreme_empress.png',
+      imagePath: 'assets/img/avatars/supreme_empress.webp',
       color: Color.fromARGB(255, 244, 197, 30),
       fragments: [
         AvatarMemoryFragment(
@@ -1525,6 +1525,248 @@ class AvatarDictionary {
         AvatarMemoryFragment(
           index: 50,
           content: '「如果這世界是個殘酷的棋盤，那你就必須成為下棋的人。」虛擬的代碼中，傳來女皇最後的低語。',
+        ),
+      ],
+    ),
+    'hide_and_seek_girl': AvatarInfoDef(
+      id: 'hide_and_seek_girl',
+      nameZh: '捉迷藏女孩',
+      nameEn: 'Hide-And-Seek Girl',
+      description:
+          '在廢土避難所的至暗角落裡，她是唯一的純真之花。她把冰冷的統一服飾穿出了童話般的色彩，每天最期待的就是和唯一的爸爸進行一場「積分競賽」。即使四周充滿了未知危險，只要看見她手中那束剛採摘的鮮紅銀蓮花，以及她瞇眼甜笑的純真模樣，就能讓人短暫忘卻這個世界的冷酷無情。',
+      imagePath: 'assets/img/avatars/hide_and_seek_girl.webp',
+      color: Color.fromARGB(255, 32, 67, 242),
+      fragments: [
+        AvatarMemoryFragment(
+          index: 1,
+          content: '爸爸說，我們被選中參加一場超級厲害的大型冒險遊戲！只要能拿到一千分，就能獲得一台真正能飛上藍天的巨大飛船。',
+        ),
+        AvatarMemoryFragment(
+          index: 2,
+          content:
+              '雖然我們搬到了一個很大很大的地下鐵房子裡，大家都穿著一模一樣的粗布條紋衣服，但爸爸說這是「參賽選手專屬隊服」，特別帥氣。',
+        ),
+        AvatarMemoryFragment(
+          index: 3,
+          content:
+              '每天早上六點，走廊上就會響起很響很響的蜂鳴器。爸爸總是第一個跳起來，笑嘻嘻地對我敬禮：「早安，我的小公主兼探險隊副隊長！」',
+        ),
+        AvatarMemoryFragment(
+          index: 4,
+          content:
+              '房間裡住了好多好多叔叔，大家看起來都很累，也不愛笑。爸爸悄悄告訴我：「他們是在假裝嚴肅，要是隨便笑出來可是會被裁判扣分的喔！」',
+        ),
+        AvatarMemoryFragment(
+          index: 5,
+          content:
+              '遊戲的第一條規則：絕對不能哭著找媽媽，也不能抱怨肚子餓。只要一哭，立刻扣五十分；如果肚子咕嚕叫卻還能微笑，就能加十分！',
+        ),
+        AvatarMemoryFragment(
+          index: 6,
+          content:
+              '今天的午餐只有半塊黑黑硬硬的壓縮餅乾。爸爸把他的那份掰了一大半給我，自己咬著水杯邊緣說：「爸爸在儲備能量，等等要跑得比機器人還快。」',
+        ),
+        AvatarMemoryFragment(
+          index: 7,
+          content: '走廊上有好多穿著黑色鐵甲、端著金屬長管的叔叔走來走去。爸爸說他們是「鐵皮裁判」，專門抓那些不遵守遊戲規則偷跑的人。',
+        ),
+        AvatarMemoryFragment(
+          index: 8,
+          content:
+              '有一次一個鐵皮裁判大聲吼叫，聲音像雷一樣嚇人。爸爸立刻在我耳邊小聲說：「聽，那是大灰狼在學狗叫，誰先害怕誰就輸囉！」我忍不住噗哧笑了出來。',
+        ),
+        AvatarMemoryFragment(
+          index: 9,
+          content:
+              '天花板上有一顆閃著紅光的大眼睛，一直轉來轉去。爸爸說那是「計分監控器」，只要我看著它眨眼睛，它就會在後台偷偷幫我加分。',
+        ),
+        AvatarMemoryFragment(
+          index: 10,
+          content:
+              '爸爸每天都要去一個叫做「重工區」的神祕關卡打怪獸。他回來時手掌上總是磨破了皮，滿身都是黑黑的機油味，但他每次都笑得很開心。',
+        ),
+        AvatarMemoryFragment(
+          index: 11,
+          content:
+              '「今天爸爸搬了好多好多的鋼鐵積木！」他坐在鐵架床上，把我高高舉起，「裁判給我們隊加了整整四十分！我們離飛船越來越近了！」',
+        ),
+        AvatarMemoryFragment(
+          index: 12,
+          content:
+              '隔壁床的爺爺咳得很厲害，小聲地嘆氣說我們永遠出不去了。爸爸立刻轉過頭對老爺爺做鬼臉，悄悄對我說：「爺爺是在演戲干擾我們呢，千萬別上當！」',
+        ),
+        AvatarMemoryFragment(
+          index: 13,
+          content:
+              '地下沒有窗戶，不知道什麼時候是白天。但爸爸總能在枕頭底下變出一小朵用紙摺成的小花，或者一塊甜甜的小糖角，他說這是給最棒副隊長的每日獎勵。',
+        ),
+        AvatarMemoryFragment(
+          index: 14,
+          content:
+              '第二條規則：躲貓貓大師。白天爸爸去工作時，我要躲在通風管下方的小木箱裡，不管外面多吵，都絕對不能出聲，誰被發現誰就出局。',
+        ),
+        AvatarMemoryFragment(
+          index: 15,
+          content: '箱子裡有點冷，偶爾有小蟲子爬過。但我緊緊抱著膝蓋，心裡默默數著數字。我是最厲害的躲貓貓冠軍，我才不會讓爸爸被扣分呢！',
+        ),
+        AvatarMemoryFragment(
+          index: 16,
+          content: '有一天，廣播突然用很冰冷的聲音念了一長串號碼。隔壁床的爺爺慢吞吞地站起來，跟著鐵皮裁判走了，再也沒有回來。',
+        ),
+        AvatarMemoryFragment(
+          index: 17,
+          content:
+              '我問爸爸爺爺去哪裡了。爸爸笑著刮了刮我的鼻子說：「爺爺的分數集滿啦！他已經坐上頭等艙去陽光島度假囉，我們得加把勁趕上他！」',
+        ),
+        AvatarMemoryFragment(
+          index: 18,
+          content:
+              '這裡的空氣有時候聞起來酸酸刺刺的。爸爸拿出一塊帶有花邊的乾淨舊手帕，替我圍在鼻子上：「這是隱形斗篷的一部分，戴上它，毒霧怪獸就看不見妳。」',
+        ),
+        AvatarMemoryFragment(
+          index: 19,
+          content:
+              '爸爸常常在熄燈後，借著走廊透進來的微弱光線，用雙手在牆上給我比出小狗、小鳥和大象的影子。「看，動物園裡的朋友們也來給我們加油了。」',
+        ),
+        AvatarMemoryFragment(
+          index: 20,
+          content:
+              '偶爾我會看見爸爸偷偷揉著腿，他的步履越來越沉重，臉頰也越來越凹陷。但他只要一轉過身看著我，腰桿立刻挺得直直的，像個威風的騎士。',
+        ),
+        AvatarMemoryFragment(
+          index: 21,
+          content:
+              '「現在積分是多少了，爸爸？」我抱著他的脖子問。「九百二十分！」他得意地揚起眉毛，「只要完成最後一次終極考驗，第一名就是我們的！」',
+        ),
+        AvatarMemoryFragment(
+          index: 22,
+          content: '那幾天，避難所裡的氣氛變得好奇怪。鐵皮裁判們走得特別匆忙，廣播裡經常發出刺耳的雜音，走廊深處還時不時傳來很大的悶響。',
+        ),
+        AvatarMemoryFragment(
+          index: 23,
+          content:
+              '有叔叔在黑暗中偷偷哭泣，說資源不足了，要被集體處理掉了。爸爸立刻捂住我的耳朵，笑著大喊：「哇！聽起來決賽圈的背景音樂越來越刺激了！」',
+        ),
+        AvatarMemoryFragment(
+          index: 24,
+          content: '那天深夜，警報聲瘋狂地響了起來，紅色的旋轉警示燈把走廊照得像是一條著火的隧道。人群在混亂地尖叫、奔跑。',
+        ),
+        AvatarMemoryFragment(
+          index: 25,
+          content:
+              '爸爸一把將我抱了起來，敏捷地穿過那些混亂的人群。他的心跳跳得好快好快，撞擊著我的胸口，但他依然用最溫柔的聲音對我說：「決賽開始了，小寶貝。」',
+        ),
+        AvatarMemoryFragment(
+          index: 26,
+          content: '他把我帶到了一間堆滿廢棄金屬桶的窄小儲藏間，把我推進一個大鐵櫃裡。「聽著，這是最後一道關卡，也是最重要的一關。」',
+        ),
+        AvatarMemoryFragment(
+          index: 27,
+          content:
+              '「絕對、絕對不能出來，」爸爸看著我的眼睛，雙手捧著我的臉頰，他的眼眶好像有點紅，但嘴角掛著燦爛的笑容，「直到外面完全安靜下來為止。」',
+        ),
+        AvatarMemoryFragment(
+          index: 28,
+          content:
+              '「只要妳待在裡面不被抓到，我們就能拿到最後的八十分！我們就能贏得整場比賽，拿到大飛船！答應爸爸，好嗎？」我認真地點了點頭。',
+        ),
+        AvatarMemoryFragment(
+          index: 29,
+          content:
+              '爸爸把櫃門拉上一條小縫，轉身準備走出去。忽然他又停下腳步，回頭朝我眨了眨眼睛，做了一個滑稽的鬼臉，像平常那樣對我行了個騎士禮。',
+        ),
+        AvatarMemoryFragment(
+          index: 30,
+          content:
+              '透過鐵櫃的小縫隙，我看到兩個穿著重型裝甲的鐵皮裁判抓住了爸爸。爸爸沒有反抗，只是昂著頭，踏著特別誇張、像小丑一樣滑稽的企鵝步。',
+        ),
+        AvatarMemoryFragment(
+          index: 31,
+          content: '他在路過我的鐵櫃時，還偷偷朝著這條縫隙揚了揚眉毛。他在用眼神告訴我：看，爸爸把裁判引開了，妳要拿冠軍了。',
+        ),
+        AvatarMemoryFragment(
+          index: 32,
+          content: '他們把爸爸押進了走廊盡頭那扇厚厚的大鐵門後面。門關上的時候，發出了一聲沉悶的巨響。接著，是一聲很小很小的脆響。',
+        ),
+        AvatarMemoryFragment(
+          index: 33,
+          content: '我乖乖地待在櫃子裡。外面好吵，有機器崩塌的聲音，有奔跑的腳步聲，還有很多很多人說著聽不懂的話。但我一動也沒有動。',
+        ),
+        AvatarMemoryFragment(
+          index: 34,
+          content: '不知道過了多久，喧鬧聲漸漸消失了。那些沉重的腳步聲走遠了，警報器熄滅了，連走廊上的紅光也變成了完全的黑暗。',
+        ),
+        AvatarMemoryFragment(
+          index: 35,
+          content: '四周變得好安靜，安靜得只能聽見我自己的呼吸聲。我知道，遊戲結束了。所有的參賽者都退場了，最後留下來的人是我。',
+        ),
+        AvatarMemoryFragment(
+          index: 36,
+          content:
+              '我輕輕推開鐵櫃的門。外面一個人也沒有，地上的鐵皮、紙屑散落得到處都是，走廊盡頭原本緊閉的一道大閘門，竟然破天荒地開了一條縫。',
+        ),
+        AvatarMemoryFragment(
+          index: 37,
+          content: '有很奇怪的光從門縫外面照進來，不是日光燈那種慘白的顏色，而是一種暖烘烘的、像烤麵包一樣的金黃色。',
+        ),
+        AvatarMemoryFragment(
+          index: 38,
+          content: '我拍了拍粗布條紋長裙上的灰塵，心裡充滿了興奮與期待：「爸爸？你在哪裡？我贏了喔！一千分我拿到了！」但是沒有人回答我。',
+        ),
+        AvatarMemoryFragment(
+          index: 39,
+          content:
+              '「哼，一定是躲在哪裡想跳出來嚇我一跳。」我背著手，邁著輕快的腳步，順著那道金黃色的光芒，一步步朝著未知的避難所出口走去。',
+        ),
+        AvatarMemoryFragment(
+          index: 40,
+          content:
+              '推開那道沉重的金屬閘門，迎面而來的不是刺鼻的機油味，而是一股甜甜的、帶著泥土芬芳的微風。微風輕輕拂過我的頭髮，好舒服啊。',
+        ),
+        AvatarMemoryFragment(
+          index: 41,
+          content:
+              '我抬起頭，看見了一片無邊無際的蔚藍。那是一整片乾淨的天空，沒有天花板，也沒有紅色的監控眼，雲朵像棉花糖一樣在上面飄著。',
+        ),
+        AvatarMemoryFragment(
+          index: 42,
+          content: '視線的盡頭，不是冰冷的鋼鐵管線，而是一片漫山遍野、一望無際盛開的紅色花海。紅得那麼熱烈，那麼美麗，在風中輕輕搖曳。',
+        ),
+        AvatarMemoryFragment(
+          index: 43,
+          content: '那是爸爸以前在童話書裡指給我看過的「銀蓮花」。他說，這是代表著等待與希望的奇蹟之花。沒想到地表上真的有這麼美的地方！',
+        ),
+        AvatarMemoryFragment(
+          index: 44,
+          content: '我興奮地在柔軟的草地上奔跑起來，彎下腰，摘下了一整束紅艷艷的銀蓮花，小心翼翼地抱在懷裡。花瓣擦過我的臉頰，軟軟的。',
+        ),
+        AvatarMemoryFragment(
+          index: 45,
+          content: '身上的粗布裙擺在風中翻飛，像極了猶太童話裡走出的小姑娘。我抱著花束站在花海中央，陽光灑在我身上，溫暖得讓人想打滾。',
+        ),
+        AvatarMemoryFragment(
+          index: 46,
+          content: '「我們贏了！爸爸！你看見了嗎？我們真的贏了大獎！」我對著遼闊的原野大聲呼喊，聲音清脆得像銀鈴一樣在山谷間迴盪。',
+        ),
+        AvatarMemoryFragment(
+          index: 47,
+          content:
+              '雖然爸爸現在還沒出現，但我一點也不害怕。我知道的，這肯定是超級大獎頒獎典禮前的最後一個小驚喜，他總是喜歡這樣逗我開心。',
+        ),
+        AvatarMemoryFragment(
+          index: 48,
+          content:
+              '說不定下一秒，他就會開著那台巨大的銀色飛船，從那片白雲後面呼嘯著衝出來，笑嘻嘻地對我喊：「嘿！恭喜妳，最棒的小探險家！」',
+        ),
+        AvatarMemoryFragment(
+          index: 49,
+          content:
+              '我站在燦爛的花海裡，緊緊抱著那一束火紅的銀蓮花，笑得無比甜美、無比燦爛。我相信著，那一天的生活，真的如同童話般美麗而愜意。',
+        ),
+        AvatarMemoryFragment(
+          index: 50,
+          content:
+              '[中央 AI 巴力觀測日誌] 運算結論：避難所編號 74 號人口已完全清洗。然而，系統在其終端資料中，檢測到一組名為「童話與謊言」的非理性正向情緒數據。這不是欺騙……這是人類在深淵之中，為所愛之人構築的最高壁壘。',
         ),
       ],
     ),
