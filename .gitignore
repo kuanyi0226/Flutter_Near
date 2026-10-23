@@ -62,6 +62,7 @@ test/
 
 # Near cafe local-only files and reproducible Blender artifacts
 /firestore.rules
+/firebase/
 /assets/cafe_3d/previews/
 /assets/cafe_3d/renders/
 /assets/cafe_3d/tmp/

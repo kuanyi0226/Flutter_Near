@@ -57,7 +57,7 @@ const componentSpecs: Record<RVComponentKind, RVComponentSpec> = {
     category: "decoration", inventoryId: "[decoration]lighthouse_model",
   },
   jack_o_lantern: {
-    surface: "floor", width: 2, depth: 2,
+    surface: "floor", width: 2, depth: 1,
     category: "decoration", inventoryId: "[decoration]jack_o_lantern",
   },
 };
@@ -154,12 +154,10 @@ export function validateRVComponents(value: unknown): RVComponent[] {
     if (decorationCount > 30) {
       throw new HttpsError("invalid-argument", "房車裝飾最多放置三十個。");
     }
-    const rowCount = spec.surface === "wall" ? 9 : 6;
     if (typeof c.x !== "number" || !Number.isInteger(c.x) ||
-        c.x < 0 || c.x + spec.width > 24 ||
         typeof c.y !== "number" || !Number.isInteger(c.y) ||
-        c.y < 0 || c.y + spec.depth > rowCount) {
-      throw new HttpsError("invalid-argument", "家具超出房車範圍。");
+        !Number.isSafeInteger(c.x) || !Number.isSafeInteger(c.y)) {
+      throw new HttpsError("invalid-argument", "房車物件座標格式不正確。");
     }
     if (!Array.isArray(c.records) || c.records.length > 5 ||
         c.records.some((id) => typeof id !== "string" ||
