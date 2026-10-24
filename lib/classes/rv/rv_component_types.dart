@@ -7,6 +7,8 @@ enum RVComponentKind {
   messageBoard,
   lighthouseModel,
   jackOLantern,
+  ntuFuBell,
+  nckuRongyuan,
 }
 
 enum RVComponentCategory { functionalSlot, decoration, circuit }

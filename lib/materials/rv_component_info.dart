@@ -5,8 +5,8 @@ import 'inventory_dictionary.dart';
 
 /// 物件定義 ID 與房車中每件已擺放物件的實例 ID 分開管理。
 class RVComponentInfo {
-  // 房車打包圖統一為 256×256；裁切與場景縮放必須使用相同畫布尺寸，
-  // 否則圖片會只畫在元件格寬的一半。
+  // 圖片畫布尺寸由各素材定義；裁切與場景縮放必須使用相同畫布尺寸，
+  // 才能保留窄高家具與非正方形畫作的原始比例。
   static const imageExtent = 256.0;
 
   final String id;
@@ -25,6 +25,12 @@ class RVComponentInfo {
   final String? visitorActionLabel;
   final String? inventoryId;
   final String? imagePath;
+  final Size imageCanvasSize;
+
+  /// 場景中的圖片寬高倍率。寬度 1 代表剛好填滿家具佔用的網格寬度；
+  /// 高度倍率則套用在依原圖比例算出的高度上，不影響家具實際佔格。
+  final double imageDisplayWidthScale;
+  final double imageDisplayHeightScale;
 
   /// 以 0～1 記錄透明畫布內的有效範圍，縮圖後仍維持相同比例與落地位置。
   final Rect imageContentBounds;
@@ -49,9 +55,14 @@ class RVComponentInfo {
     this.visitorActionLabel,
     this.inventoryId,
     this.imagePath,
+    this.imageCanvasSize = const Size(256, 256),
+    this.imageDisplayWidthScale = 1,
+    this.imageDisplayHeightScale = 1,
     this.imageContentBounds = const Rect.fromLTWH(0, 0, 1, 1),
     this.graphicBuilder,
-  }) : assert((imagePath != null) != (graphicBuilder != null));
+  }) : assert((imagePath != null) != (graphicBuilder != null)),
+       assert(imageDisplayWidthScale > 0),
+       assert(imageDisplayHeightScale > 0);
 
   String? actionLabel({required bool owner}) =>
       owner ? ownerActionLabel : visitorActionLabel;
@@ -220,6 +231,38 @@ abstract final class RVComponentCatalog {
         250 / 256,
         242 / 256,
       ),
+    ),
+    RVComponentKind.ntuFuBell: RVComponentInfo(
+      id: 'ntu_fu_bell',
+      kind: RVComponentKind.ntuFuBell,
+      nameZh: InventoryDictionary.get('[decoration]ntu_fu_bell').nameZh,
+      nameEn: InventoryDictionary.get('[decoration]ntu_fu_bell').nameEn,
+      category: RVComponentCategory.decoration,
+      surface: RVSurface.floor,
+      gridWidth: 4,
+      gridDepth: 2,
+      visualHeight: 8,
+      inventoryId: '[decoration]ntu_fu_bell',
+      imagePath: InventoryDictionary.get('[decoration]ntu_fu_bell').imagePath,
+      imageCanvasSize: const Size(243, 512),
+      imageDisplayWidthScale: 1,
+      imageDisplayHeightScale: 1.2,
+      imageContentBounds: const Rect.fromLTWH(0, 0, 1, 1),
+    ),
+    RVComponentKind.nckuRongyuan: RVComponentInfo(
+      id: 'ncku_rongyuan',
+      kind: RVComponentKind.nckuRongyuan,
+      nameZh: InventoryDictionary.get('[decoration]ncku_rongyuan').nameZh,
+      nameEn: InventoryDictionary.get('[decoration]ncku_rongyuan').nameEn,
+      category: RVComponentCategory.decoration,
+      surface: RVSurface.wall,
+      gridWidth: 5,
+      gridDepth: 4,
+      visualHeight: 3,
+      inventoryId: '[decoration]ncku_rongyuan',
+      imagePath: InventoryDictionary.get('[decoration]ncku_rongyuan').imagePath,
+      imageCanvasSize: const Size(256, 205),
+      imageContentBounds: const Rect.fromLTWH(0, 0, 1, 1),
     ),
   };
 

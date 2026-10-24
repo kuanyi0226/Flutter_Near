@@ -76,6 +76,7 @@ class MemoryRVService extends RVService {
     return status = RVStatus(
       revision: base.revision + 1,
       components: List.of(components),
+      unsupportedComponents: base.unsupportedComponents,
       ownerName: '旅人',
     );
   }
@@ -197,7 +198,7 @@ const player = RVComponent(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('房車只打包壓縮素材，花盆系統圖片為 256×256 並保留透明度', (tester) async {
+  testWidgets('房車素材保留指定最長邊與透明度', (tester) async {
     await tester.runAsync(() async {
       final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
       final bundled = manifest.listAssets();
@@ -215,7 +216,16 @@ void main() {
           bytes.buffer.asUint8List(),
         );
         final frame = await codec.getNextFrame();
-        expect((frame.image.width, frame.image.height), (256, 256));
+        expect(frame.image.width > 0 && frame.image.height > 0, isTrue);
+        final expectedLongestEdge = info.kind == RVComponentKind.ntuFuBell
+            ? 512
+            : 256;
+        expect(
+          frame.image.width > frame.image.height
+              ? frame.image.width
+              : frame.image.height,
+          expectedLongestEdge,
+        );
         final rgba = await frame.image.toByteData(
           format: ui.ImageByteFormat.rawRgba,
         );
@@ -560,6 +570,37 @@ void main() {
           diary.toMap(),
           diary.moved(8, 0).toMap()..['id'] = 'second-diary',
         ],
+      }),
+      throwsFormatException,
+    );
+  });
+
+  test('裝飾上限為 50 個，未支援的新家具會跳過並保留原始資料', () {
+    expect(RVComponent.maxFunctionalSlots, 5);
+    expect(RVComponent.maxDecorations, 50);
+    expect(RVComponent.maxComponents, 55);
+
+    final futureComponent = <String, dynamic>{
+      'id': 'future-decoration',
+      'kind': 'future_decoration',
+      'surface': 'floor',
+      'x': 10,
+      'y': 5,
+      'records': const <String>[],
+    };
+    final status = RVStatus.fromMap({
+      'schemaVersion': 1,
+      'revision': 7,
+      'components': [diary.toMap(), futureComponent],
+    });
+
+    expect(status.components.map((component) => component.id), [diary.id]);
+    expect(status.unsupportedComponents.single, futureComponent);
+    expect(
+      () => RVStatus.fromMap({
+        'schemaVersion': 1,
+        'revision': 7,
+        'components': [diary.toMap()..remove('x')],
       }),
       throwsFormatException,
     );
@@ -950,7 +991,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('rv-warehouse-decoration')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('裝飾 0 / 30'), findsOneWidget);
+    expect(find.textContaining('裝飾 0 / 50'), findsOneWidget);
     expect(find.byKey(const ValueKey('rv-add-diary')), findsNothing);
     expect(
       find.byKey(const ValueKey('rv-add-lighthouse_model')),
@@ -1483,6 +1524,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(moved, isNotNull);
     expect(moved!.x, greaterThan(back.x));
+    await tester.pumpWidget(const SizedBox());
+    scroll.dispose();
+  });
+
+  testWidgets('傅鐘圖片寬度貼齊佔格寬度並保持原始比例', (tester) async {
+    final scroll = ScrollController();
+    const bell = RVComponent(
+      id: 'ntu-fu-bell-scale',
+      kind: RVComponentKind.ntuFuBell,
+      x: 8,
+      y: 2,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            height: 400,
+            child: RVRoomScene(
+              components: const [bell],
+              editing: false,
+              selectedId: null,
+              onSelect: (_) {},
+              onMove: (_) {},
+              controller: scroll,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final info = bell.info;
+    final size = tester.getSize(find.byKey(ValueKey(bell.id)));
+    final cell = math.min(
+      390 / 12,
+      400 / (RVComponent.wallRows + RVComponent.floorRows),
+    );
+    final expectedWidth = info.gridWidth * cell;
+    final contentAspect =
+        info.imageContentBounds.height *
+        info.imageCanvasSize.height /
+        (info.imageContentBounds.width * info.imageCanvasSize.width);
+    expect(size.width, closeTo(expectedWidth, .01));
+    expect(size.height, closeTo(expectedWidth * contentAspect, .01));
+
     await tester.pumpWidget(const SizedBox());
     scroll.dispose();
   });

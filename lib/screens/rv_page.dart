@@ -1061,7 +1061,20 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
       ),
       child: Column(
         children: [
-          Expanded(child: RVFurnitureThumbnail(component: item)),
+          Expanded(
+            child: info.imagePath == null
+                ? RVFurnitureThumbnail(component: item)
+                : Image.asset(
+                    info.imagePath!,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, _, _) => const Icon(
+                      Icons.chair_outlined,
+                      color: RVPalette.cream,
+                    ),
+                  ),
+          ),
           Text(
             item.label,
             maxLines: 1,

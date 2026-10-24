@@ -3,9 +3,9 @@ import * as admin from "firebase-admin";
 
 export type RVPlantSpecies = "red_rose" | "lily" | "hyacinth" | "sunflower";
 
-export type RVComponentKind =
-  "diary" | "turntable" | "flowerpot" | "message_board" |
-  "lighthouse_model" | "jack_o_lantern";
+// 房車家具定義由 Flutter inventory dictionary 管理；後端只保存前端
+// 傳入的家具識別字串，不在這裡複製尺寸、分類或佔位規格。
+export type RVComponentKind = string;
 
 export type RVSurface = "wall" | "floor";
 
@@ -25,42 +25,9 @@ export type RVComponent = {
   x: number; y: number; records: string[]; plant?: RVPlant;
 };
 
-type RVComponentSpec = {
-  surface: RVSurface;
-  width: number;
-  depth: number;
-  category: "functional" | "decoration";
-  placementLimit?: number;
-  inventoryId?: string;
-};
-
-const componentSpecs: Record<RVComponentKind, RVComponentSpec> = {
-  diary: {
-    surface: "floor", width: 3, depth: 2,
-    category: "functional", placementLimit: 1,
-  },
-  turntable: {
-    surface: "floor", width: 5, depth: 2,
-    category: "functional", placementLimit: 1,
-  },
-  flowerpot: {
-    surface: "floor", width: 2, depth: 2,
-    category: "functional", placementLimit: 2,
-  },
-  message_board: {
-    // 橫向留言板：橫 5 格、直 3 格。
-    surface: "wall", width: 5, depth: 3,
-    category: "functional", placementLimit: 1,
-  },
-  lighthouse_model: {
-    surface: "floor", width: 2, depth: 1,
-    category: "decoration", inventoryId: "[decoration]lighthouse_model",
-  },
-  jack_o_lantern: {
-    surface: "floor", width: 2, depth: 1,
-    category: "decoration", inventoryId: "[decoration]jack_o_lantern",
-  },
-};
+const functionalComponentKinds = new Set([
+  "diary", "turntable", "flowerpot", "message_board",
+]);
 
 const maturityGrowth: Record<RVPlantSpecies, number> = {
   red_rose: 30,
@@ -114,17 +81,15 @@ function validatePlant(value: unknown): RVPlant {
 }
 
 function isRVComponentKind(value: unknown): value is RVComponentKind {
-  return typeof value === "string" && value in componentSpecs;
+  return typeof value === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(value);
 }
 
 export function validateRVComponents(value: unknown): RVComponent[] {
-  if (!Array.isArray(value) || value.length > 35) {
+  // 前端限制 5 個功能槽與 50 個裝飾；後端只檢查總筆數與資料格式。
+  if (!Array.isArray(value) || value.length > 55) {
     throw new HttpsError("invalid-argument", "房車物件數量超過上限。");
   }
   const ids = new Set<string>();
-  const kindCounts = new Map<RVComponentKind, number>();
-  let functionalCount = 0;
-  let decorationCount = 0;
   const items: RVComponent[] = value.map((raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       throw new HttpsError("invalid-argument", "房車物件格式不正確。");
@@ -135,25 +100,10 @@ export function validateRVComponents(value: unknown): RVComponent[] {
       throw new HttpsError("invalid-argument", "不支援的房車物件。");
     }
     const kind = c.kind;
-    const spec = componentSpecs[kind];
-    if (c.surface !== spec.surface) {
-      throw new HttpsError("invalid-argument", "房車物件放置表面不正確。");
+    if (c.surface !== "wall" && c.surface !== "floor") {
+      throw new HttpsError("invalid-argument", "房車物件表面格式不正確。");
     }
     ids.add(c.id);
-    const nextKindCount = (kindCounts.get(kind) ?? 0) + 1;
-    if (spec.placementLimit !== undefined &&
-        nextKindCount > spec.placementLimit) {
-      throw new HttpsError("invalid-argument", "已達該家具數量上限");
-    }
-    kindCounts.set(kind, nextKindCount);
-    if (spec.category === "functional") functionalCount += 1;
-    else decorationCount += 1;
-    if (functionalCount > 5) {
-      throw new HttpsError("invalid-argument", "最多放置五個功能槽。");
-    }
-    if (decorationCount > 30) {
-      throw new HttpsError("invalid-argument", "房車裝飾最多放置三十個。");
-    }
     if (typeof c.x !== "number" || !Number.isInteger(c.x) ||
         typeof c.y !== "number" || !Number.isInteger(c.y) ||
         !Number.isSafeInteger(c.x) || !Number.isSafeInteger(c.y)) {
@@ -170,23 +120,10 @@ export function validateRVComponents(value: unknown): RVComponent[] {
     }
     const plant = c.plant === undefined ? undefined : validatePlant(c.plant);
     return {
-      id: c.id, kind, surface: spec.surface, x: c.x, y: c.y,
+      id: c.id, kind, surface: c.surface, x: c.x, y: c.y,
       records: [...c.records], ...(plant ? {plant} : {}),
     };
   });
-  for (let i = 0; i < items.length; i++) {
-    for (let j = i + 1; j < items.length; j++) {
-      const a = items[i];
-      const b = items[j];
-      if (a.surface !== b.surface) continue;
-      const aSpec = componentSpecs[a.kind];
-      const bSpec = componentSpecs[b.kind];
-      if (a.x < b.x + bSpec.width && a.x + aSpec.width > b.x &&
-          a.y < b.y + bSpec.depth && a.y + aSpec.depth > b.y) {
-        throw new HttpsError("invalid-argument", "同一表面的家具佔格不可重疊。");
-      }
-    }
-  }
   return items;
 }
 
@@ -207,10 +144,9 @@ export function rvDecorationDelta(
   const delta = new Map<string, number>();
   for (const [items, sign] of [[before, -1], [after, 1]] as const) {
     for (const component of items) {
-      const inventoryId = componentSpecs[component.kind].inventoryId;
-      if (inventoryId) {
-        delta.set(inventoryId, (delta.get(inventoryId) ?? 0) + sign);
-      }
+      if (functionalComponentKinds.has(component.kind)) continue;
+      const inventoryId = "[decoration]" + component.kind;
+      delta.set(inventoryId, (delta.get(inventoryId) ?? 0) + sign);
     }
   }
   return new Map([...delta].filter(([, amount]) => amount !== 0));

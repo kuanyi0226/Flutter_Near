@@ -34,6 +34,7 @@ class RVService {
         return RVStatus(
           revision: status.revision,
           components: status.components,
+          unsupportedComponents: status.unsupportedComponents,
           design: status.design,
           ownerName: ownerName,
         );
@@ -56,6 +57,7 @@ class RVService {
           return RVStatus(
             revision: status.revision,
             components: status.components,
+            unsupportedComponents: status.unsupportedComponents,
             design: status.design,
             ownerName: profile['ownerName'] is String
                 ? profile['ownerName'] as String
@@ -85,7 +87,10 @@ class RVService {
         payload: {
           'baseRevision': base.revision,
           'mutationId': mutationId,
-          'components': components.map((c) => c.toLayoutMap()).toList(),
+          'components': [
+            ...components.map((component) => component.toLayoutMap()),
+            ...base.unsupportedComponents,
+          ],
         },
       );
       if (response['status'] is! Map) {

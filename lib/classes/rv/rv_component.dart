@@ -160,7 +160,7 @@ class RVComponent {
   static const wallRows = 9;
   static const floorRows = 6;
   static const maxFunctionalSlots = 5;
-  static const maxDecorations = 30;
+  static const maxDecorations = 50;
   static const maxComponents = maxFunctionalSlots + maxDecorations;
   // 保留既有名稱，避免舊呼叫端在功能槽上限語意下失效。
   static const maxSlots = maxFunctionalSlots;
@@ -257,12 +257,26 @@ class RVComponent {
   };
 
   factory RVComponent.fromMap(Map<String, dynamic> map) {
-    final info = RVComponentCatalog.findById(map['kind']);
+    final component = RVComponent.fromMapIfSupported(map);
+    if (component == null) {
+      throw const FormatException('無法讀取房車物件，請更新 App 後再試。');
+    }
+    return component;
+  }
+
+  /// 較新版 App 新增的家具不應阻擋整間房車載入；未知 kind 回傳 null，
+  /// 已支援家具若資料損壞仍維持嚴格驗證。
+  static RVComponent? fromMapIfSupported(Map<String, dynamic> map) {
+    final rawKind = map['kind'];
+    if (rawKind is! String) {
+      throw const FormatException('房車物件種類格式不正確。');
+    }
+    final info = RVComponentCatalog.findById(rawKind);
+    if (info == null) return null;
     final surface = RVSurface.values
         .where((v) => v.name == map['surface'])
         .firstOrNull;
-    if (info == null ||
-        surface == null ||
+    if (surface == null ||
         map['id'] is! String ||
         map['x'] is! int ||
         map['y'] is! int ||
@@ -404,11 +418,13 @@ class RVSnapGrid {
 class RVStatus {
   final int revision;
   final List<RVComponent> components;
+  final List<Map<String, dynamic>> unsupportedComponents;
   final String? ownerName;
   final RVRoomDesign design;
   const RVStatus({
     this.revision = 0,
     this.components = const [],
+    this.unsupportedComponents = const [],
     this.ownerName,
     this.design = const RVRoomDesign(),
   });
@@ -424,17 +440,30 @@ class RVStatus {
     if (raw.length > RVComponent.maxComponents || raw.any((v) => v is! Map)) {
       throw const FormatException('房車配置不正確。');
     }
-    final items = raw
-        .map((v) => RVComponent.fromMap(Map<String, dynamic>.from(v as Map)))
-        .toList();
-    if (items.map((v) => v.id).toSet().length != items.length ||
-        !RVComponent.respectsPlacementLimits(items) ||
+    final ids = <String>{};
+    final items = <RVComponent>[];
+    final unsupported = <Map<String, dynamic>>[];
+    for (final value in raw) {
+      final componentMap = Map<String, dynamic>.from(value as Map);
+      final id = componentMap['id'];
+      if (id is! String || !ids.add(id)) {
+        throw const FormatException('房車物件識別資料不正確。');
+      }
+      final component = RVComponent.fromMapIfSupported(componentMap);
+      if (component == null) {
+        unsupported.add(Map<String, dynamic>.unmodifiable(componentMap));
+      } else {
+        items.add(component);
+      }
+    }
+    if (!RVComponent.respectsPlacementLimits(items) ||
         items.any((v) => !RVComponent.canPlace(v, items))) {
       throw const FormatException('房車物件位置不正確。');
     }
     return RVStatus(
       revision: map['revision'] as int,
       components: List.unmodifiable(items),
+      unsupportedComponents: List.unmodifiable(unsupported),
       ownerName: map['ownerName'] is String ? map['ownerName'] as String : null,
       design: RVRoomDesign.fromMap(map),
     );

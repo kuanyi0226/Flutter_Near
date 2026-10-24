@@ -229,16 +229,23 @@ class _RVRoomSceneState extends State<RVRoomScene> {
     double roomTop,
     double floorTop,
   ) {
-    final width = item.width * cell;
+    final footprintWidth = item.width * cell;
+    final width = footprintWidth * item.info.imageDisplayWidthScale;
     final bounds = item.info.imageContentBounds;
-    final aspect = bounds.width <= 0 ? 1.0 : bounds.height / bounds.width;
-    final height = item.kind == RVComponentKind.flowerpot
-        ? item.visualHeight * cell
-        : width * aspect;
+    final canvas = item.info.imageCanvasSize;
+    final aspect = bounds.width <= 0 || canvas.width <= 0
+        ? 1.0
+        : (bounds.height * canvas.height) / (bounds.width * canvas.width);
+    final height =
+        (item.kind == RVComponentKind.flowerpot
+            ? item.visualHeight * cell
+            : width * aspect) *
+        item.info.imageDisplayHeightScale;
     final baseY = item.surface == RVSurface.wall
         ? roomTop + (item.y + item.depth) * cell
         : floorTop + (item.y + item.depth) * cell;
-    return Rect.fromLTWH(item.x * cell, baseY - height, width, height);
+    final left = item.x * cell + (footprintWidth - width) / 2;
+    return Rect.fromLTWH(left, baseY - height, width, height);
   }
 
   Rect _footprintRect(
@@ -803,13 +810,13 @@ class RVFurnitureArt extends StatelessWidget {
       return _RVFlowerpotArt(component: component);
     }
     if (info.graphicBuilder != null) return info.graphicBuilder!(context);
-    final extent = RVComponentInfo.imageExtent;
+    final canvas = info.imageCanvasSize;
     final content = info.imageContentBounds;
     final bounds = Rect.fromLTRB(
-      content.left * extent,
-      content.top * extent,
-      content.right * extent,
-      content.bottom * extent,
+      content.left * canvas.width,
+      content.top * canvas.height,
+      content.right * canvas.width,
+      content.bottom * canvas.height,
     );
     return FittedBox(
       fit: BoxFit.fill,
@@ -822,8 +829,8 @@ class RVFurnitureArt extends StatelessWidget {
               Positioned(
                 left: -bounds.left,
                 top: -bounds.top,
-                width: extent,
-                height: extent,
+                width: canvas.width,
+                height: canvas.height,
                 child: Image.asset(
                   info.imagePath!,
                   fit: BoxFit.fill,
@@ -859,9 +866,10 @@ class RVFurnitureThumbnail extends StatelessWidget {
     };
     if (component.kind != RVComponentKind.flowerpot) {
       final bounds = component.info.imageContentBounds;
+      final canvas = component.info.imageCanvasSize;
       final aspectRatio = bounds.height <= 0
           ? 1.0
-          : bounds.width / bounds.height;
+          : bounds.width * canvas.width / (bounds.height * canvas.height);
       return Center(
         child: FractionallySizedBox(
           widthFactor: widthFactor,

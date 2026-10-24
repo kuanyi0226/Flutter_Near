@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/services.dart';
@@ -10,10 +11,23 @@ import 'screens/init/auth_page.dart';
 import './services/app_update_service.dart';
 import './services/crash_reporting_service.dart';
 import './services/notification_service.dart';
+import './services/station/radio_service.dart';
 import './widgets/app_update_gate.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // iOS hot restart 會保留 native 音訊引擎。必須在新的 Dart isolate 啟動後
+  // 立刻重新綁定 callback，避免 CoreAudio 呼叫已失效的舊 isolate 而崩潰。
+  // 僅限 debug，正式版啟動與既有的延遲音訊初始化維持不變。
+  if (kDebugMode) {
+    try {
+      await RadioService.initializeStudioEngineAfterHotRestart();
+    } catch (error, stackTrace) {
+      debugPrint('SoLoud hot-restart initialization failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
 
   // 整個 App 強制使用正常直立方向，不允許橫向或上下倒轉。
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);

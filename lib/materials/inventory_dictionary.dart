@@ -190,6 +190,20 @@ class InventoryDictionary {
       imagePath: 'assets/img/collections/decorations/jack_o_lantern.png',
       description: '一顆帶著暖光笑臉的萬聖節南瓜燈，可於房車內擺放。',
     ),
+    '[decoration]ntu_fu_bell': InventoryItemDef(
+      id: '[decoration]ntu_fu_bell',
+      nameZh: '台灣大學－傅鐘',
+      nameEn: 'NTU Fu Bell',
+      imagePath: 'assets/img/collections/decorations/ntu_fu_bell.png',
+      description: '以台灣大學傅鐘為原型的高聳地面裝飾，可於房車內擺放。',
+    ),
+    '[decoration]ncku_rongyuan': InventoryItemDef(
+      id: '[decoration]ncku_rongyuan',
+      nameZh: '成功大學－榕園',
+      nameEn: 'NCKU Rongyuan',
+      imagePath: 'assets/img/collections/decorations/ncku_rongyuan.png',
+      description: '以成功大學榕園國泰大榕為主題的掛牆油畫，可於房車內擺放。',
+    ),
     '[item]red_rose_seed': InventoryItemDef(
       id: '[item]red_rose_seed',
       nameZh: '紅玫瑰種子',

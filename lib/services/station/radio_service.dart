@@ -425,7 +425,20 @@ class RadioService {
   static const int scheduledScoreVoiceCapacity = 512;
   static const int _studioMaxActiveVoices = scheduledScoreVoiceCapacity;
 
-  Future<void> _ensureStudioEngineReady() async {
+  /// iOS hot restart 會保留 native SoLoud engine，但會銷毀舊 Dart isolate。
+  ///
+  /// flutter_soloud 會在下一次 init() 時清除舊 callback 並重新註冊；因此 debug
+  /// 啟動時必須立即執行，不能等到使用者再次進入錄音室或房車才處理。
+  static Future<void> initializeStudioEngineAfterHotRestart() async {
+    if (!Platform.isIOS) return;
+
+    await _ensureStudioEngineReady(prepareAudioSessionFirst: false);
+    await _prepareStudioAudioOutput();
+  }
+
+  static Future<void> _ensureStudioEngineReady({
+    bool prepareAudioSessionFirst = true,
+  }) async {
     if (_studioEngine.isInitialized) {
       _studioEngine.setMaxActiveVoiceCount(_studioMaxActiveVoices);
       return;
@@ -440,7 +453,9 @@ class RadioService {
       return;
     }
 
-    final initialization = _initializeStudioEngine();
+    final initialization = _initializeStudioEngine(
+      prepareAudioSessionFirst: prepareAudioSessionFirst,
+    );
     _studioEngineInitFuture = initialization;
     try {
       await initialization;
@@ -451,10 +466,14 @@ class RadioService {
     }
   }
 
-  Future<void> _initializeStudioEngine() async {
+  static Future<void> _initializeStudioEngine({
+    required bool prepareAudioSessionFirst,
+  }) async {
     if (_studioEngine.isInitialized) return;
 
-    await prepareStudioAudioOutput();
+    if (prepareAudioSessionFirst) {
+      await _prepareStudioAudioOutput();
+    }
 
     await _studioEngine.init(
       sampleRate: _studioEngineSampleRate,
@@ -470,7 +489,9 @@ class RadioService {
   /// iOS 的錄音套件會把共用 AVAudioSession 切到 playAndRecord；若沒有切回
   /// playback，藍牙與部分輸出路由可能降到通話品質。SoLoud 刻意不管理
   /// AVAudioSession，因此由 App 在樂器播放前明確恢復音樂輸出設定。
-  Future<void> prepareStudioAudioOutput() async {
+  Future<void> prepareStudioAudioOutput() => _prepareStudioAudioOutput();
+
+  static Future<void> _prepareStudioAudioOutput() async {
     if (!Platform.isIOS) return;
     try {
       await _audioSessionChannel.invokeMethod<void>('prepareMusicPlayback', {
