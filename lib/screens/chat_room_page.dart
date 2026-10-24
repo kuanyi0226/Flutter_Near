@@ -1692,7 +1692,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   Future<void> _sendHalloweenTrickOrTreat() async {
     final event = _halloweenEvent;
+    final userId = AppData.stationUser?.uid;
     if (event == null ||
+        userId == null ||
         !LimitedTimeEventManager.instance.allows(
           event.limitedTimeEventConfig.id,
           LimitedTimeEventAccess.activeFeature,
@@ -1704,6 +1706,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _showChatMessage('請稍候 $countdownSeconds 秒再發送訊息。');
       return;
     }
+    try {
+      if (await event.service.hasSentTrickOrTreatMessage(
+        userId: userId,
+        stationId: widget.station.id,
+      )) {
+        if (mounted) _showChatMessage('今天已經在這個站點發送過不給糖就搗蛋了。');
+        return;
+      }
+    } catch (error) {
+      if (mounted) {
+        _showChatMessage(error.toString().replaceFirst('Exception: ', ''));
+      }
+      return;
+    }
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1733,6 +1750,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _startCountdown();
     try {
       await event.service.createTrickOrTreatMessage(
+        userId: userId,
         stationId: widget.station.id,
       );
     } catch (error) {

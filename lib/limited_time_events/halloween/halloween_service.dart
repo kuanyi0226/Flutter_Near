@@ -99,19 +99,45 @@ class HalloweenService {
         ),
       );
 
-  Future<String> createTrickOrTreatMessage({required String stationId}) =>
-      LimitedTimeEventManager.instance.runWithAccess<String>(
-        eventId: eventId,
-        access: LimitedTimeEventAccess.activeFeature,
-        unavailableMessage: '萬聖狂歡目前未開放。',
-        action: () async {
-          final result = await EconomyTransactionService.execute(
-            operation: 'halloween_create_message',
-            payload: <String, dynamic>{'stationId': stationId},
-          );
-          return result['messageId']?.toString() ?? '';
-        },
+  Future<bool> hasSentTrickOrTreatMessage({
+    required String userId,
+    required String stationId,
+  }) => LimitedTimeEventManager.instance.runWithAccess<bool>(
+    eventId: eventId,
+    access: LimitedTimeEventAccess.activeFeature,
+    unavailableMessage: '萬聖狂歡目前未開放。',
+    action: () async {
+      final key = _trickOrTreatMessageLocalKey(stationId);
+      return await _localDatabase.getLocalSetting(userId: userId, key: key) ==
+          'done';
+    },
+  );
+
+  Future<String> createTrickOrTreatMessage({
+    required String userId,
+    required String stationId,
+  }) => LimitedTimeEventManager.instance.runWithAccess<String>(
+    eventId: eventId,
+    access: LimitedTimeEventAccess.activeFeature,
+    unavailableMessage: '萬聖狂歡目前未開放。',
+    action: () async {
+      final key = _trickOrTreatMessageLocalKey(stationId);
+      if (await _localDatabase.getLocalSetting(userId: userId, key: key) ==
+          'done') {
+        throw Exception('今天已經在這個站點發送過不給糖就搗蛋了。');
+      }
+      final result = await EconomyTransactionService.execute(
+        operation: 'halloween_create_message',
+        payload: <String, dynamic>{'stationId': stationId},
       );
+      await _localDatabase.setLocalSetting(
+        userId: userId,
+        key: key,
+        value: 'done',
+      );
+      return result['messageId']?.toString() ?? '';
+    },
+  );
 
   Future<Map<String, dynamic>> respond({
     required String stationId,
@@ -136,5 +162,12 @@ class HalloweenService {
     return '${date.year.toString().padLeft(4, '0')}'
         '${date.month.toString().padLeft(2, '0')}'
         '${date.day.toString().padLeft(2, '0')}';
+  }
+
+  String _trickOrTreatMessageLocalKey(String stationId) {
+    final scope = stationId.trim();
+    if (scope.isEmpty) throw ArgumentError.value(stationId, 'stationId');
+    return '$eventId:${_taipeiDateKey(DateTime.now())}:'
+        'halloween_trick_or_treat_message:$scope';
   }
 }

@@ -3672,9 +3672,12 @@ async function halloweenCreateMessage(uid: string, data: Data): Promise<Data> {
         (item): item is string => typeof item === "string",
       )
       : [];
-    const messageToken = "halloween_trick_or_treat_message";
+    const messageToken = `halloween_trick_or_treat_message:${stationId}`;
     if (actions.includes(messageToken)) {
-      throw new HttpsError("already-exists", "今天已經發送過不給糖就搗蛋了。");
+      throw new HttpsError(
+        "already-exists",
+        "今天已經在這個站點發送過不給糖就搗蛋了。",
+      );
     }
     const energy = applyHalloweenEnergy(player, "chat_message", stationId, now);
     const energyActions = asObject(energy.player.dailyActions);
