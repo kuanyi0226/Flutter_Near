@@ -60,6 +60,38 @@ let halloweenConfigCache: {
 } | null = null;
 let halloweenConfigRequest: Promise<HalloweenRuntimeConfig> | null = null;
 
+type CampusExplorationCampus = {
+  id: string;
+  parentId: string;
+  rewardItemId: string;
+  stationJsonPath: string;
+};
+type CampusExplorationRuntimeConfig = {
+  startAt: Date;
+  endAt: Date;
+  graceEndAt: Date;
+  requiredProgressPercent: number;
+  campuses: Map<string, CampusExplorationCampus>;
+};
+
+const campusExplorationEventId = "campus_exploration";
+const campusExplorationConfigCacheMs = 15 * 60 * 1000;
+const campusExplorationAllowedRewards: Record<string, string> = {
+  NTU: "[decoration]ntu_fu_bell",
+  NCKU: "[decoration]ncku_rongyuan",
+};
+let campusExplorationConfigCache: {
+  expiresAt: number;
+  config: CampusExplorationRuntimeConfig;
+} | null = null;
+let campusExplorationConfigRequest:
+  Promise<CampusExplorationRuntimeConfig> | null = null;
+const campusStationIdsCache = new Map<string, {
+  expiresAt: number;
+  stationIds: Set<string>;
+}>();
+const campusStationIdsRequests = new Map<string, Promise<Set<string>>>();
+
 type FirstBrewRuntimeConfig = {
   eventId: string;
   startAt: Date;
@@ -314,6 +346,227 @@ async function loadHalloweenConfig(): Promise<HalloweenRuntimeConfig> {
   } finally {
     if (halloweenConfigRequest === request) halloweenConfigRequest = null;
   }
+}
+
+function parseCampusExplorationConfig(
+  limitedTimeEventsRaw: string,
+  allStationsRaw: string,
+): CampusExplorationRuntimeConfig {
+  const root = asObject(JSON.parse(limitedTimeEventsRaw));
+  const events = Array.isArray(root.events) ? root.events : [];
+  const event = events.map(asObject).find(
+    (item) => item.id === campusExplorationEventId,
+  );
+  if (
+    !event ||
+    event.type !== "campus_exploration" ||
+    event.enabled !== true
+  ) {
+    throw new HttpsError("failed-precondition", "校園巡禮目前未開放。");
+  }
+
+  const startAt = new Date(requireString(event.startAt, "startAt", 80));
+  const endAt = new Date(requireString(event.endAt, "endAt", 80));
+  const graceEndAt = new Date(requireString(
+    event.graceEndAt ?? event.endAt,
+    "graceEndAt",
+    80,
+  ));
+  if (
+    !Number.isFinite(startAt.getTime()) ||
+    !Number.isFinite(endAt.getTime()) ||
+    !Number.isFinite(graceEndAt.getTime()) ||
+    graceEndAt < endAt
+  ) {
+    throw new Error("Campus Exploration date config is invalid");
+  }
+
+  const stationRegions = JSON.parse(allStationsRaw) as unknown;
+  if (!Array.isArray(stationRegions)) {
+    throw new Error("Remote Config all_stations is invalid");
+  }
+  const stationJsonPaths = new Map<string, string>();
+  for (const rawRegion of stationRegions) {
+    const region = asObject(rawRegion);
+    const id = typeof region.id === "string" ? region.id.trim() : "";
+    const jsonPath = typeof region.jsonPath === "string" ?
+      region.jsonPath.trim() : "";
+    if (id && jsonPath) stationJsonPaths.set(id, jsonPath);
+  }
+
+  const config = asObject(event.config);
+  const rawCampuses = Array.isArray(config.campuses) ? config.campuses : [];
+  const campuses = new Map<string, CampusExplorationCampus>();
+  for (const rawCampus of rawCampuses) {
+    const campus = asObject(rawCampus);
+    const id = requireId(campus.id, "campus.id", 40);
+    const parentId = requireId(campus.parentId, "campus.parentId", 40);
+    const rewardItemId = requireInventoryId(
+      campus.rewardItemId,
+      "campus.rewardItemId",
+    );
+    if (
+      campusExplorationAllowedRewards[id] !== rewardItemId ||
+      parentId !== id
+    ) {
+      throw new Error("Campus Exploration reward config is invalid");
+    }
+    const stationJsonPath = stationJsonPaths.get(parentId);
+    if (!stationJsonPath) {
+      throw new Error(`Campus Exploration station region missing: ${parentId}`);
+    }
+    if (campuses.has(id)) {
+      throw new Error(`Campus Exploration campus duplicated: ${id}`);
+    }
+    campuses.set(id, {id, parentId, rewardItemId, stationJsonPath});
+  }
+  if (campuses.size === 0) {
+    throw new Error("Campus Exploration campuses is empty");
+  }
+
+  return {
+    startAt,
+    endAt,
+    graceEndAt,
+    requiredProgressPercent: requireInt(
+      config.requiredProgressPercent ?? 80,
+      "requiredProgressPercent",
+      1,
+      100,
+    ),
+    campuses,
+  };
+}
+
+async function loadCampusExplorationConfig():
+Promise<CampusExplorationRuntimeConfig> {
+  const now = Date.now();
+  if (
+    campusExplorationConfigCache &&
+    campusExplorationConfigCache.expiresAt > now
+  ) {
+    return campusExplorationConfigCache.config;
+  }
+  if (campusExplorationConfigRequest) return campusExplorationConfigRequest;
+
+  const request = (async () => {
+    const template = await admin.remoteConfig().getTemplate();
+    const limitedTimeEventsParameter =
+      template.parameterGroups?.init_data?.parameters.limited_time_events ??
+      template.parameters.limited_time_events;
+    const allStationsParameter =
+      template.parameterGroups?.init_data?.parameters.all_stations ??
+      template.parameters.all_stations;
+    const limitedTimeEventsRaw = remoteConfigDefaultString(
+      limitedTimeEventsParameter,
+    );
+    const allStationsRaw = remoteConfigDefaultString(allStationsParameter);
+    if (!limitedTimeEventsRaw || !allStationsRaw) {
+      throw new Error("Campus Exploration Remote Config is empty");
+    }
+    const parsed = parseCampusExplorationConfig(
+      limitedTimeEventsRaw,
+      allStationsRaw,
+    );
+    campusExplorationConfigCache = {
+      expiresAt: Date.now() + campusExplorationConfigCacheMs,
+      config: parsed,
+    };
+    return parsed;
+  })();
+  campusExplorationConfigRequest = request;
+  try {
+    return await request;
+  } finally {
+    if (campusExplorationConfigRequest === request) {
+      campusExplorationConfigRequest = null;
+    }
+  }
+}
+
+function requireCampusExplorationActive(
+  config: CampusExplorationRuntimeConfig,
+  now: Date,
+): void {
+  if (now < config.startAt || now > config.endAt) {
+    throw new HttpsError("failed-precondition", "校園巡禮目前未開放。");
+  }
+}
+
+function requireCampusExplorationAvailable(
+  config: CampusExplorationRuntimeConfig,
+  now: Date,
+): void {
+  if (now < config.startAt || now > config.graceEndAt) {
+    throw new HttpsError("failed-precondition", "校園巡禮已結束。");
+  }
+}
+
+async function loadCampusStationIds(
+  campus: CampusExplorationCampus,
+): Promise<Set<string>> {
+  const cached = campusStationIdsCache.get(campus.id);
+  if (cached && cached.expiresAt > Date.now()) return cached.stationIds;
+  const pending = campusStationIdsRequests.get(campus.id);
+  if (pending) return pending;
+
+  const request = (async () => {
+    const [bytes] = await admin.storage().bucket()
+      .file(campus.stationJsonPath).download();
+    const decoded = JSON.parse(bytes.toString("utf8")) as unknown;
+    if (!Array.isArray(decoded)) {
+      throw new Error(`Campus station JSON is invalid: ${campus.id}`);
+    }
+    const stationIds = new Set<string>();
+    for (const rawStation of decoded) {
+      const station = asObject(rawStation);
+      if (station.parentId !== campus.parentId) continue;
+      const id = typeof station.id === "string" ? station.id.trim() : "";
+      if (/^[A-Za-z0-9_-]{1,160}$/.test(id)) stationIds.add(id);
+    }
+    if (stationIds.size === 0) {
+      throw new Error(`Campus station JSON is empty: ${campus.id}`);
+    }
+    campusStationIdsCache.set(campus.id, {
+      expiresAt: Date.now() + campusExplorationConfigCacheMs,
+      stationIds,
+    });
+    return stationIds;
+  })();
+  campusStationIdsRequests.set(campus.id, request);
+  try {
+    return await request;
+  } finally {
+    if (campusStationIdsRequests.get(campus.id) === request) {
+      campusStationIdsRequests.delete(campus.id);
+    }
+  }
+}
+
+function stationHistoryIds(value: unknown): Set<string> {
+  const data = asObject(value);
+  const result = new Set<string>();
+  for (const rawList of [data.station_list, data["station list of map"]]) {
+    if (!Array.isArray(rawList)) continue;
+    for (const rawItem of rawList) {
+      const item = asObject(rawItem);
+      const id = typeof item.id === "string" ? item.id.trim() : "";
+      if (id) result.add(id);
+    }
+  }
+  return result;
+}
+
+function campusExplorationRef(): admin.firestore.DocumentReference {
+  return db.collection("limited_time_events").doc(campusExplorationEventId);
+}
+
+function claimedCampusUids(value: unknown, campusId: string): string[] {
+  const raw = asObject(value)[campusId];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string =>
+    typeof item === "string" && item.length > 0 && item.length <= 128,
+  );
 }
 
 function requireHalloweenActive(config: HalloweenRuntimeConfig, now: Date): void {
@@ -3530,6 +3783,77 @@ async function halloweenStatus(uid: string): Promise<Data> {
   );
 }
 
+async function campusExplorationStatus(uid: string): Promise<Data> {
+  const config = await loadCampusExplorationConfig();
+  requireCampusExplorationAvailable(config, new Date());
+  const snapshot = await campusExplorationRef().get();
+  const claimedCampusIds = [...config.campuses.keys()].filter((campusId) =>
+    claimedCampusUids(snapshot.data(), campusId).includes(uid),
+  );
+  return {claimedCampusIds};
+}
+
+async function claimCampusExplorationReward(
+  uid: string,
+  data: Data,
+): Promise<Data> {
+  const config = await loadCampusExplorationConfig();
+  requireCampusExplorationActive(config, new Date());
+  const campusId = requireId(data.campusId, "campusId", 40);
+  const campus = config.campuses.get(campusId);
+  if (!campus) {
+    throw new HttpsError("invalid-argument", "校園資料不合法。");
+  }
+
+  const campusStationIds = await loadCampusStationIds(campus);
+  const ref = userRef(uid);
+  const historyRef = ref.collection("history").doc("station_history");
+  const eventRef = campusExplorationRef();
+
+  return db.runTransaction(async (transaction) => {
+    const [userSnapshot, historySnapshot, eventSnapshot] =
+      await transaction.getAll(ref, historyRef, eventRef);
+    const claimedUids = claimedCampusUids(eventSnapshot.data(), campusId);
+    if (claimedUids.includes(uid)) {
+      throw new HttpsError("already-exists", "這個校園的獎勵已經領取過了。");
+    }
+
+    const visitedIds = stationHistoryIds(historySnapshot.data());
+    let visitedCount = 0;
+    for (const stationId of campusStationIds) {
+      if (visitedIds.has(stationId)) visitedCount += 1;
+    }
+    const requiredCount = Math.ceil(
+      campusStationIds.size * config.requiredProgressPercent / 100,
+    );
+    if (visitedCount < requiredCount) {
+      throw new HttpsError(
+        "failed-precondition",
+        `探索進度尚未達 ${config.requiredProgressPercent}%。`,
+      );
+    }
+
+    const current = userData(userSnapshot);
+    const inventory = asInventory(current.inventory);
+    incrementInventory(inventory, campus.rewardItemId, 1);
+    writeUserEconomy(transaction, ref, {inventory});
+
+    const claimUpdate = {
+      [campusId]: admin.firestore.FieldValue.arrayUnion(uid),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (eventSnapshot.exists) transaction.update(eventRef, claimUpdate);
+    else transaction.set(eventRef, {schemaVersion: 1, ...claimUpdate});
+
+    return {
+      campusId,
+      rewardItemId: campus.rewardItemId,
+      visitedCount,
+      totalCount: campusStationIds.size,
+    };
+  });
+}
+
 async function halloweenRecordAction(uid: string, data: Data): Promise<Data> {
   const config = await loadHalloweenConfig();
   const now = new Date();
@@ -3852,6 +4176,10 @@ export const executeEconomyTransaction = onCall(
     const operation = requireString(data.operation, "operation", 100);
 
     switch (operation) {
+      case "campus_exploration_status":
+        return campusExplorationStatus(uid);
+      case "campus_exploration_claim":
+        return claimCampusExplorationReward(uid, data);
       case "halloween_status":
         return halloweenStatus(uid);
       case "halloween_record_action":

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../campus_exploration/campus_exploration_limited_time_event.dart';
 import '../first_brew/first_brew_limited_time_event.dart';
 import '../halloween/halloween_limited_time_event.dart';
 import 'limited_time_event_config.dart';
@@ -10,6 +11,8 @@ class LimitedTimeEventRegistry {
 
   static LimitedTimeEventModule buildModule(LimitedTimeEventConfig config) {
     switch (config.type) {
+      case 'campus_exploration':
+        return CampusExplorationLimitedTimeEvent.fromConfig(config);
       case 'first_brew':
         return FirstBrewLimitedTimeEvent.fromConfig(config);
       case 'halloween':
