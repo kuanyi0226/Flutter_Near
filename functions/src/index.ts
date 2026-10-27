@@ -101,12 +101,6 @@ function parseOfficialMailReward(value: unknown): OfficialMailReward {
 
   const inventory: Record<string, number> = {};
   for (const [itemId, rawAmount] of entries) {
-    if (!/^\[(material|item)\][a-z0-9_]{1,100}$/.test(itemId)) {
-      throw new HttpsError(
-        "failed-precondition",
-        `官方信件包含不合法的 inventory id：${itemId}`,
-      );
-    }
     const amount = validRewardInteger(
       rawAmount,
       `reward.inventory.${itemId}`,
