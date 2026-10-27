@@ -299,6 +299,8 @@ class _RVRoomSceneState extends State<RVRoomScene> {
         : _visualRect(item, cell, roomTop, floorTop);
     final preview = item.id == '__catalog_preview__';
     final active = widget.selectedId == item.id;
+    final shadowWidth = item.width * cell * .92;
+    final shadowHeight = (cell * .32).clamp(7.0, 18.0);
     return Positioned.fromRect(
       key: ValueKey(item.id),
       rect: rect,
@@ -308,7 +310,23 @@ class _RVRoomSceneState extends State<RVRoomScene> {
             : widget.editing && widget.selectedId != null && !active
             ? .72
             : 1,
-        child: RVFurnitureArt(component: item),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            if (item.surface == RVSurface.floor)
+              Positioned(
+                key: ValueKey('rv-ground-shadow-${item.id}'),
+                left: (rect.width - shadowWidth) / 2,
+                bottom: -shadowHeight * .55,
+                width: shadowWidth,
+                height: shadowHeight,
+                child: const IgnorePointer(
+                  child: CustomPaint(painter: _RVGroundShadowPainter()),
+                ),
+              ),
+            Positioned.fill(child: RVFurnitureArt(component: item)),
+          ],
+        ),
       ),
     );
   }
@@ -853,6 +871,28 @@ class RVFurnitureArt extends StatelessWidget {
       ),
     );
   }
+}
+
+class _RVGroundShadowPainter extends CustomPainter {
+  const _RVGroundShadowPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.black.withValues(alpha: .24)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.2);
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(size.width / 2, size.height / 2),
+        width: size.width * .94,
+        height: size.height * .48,
+      ),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RVGroundShadowPainter oldDelegate) => false;
 }
 
 /// 在正方形倉庫格與資訊列中保留家具原始比例，不把場景用長畫布硬壓成方形。

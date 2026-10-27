@@ -1742,7 +1742,11 @@ void main() {
     await tester.pumpAndSettle();
 
     final info = bell.info;
-    final size = tester.getSize(find.byKey(ValueKey(bell.id)));
+    final furniture = find.byKey(ValueKey(bell.id));
+    final size = tester.getSize(furniture);
+    final artRect = tester.getRect(
+      find.descendant(of: furniture, matching: find.byType(RVFurnitureArt)),
+    );
     final cell = math.min(
       390 / 12,
       400 / (RVComponent.wallRows + RVComponent.floorRows),
@@ -1753,7 +1757,14 @@ void main() {
         info.imageCanvasSize.height /
         (info.imageContentBounds.width * info.imageCanvasSize.width);
     expect(size.width, closeTo(expectedWidth, .01));
-    expect(size.height, closeTo(expectedWidth * contentAspect, .01));
+    expect(
+      size.height,
+      closeTo(
+        expectedWidth * contentAspect * info.imageDisplayHeightScale,
+        .01,
+      ),
+    );
+    expect(artRect.size, size);
 
     await tester.pumpWidget(const SizedBox());
     scroll.dispose();
