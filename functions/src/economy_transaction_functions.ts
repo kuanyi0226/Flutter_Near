@@ -3070,6 +3070,17 @@ async function updateRV(uid: string, data: Data): Promise<Data> {
         throw new HttpsError("permission-denied", "目前無法編輯房車。");
       }
       inventory = asInventory(owner.inventory);
+      const ownedAvatarIds = new Set(
+        (Array.isArray(owner.avatars) ? owner.avatars : [])
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.replace(/^\[selected\]/, "")),
+      );
+      for (const component of components) {
+        if (component.kind === "avatar_projector" && component.avatarId &&
+            !ownedAvatarIds.has(component.avatarId)) {
+          throw new HttpsError("failed-precondition", "尚未擁有這個英靈投影。");
+        }
+      }
       const addedIds = [...delta].filter(([, amount]) => amount > 0).map(([id]) => id);
       const artifacts = addedIds.length ? await transaction.getAll(...addedIds.map((id) => db.collection("artifacts").doc(id))) : [];
       for (const artifact of artifacts) {

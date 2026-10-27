@@ -58,6 +58,9 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
   bool _syncScheduled = false;
   bool _decorationInventoryLoading = false;
   Map<String, int> _decorationInventory = const {};
+  final Map<String, RVComponent> _pendingAvatarEffectComponents = {};
+  Timer? _avatarEffectSyncTimer;
+  bool _avatarEffectSyncing = false;
   _RVWarehouseCategory _warehouseCategory = _RVWarehouseCategory.functionalSlot;
   StreamSubscription<RVStatus>? _statusSubscription;
   int _statusSequence = 0;
@@ -69,6 +72,13 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
       (_owner ? AppData.stationUser?.userName : null) ??
       _status.ownerName ??
       '旅人';
+
+  List<RVComponent> get _displayComponents => _status.components
+      .map(
+        (component) =>
+            _pendingAvatarEffectComponents[component.id] ?? component,
+      )
+      .toList(growable: false);
 
   @override
   void initState() {
@@ -139,6 +149,7 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _routeAnimation?.removeListener(_routeChanged);
     _statusSubscription?.cancel();
+    _avatarEffectSyncTimer?.cancel();
     _playlist.dispose();
     _scroll.dispose();
     super.dispose();
@@ -276,6 +287,122 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
         setState(() => _saving = false);
         _syncPlayback();
       }
+    }
+  }
+
+  Future<bool> _saveAvatarProjection({
+    required String componentId,
+    required String? avatarId,
+    required bool effectEnabled,
+  }) async {
+    if (!_owner) return false;
+    final persisted = _status.components
+        .where((component) => component.id == componentId)
+        .firstOrNull;
+    if (persisted == null) return false;
+
+    final pending = _pendingAvatarEffectComponents[componentId];
+    final currentAvatarId = pending?.avatarId ?? persisted.avatarId;
+    if (avatarId == currentAvatarId && avatarId == persisted.avatarId) {
+      _queueAvatarEffect(
+        componentId: componentId,
+        avatarId: avatarId,
+        effectEnabled: effectEnabled,
+        persisted: persisted,
+      );
+      return true;
+    }
+
+    // 更換或清除英靈仍要立即儲存；特效開關則維持五秒同步節流。
+    final next = _status.components
+        .map(
+          (component) => component.id == componentId
+              ? component.withAvatarProjection(
+                  avatarId: avatarId,
+                  effectEnabled: component.avatarEffectEnabled,
+                )
+              : component,
+        )
+        .toList();
+    final saved = await _save(next);
+    if (saved && effectEnabled != persisted.avatarEffectEnabled) {
+      final updated = _status.components
+          .where((component) => component.id == componentId)
+          .firstOrNull;
+      if (updated != null && updated.avatarId == avatarId) {
+        _queueAvatarEffect(
+          componentId: componentId,
+          avatarId: avatarId,
+          effectEnabled: effectEnabled,
+          persisted: updated,
+        );
+      }
+    }
+    return saved;
+  }
+
+  void _queueAvatarEffect({
+    required String componentId,
+    required String? avatarId,
+    required bool effectEnabled,
+    required RVComponent persisted,
+  }) {
+    if (effectEnabled == persisted.avatarEffectEnabled) {
+      _pendingAvatarEffectComponents.remove(componentId);
+      if (_pendingAvatarEffectComponents.isEmpty) {
+        _avatarEffectSyncTimer?.cancel();
+        _avatarEffectSyncTimer = null;
+      }
+      if (mounted) setState(() {});
+      return;
+    }
+
+    _pendingAvatarEffectComponents[componentId] = persisted
+        .withAvatarProjection(avatarId: avatarId, effectEnabled: effectEnabled);
+    if (mounted) setState(() {});
+    // 以第一次切換為起點固定五秒同步一次；期間的後續切換只更新
+    // 本地待同步值，不重新建立寫入，避免透過連點浪費 Firestore writes。
+    _avatarEffectSyncTimer ??= Timer(const Duration(seconds: 5), () {
+      _avatarEffectSyncTimer = null;
+      unawaited(_flushAvatarEffectChanges());
+    });
+  }
+
+  Future<void> _flushAvatarEffectChanges() async {
+    if (!mounted || _pendingAvatarEffectComponents.isEmpty || !_owner) return;
+    if (_saving || _avatarEffectSyncing) {
+      _avatarEffectSyncTimer = Timer(const Duration(seconds: 5), () {
+        _avatarEffectSyncTimer = null;
+        unawaited(_flushAvatarEffectChanges());
+      });
+      return;
+    }
+
+    final pending = Map<String, RVComponent>.from(
+      _pendingAvatarEffectComponents,
+    );
+    final next = _status.components
+        .map((component) => pending[component.id] ?? component)
+        .toList();
+    _avatarEffectSyncing = true;
+    try {
+      final saved = await _save(next);
+      if (!saved) {
+        _avatarEffectSyncTimer = Timer(const Duration(seconds: 5), () {
+          _avatarEffectSyncTimer = null;
+          unawaited(_flushAvatarEffectChanges());
+        });
+        return;
+      }
+      for (final entry in pending.entries) {
+        final latest = _pendingAvatarEffectComponents[entry.key];
+        if (latest?.avatarEffectEnabled == entry.value.avatarEffectEnabled &&
+            latest?.avatarId == entry.value.avatarId) {
+          _pendingAvatarEffectComponents.remove(entry.key);
+        }
+      }
+    } finally {
+      _avatarEffectSyncing = false;
     }
   }
 
@@ -548,6 +675,12 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
               )
               .toList(),
         ),
+        onAvatarProjectionSave: (avatarId, effectEnabled) =>
+            _saveAvatarProjection(
+              componentId: item.id,
+              avatarId: avatarId,
+              effectEnabled: effectEnabled,
+            ),
       );
     } finally {
       _keepPlaybackUnderOverlay = false;
@@ -757,7 +890,7 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
                                   child: RVRoomScene(
                                     components: _editing
                                         ? _draft
-                                        : _status.components,
+                                        : _displayComponents,
                                     editing: _editing && !_saving,
                                     owner: _owner,
                                     viewerUid: _service.currentUid,
@@ -1062,7 +1195,9 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
       child: Column(
         children: [
           Expanded(
-            child: info.imagePath == null
+            child:
+                info.imagePath == null ||
+                    info.kind == RVComponentKind.avatarProjector
                 ? RVFurnitureThumbnail(component: item)
                 : Image.asset(
                     info.imagePath!,
@@ -1090,7 +1225,20 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
     final decorationRemaining = info.category == RVComponentCategory.decoration
         ? _decorationRemaining(info)
         : null;
-    final child = decorationRemaining == null
+    final functionalPlaced = info.category == RVComponentCategory.functionalSlot
+        ? _draft.where((component) => component.kind == info.kind).length
+        : null;
+    final countLabel = decorationRemaining != null
+        ? 'x$decorationRemaining'
+        : functionalPlaced != null
+        ? '$functionalPlaced/${info.maxPlacementCount ?? '∞'}'
+        : null;
+    final countKey = decorationRemaining != null
+        ? ValueKey('rv-decoration-count-${info.id}')
+        : functionalPlaced != null
+        ? ValueKey('rv-functional-count-${info.id}')
+        : null;
+    final child = countLabel == null
         ? card
         : Stack(
             children: [
@@ -1100,7 +1248,7 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
                 right: 7,
                 child: IgnorePointer(
                   child: DecoratedBox(
-                    key: ValueKey('rv-decoration-count-${info.id}'),
+                    key: countKey,
                     decoration: BoxDecoration(
                       color: AppColors.backgroundDark.withValues(alpha: .82),
                       borderRadius: BorderRadius.circular(9),
@@ -1114,7 +1262,7 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
                         vertical: 2,
                       ),
                       child: Text(
-                        'x$decorationRemaining',
+                        countLabel,
                         style: const TextStyle(
                           color: RVPalette.cream,
                           fontSize: 10,

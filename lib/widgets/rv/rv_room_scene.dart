@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../classes/rv/rv_component.dart';
 import '../../materials/rv_component_info.dart';
 import '../../materials/inventory_dictionary.dart';
+import 'rv_avatar_projector_art.dart';
 
 /// 房車場景本身維持低飽和手繪色；場景外控制介面使用 Near 深色設計系統。
 abstract final class RVPalette {
@@ -808,6 +809,9 @@ class RVFurnitureArt extends StatelessWidget {
     final info = component.info;
     if (component.kind == RVComponentKind.flowerpot) {
       return _RVFlowerpotArt(component: component);
+    }
+    if (component.kind == RVComponentKind.avatarProjector) {
+      return RVAvatarProjectorArt(component: component);
     }
     if (info.graphicBuilder != null) return info.graphicBuilder!(context);
     final canvas = info.imageCanvasSize;

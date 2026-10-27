@@ -159,7 +159,7 @@ class RVComponent {
   static const columns = 24;
   static const wallRows = 9;
   static const floorRows = 6;
-  static const maxFunctionalSlots = 5;
+  static const maxFunctionalSlots = 10;
   static const maxDecorations = 50;
   static const maxComponents = maxFunctionalSlots + maxDecorations;
   // 保留既有名稱，避免舊呼叫端在功能槽上限語意下失效。
@@ -173,6 +173,8 @@ class RVComponent {
   final int y;
   final List<String> records;
   final RVPlantState? plant;
+  final String? avatarId;
+  final bool avatarEffectEnabled;
 
   const RVComponent({
     required this.id,
@@ -182,6 +184,8 @@ class RVComponent {
     required this.y,
     this.records = const [],
     this.plant,
+    this.avatarId,
+    this.avatarEffectEnabled = true,
   }) : _surface = surface;
 
   RVComponentInfo get info => RVComponentCatalog.byKind(kind);
@@ -224,6 +228,8 @@ class RVComponent {
     y: y,
     records: records,
     plant: plant,
+    avatarId: avatarId,
+    avatarEffectEnabled: avatarEffectEnabled,
   );
 
   RVComponent withPlant(RVPlantState? value) => RVComponent(
@@ -234,6 +240,35 @@ class RVComponent {
     y: y,
     records: records,
     plant: value,
+    avatarId: avatarId,
+    avatarEffectEnabled: avatarEffectEnabled,
+  );
+
+  RVComponent withAvatarId(String? value) => RVComponent(
+    id: id,
+    kind: kind,
+    surface: surface,
+    x: x,
+    y: y,
+    records: records,
+    plant: plant,
+    avatarId: value,
+    avatarEffectEnabled: avatarEffectEnabled,
+  );
+
+  RVComponent withAvatarProjection({
+    required String? avatarId,
+    required bool effectEnabled,
+  }) => RVComponent(
+    id: id,
+    kind: kind,
+    surface: surface,
+    x: x,
+    y: y,
+    records: records,
+    plant: plant,
+    avatarId: avatarId,
+    avatarEffectEnabled: effectEnabled,
   );
 
   Map<String, dynamic> toMap() => {
@@ -244,6 +279,9 @@ class RVComponent {
     'y': y,
     'records': records,
     if (plant != null) 'plant': plant!.toMap(),
+    if (avatarId != null) 'avatarId': avatarId,
+    if (kind == RVComponentKind.avatarProjector)
+      'avatarEffectEnabled': avatarEffectEnabled,
   };
 
   /// 佈置交易只提交位置與唱片；植物狀態只能由後端種植交易改變。
@@ -254,6 +292,9 @@ class RVComponent {
     'x': x,
     'y': y,
     'records': records,
+    if (avatarId != null) 'avatarId': avatarId,
+    if (kind == RVComponentKind.avatarProjector)
+      'avatarEffectEnabled': avatarEffectEnabled,
   };
 
   factory RVComponent.fromMap(Map<String, dynamic> map) {
@@ -291,6 +332,17 @@ class RVComponent {
     if (info.kind != RVComponentKind.flowerpot && map['plant'] != null) {
       throw const FormatException('此房車物件不能種植植物。');
     }
+    if (map['avatarId'] != null &&
+        (info.kind != RVComponentKind.avatarProjector ||
+            map['avatarId'] is! String ||
+            (map['avatarId'] as String).isEmpty)) {
+      throw const FormatException('英靈投影資料格式不正確。');
+    }
+    if (map['avatarEffectEnabled'] != null &&
+        (info.kind != RVComponentKind.avatarProjector ||
+            map['avatarEffectEnabled'] is! bool)) {
+      throw const FormatException('英靈投影特效資料格式不正確。');
+    }
     final plant = map['plant'] is Map
         ? RVPlantState.fromMap(Map<String, dynamic>.from(map['plant'] as Map))
         : null;
@@ -302,6 +354,8 @@ class RVComponent {
       y: map['y'] as int,
       records: List<String>.unmodifiable(rawRecords),
       plant: plant,
+      avatarId: map['avatarId'] as String?,
+      avatarEffectEnabled: map['avatarEffectEnabled'] as bool? ?? true,
     );
   }
 

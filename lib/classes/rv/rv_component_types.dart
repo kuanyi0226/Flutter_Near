@@ -5,6 +5,7 @@ enum RVComponentKind {
   turntable,
   flowerpot,
   messageBoard,
+  avatarProjector,
   lighthouseModel,
   jackOLantern,
   ntuFuBell,
@@ -13,4 +14,11 @@ enum RVComponentKind {
 
 enum RVComponentCategory { functionalSlot, decoration, circuit }
 
-enum RVComponentInteraction { none, diary, records, flowerpot, messageBoard }
+enum RVComponentInteraction {
+  none,
+  diary,
+  records,
+  flowerpot,
+  messageBoard,
+  avatarProjector,
+}

@@ -16,6 +16,9 @@ import 'package:near/screens/drawer/resource_catalog_page.dart';
 import 'package:near/services/rv/rv_service.dart';
 import 'package:near/services/rv/rv_playlist_controller.dart';
 import 'package:near/services/station/radio_service.dart';
+import 'package:near/widgets/avatar_projection_widget.dart';
+import 'package:near/widgets/rv/rv_avatar_projector_art.dart';
+import 'package:near/widgets/rv/rv_avatar_projector_sheet.dart';
 import 'package:near/widgets/rv/rv_room_scene.dart';
 import 'package:near/widgets/rv/rv_records_sheet.dart';
 import 'package:near/widgets/rv/rv_guest_history_sheet.dart';
@@ -31,6 +34,7 @@ class MemoryRVService extends RVService {
     '[decoration]lighthouse_model': 1,
     '[decoration]jack_o_lantern': 1,
   };
+  List<String> ownedAvatarIds = const ['basketball_boy'];
   final _statusUpdates = StreamController<RVStatus>.broadcast();
   MemoryRVService(this.status);
   @override
@@ -60,6 +64,10 @@ class MemoryRVService extends RVService {
   @override
   Future<Map<String, int>> loadDecorationInventory() async =>
       decorationInventory;
+
+  @override
+  Future<List<String>> loadOwnedAvatarIds(String ownerUid) async =>
+      ownedAvatarIds;
 
   @override
   Future<List<RVGuestInteraction>> loadGuestInteractions(
@@ -294,6 +302,144 @@ void main() {
     );
   });
 
+  test('英靈投影儀保存每台獨立的投影與特效狀態，舊資料預設開啟特效', () {
+    final info = RVComponentCatalog.byKind(RVComponentKind.avatarProjector);
+    expect(info.surface, RVSurface.floor);
+    expect(info.gridWidth, 4);
+    expect(info.gridDepth, 1);
+    expect(info.maxPlacementCount, isNull);
+
+    const projector = RVComponent(
+      id: 'projector-a',
+      kind: RVComponentKind.avatarProjector,
+      x: 4,
+      y: 2,
+      avatarId: 'basketball_boy',
+      avatarEffectEnabled: false,
+    );
+    expect(projector.toLayoutMap()['avatarEffectEnabled'], isFalse);
+    expect(RVComponent.fromMap(projector.toMap()).avatarEffectEnabled, isFalse);
+
+    final legacy = Map<String, dynamic>.from(projector.toMap())
+      ..remove('avatarEffectEnabled');
+    expect(RVComponent.fromMap(legacy).avatarEffectEnabled, isTrue);
+  });
+
+  testWidgets('英靈投影儀依每台設定切換動態特效或一般半透明圖片', (tester) async {
+    const effectProjector = RVComponent(
+      id: 'effect-projector',
+      kind: RVComponentKind.avatarProjector,
+      x: 0,
+      y: 0,
+      avatarId: 'basketball_boy',
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SizedBox(
+          width: 120,
+          height: 210,
+          child: RVAvatarProjectorArt(component: effectProjector),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(AvatarProjectionWidget), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('rv-avatar-projection-effect')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('rv-avatar-projector-screen-surface')),
+      findsOneWidget,
+    );
+    final effectProjectionRect = tester.getRect(
+      find.byKey(const ValueKey('rv-avatar-projection-viewport')),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SizedBox(
+          width: 120,
+          height: 210,
+          child: RVAvatarProjectorArt(
+            component: RVComponent(
+              id: 'static-projector',
+              kind: RVComponentKind.avatarProjector,
+              x: 0,
+              y: 0,
+              avatarId: 'basketball_boy',
+              avatarEffectEnabled: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(AvatarProjectionWidget), findsNothing);
+    expect(
+      find.byKey(const ValueKey('rv-avatar-projection-static')),
+      findsOneWidget,
+    );
+    final staticProjectionRect = tester.getRect(
+      find.byKey(const ValueKey('rv-avatar-projection-viewport')),
+    );
+    expect(staticProjectionRect, effectProjectionRect);
+    expect(staticProjectionRect.width, greaterThan(120));
+  });
+
+  testWidgets('只有房車主人能切換該投影儀的特效設定', (tester) async {
+    bool? savedEffect;
+    const component = RVComponent(
+      id: 'projector-setting',
+      kind: RVComponentKind.avatarProjector,
+      x: 0,
+      y: 0,
+      avatarId: 'basketball_boy',
+      avatarEffectEnabled: false,
+    );
+    final service = MemoryRVService(const RVStatus());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RVAvatarProjectorSheet(
+            ownerUid: 'owner',
+            owner: true,
+            component: component,
+            service: service,
+            onSave: (avatarId, effectEnabled) async {
+              savedEffect = effectEnabled;
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final toggle = find.byKey(
+      const ValueKey('rv-avatar-projector-effect-toggle'),
+    );
+    expect(toggle, findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(savedEffect, isTrue);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RVAvatarProjectorSheet(
+            ownerUid: 'owner',
+            owner: false,
+            component: component,
+            service: service,
+            onSave: (_, _) async => true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(toggle, findsNothing);
+  });
+
   testWidgets('家具縮圖使用等比例縮放，不把花盆與植物壓扁', (tester) async {
     final now = DateTime.now();
     await tester.pumpWidget(
@@ -489,7 +635,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('花盆限制兩個，植物階段與七日枯萎使用同一份狀態', () {
+  test('花盆限制五個，植物階段與七日枯萎使用同一份狀態', () {
     final plantedAt = DateTime.utc(2026, 10, 1);
     final growingRose = RVPlantState(
       instanceId: 'plant-a',
@@ -526,7 +672,19 @@ void main() {
       y: 0,
     );
     expect(RVComponent.canAdd(info, [first]), isTrue);
-    expect(RVComponent.canAdd(info, [first, second]), isFalse);
+    final additionalPots = List.generate(
+      3,
+      (index) => RVComponent(
+        id: 'pot-extra-$index',
+        kind: RVComponentKind.flowerpot,
+        x: 6 + index * 3,
+        y: 0,
+      ),
+    );
+    expect(
+      RVComponent.canAdd(info, [first, second, ...additionalPots]),
+      isFalse,
+    );
     expect(first.toLayoutMap(), isNot(contains('plant')));
     expect(first.toMap(), contains('plant'));
     final callableMap = first.toMap();
@@ -576,9 +734,9 @@ void main() {
   });
 
   test('裝飾上限為 50 個，未支援的新家具會跳過並保留原始資料', () {
-    expect(RVComponent.maxFunctionalSlots, 5);
+    expect(RVComponent.maxFunctionalSlots, 10);
     expect(RVComponent.maxDecorations, 50);
-    expect(RVComponent.maxComponents, 55);
+    expect(RVComponent.maxComponents, 60);
 
     final futureComponent = <String, dynamic>{
       'id': 'future-decoration',
@@ -840,7 +998,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('rv-add-diary')));
       await tester.pumpAndSettle();
       expect(find.text('已達該家具數量上限'), findsOneWidget);
-      expect(find.textContaining('功能槽 2 / 5'), findsOneWidget);
+      expect(find.textContaining('功能槽 2 / 10'), findsOneWidget);
       expect(service.saves, 0);
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
@@ -911,7 +1069,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(find.textContaining('功能槽 1 / 5'), findsOneWidget);
+    expect(find.textContaining('功能槽 1 / 10'), findsOneWidget);
     final blockedDiary = find.byKey(const ValueKey('rv-add-diary'));
     expect(
       find.descendant(
@@ -928,7 +1086,7 @@ void main() {
     expect(find.text('已達該家具數量上限'), findsOneWidget);
     await blockedGesture.up();
     await tester.pumpAndSettle();
-    expect(find.textContaining('功能槽 1 / 5'), findsOneWidget);
+    expect(find.textContaining('功能槽 1 / 10'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
@@ -985,8 +1143,38 @@ void main() {
     await tester.tap(find.text('編輯房車'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('功能槽 0 / 5'), findsOneWidget);
+    expect(find.textContaining('功能槽 0 / 10'), findsOneWidget);
     expect(find.byKey(const ValueKey('rv-add-diary')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('rv-functional-count-diary')),
+        matching: find.text('0/1'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('rv-functional-count-flowerpot')),
+        matching: find.text('0/5'),
+      ),
+      findsOneWidget,
+    );
+    await tester.drag(find.byType(ListView).last, const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('rv-add-avatar_projector')),
+        matching: find.byType(RVAvatarProjectorArt),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('rv-functional-count-avatar_projector')),
+        matching: find.text('0/∞'),
+      ),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('rv-add-lighthouse_model')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('rv-warehouse-decoration')));
@@ -1057,33 +1245,30 @@ void main() {
     }
   });
 
-  testWidgets('五個功能槽已滿時不產生拖曳預覽並顯示上限提示', (tester) async {
+  testWidgets('十個功能槽已滿時不產生拖曳預覽並顯示上限提示', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final service = MemoryRVService(
-      const RVStatus(
+      RVStatus(
         components: [
           diary,
           player,
-          RVComponent(
+          const RVComponent(
             id: 'legacy-extra-slot',
             kind: RVComponentKind.turntable,
             x: 16,
             y: 2,
           ),
-          RVComponent(
-            id: 'legacy-pot-a',
-            kind: RVComponentKind.flowerpot,
-            x: 0,
-            y: 4,
-          ),
-          RVComponent(
-            id: 'legacy-pot-b',
-            kind: RVComponentKind.flowerpot,
-            x: 3,
-            y: 4,
+          ...List.generate(
+            7,
+            (index) => RVComponent(
+              id: 'legacy-slot-$index',
+              kind: RVComponentKind.diary,
+              x: index,
+              y: 4,
+            ),
           ),
         ],
       ),
@@ -1108,10 +1293,10 @@ void main() {
     final gesture = await tester.startGesture(tester.getCenter(blockedDiary));
     await gesture.moveBy(const Offset(0, -80));
     await tester.pump();
-    expect(find.text('功能槽最多只能擺放 5 個。'), findsOneWidget);
+    expect(find.text('功能槽最多只能擺放 10 個。'), findsOneWidget);
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(find.textContaining('功能槽 5 / 5'), findsOneWidget);
+    expect(find.textContaining('功能槽 10 / 10'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });

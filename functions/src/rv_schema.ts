@@ -22,11 +22,12 @@ export type RVPlant = {
 
 export type RVComponent = {
   id: string; kind: RVComponentKind; surface: RVSurface;
-  x: number; y: number; records: string[]; plant?: RVPlant;
+  x: number; y: number; records: string[]; plant?: RVPlant; avatarId?: string;
+  avatarEffectEnabled?: boolean;
 };
 
 const functionalComponentKinds = new Set([
-  "diary", "turntable", "flowerpot", "message_board",
+  "diary", "turntable", "flowerpot", "message_board", "avatar_projector",
 ]);
 
 const maturityGrowth: Record<RVPlantSpecies, number> = {
@@ -118,10 +119,25 @@ export function validateRVComponents(value: unknown): RVComponent[] {
     if (c.plant !== undefined && kind !== "flowerpot") {
       throw new HttpsError("invalid-argument", "此房車物件不能種植植物。");
     }
+    if (c.avatarId !== undefined &&
+        (kind !== "avatar_projector" || typeof c.avatarId !== "string" ||
+          !/^[A-Za-z0-9_-]{1,80}$/.test(c.avatarId))) {
+      throw new HttpsError("invalid-argument", "英靈投影資料格式不正確。");
+    }
+    if (c.avatarEffectEnabled !== undefined &&
+        (kind !== "avatar_projector" ||
+          typeof c.avatarEffectEnabled !== "boolean")) {
+      throw new HttpsError("invalid-argument", "英靈投影特效資料格式不正確。");
+    }
     const plant = c.plant === undefined ? undefined : validatePlant(c.plant);
     return {
       id: c.id, kind, surface: c.surface, x: c.x, y: c.y,
       records: [...c.records], ...(plant ? {plant} : {}),
+      ...(typeof c.avatarId === "string" ? {avatarId: c.avatarId} : {}),
+      ...(kind === "avatar_projector" ? {
+        avatarEffectEnabled: typeof c.avatarEffectEnabled === "boolean" ?
+          c.avatarEffectEnabled : true,
+      } : {}),
     };
   });
   return items;

@@ -158,7 +158,7 @@ abstract final class RVComponentCatalog {
       gridDepth: 2,
       visualHeight: 5.2,
       interaction: RVComponentInteraction.flowerpot,
-      maxPlacementCount: 2,
+      maxPlacementCount: 5,
       imagePath: 'assets/img/rv/rv_flowerpot.png',
       imageContentBounds: Rect.fromLTRB(
         11 / 256,
@@ -189,6 +189,25 @@ abstract final class RVComponentCatalog {
         250 / 256,
         199 / 256,
       ),
+    ),
+    RVComponentKind.avatarProjector: const RVComponentInfo(
+      id: 'avatar_projector',
+      kind: RVComponentKind.avatarProjector,
+      nameZh: '英靈投影儀',
+      nameEn: 'Hero Projection Display',
+      category: RVComponentCategory.functionalSlot,
+      surface: RVSurface.floor,
+      // 使用者規格「1×4」：橫向 4 格、地板深度 1 格。
+      gridWidth: 4,
+      gridDepth: 1,
+      visualHeight: 7,
+      interaction: RVComponentInteraction.avatarProjector,
+      ownerActionLabel: '查看',
+      visitorActionLabel: '查看',
+      imagePath: 'assets/img/rv/rv_avatar_projector.png',
+      // 場景畫布包含 Flutter 繪製的直立螢幕；PNG 本身只含底座。
+      imageCanvasSize: Size(256, 448),
+      imageContentBounds: Rect.fromLTWH(0, 0, 1, 1),
     ),
     RVComponentKind.lighthouseModel: RVComponentInfo(
       id: 'lighthouse_model',

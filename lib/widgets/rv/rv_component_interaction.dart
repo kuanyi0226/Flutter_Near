@@ -7,6 +7,7 @@ import '../../screens/diary_page.dart';
 import 'rv_records_sheet.dart';
 import 'rv_flowerpot_sheet.dart';
 import 'rv_message_board_sheet.dart';
+import 'rv_avatar_projector_sheet.dart';
 
 /// 集中管理功能槽開啟的頁面；新增功能槽時不需要把專屬 Widget 塞進 RVPage。
 abstract final class RVComponentInteractionLauncher {
@@ -48,6 +49,8 @@ abstract final class RVComponentInteractionLauncher {
     required int flowerpotNumber,
     required ValueChanged<RVStatus> onStatusChanged,
     required Future<bool> Function(List<String>) onRecordsSave,
+    required Future<bool> Function(String? avatarId, bool effectEnabled)
+    onAvatarProjectionSave,
     ValueChanged<bool>? onRecordsEditingChanged,
   }) async {
     switch (component.info.interaction) {
@@ -112,6 +115,26 @@ abstract final class RVComponentInteractionLauncher {
                 ownerUid: uid,
                 owner: editable,
                 service: service,
+              ),
+            ),
+          ),
+        );
+      case RVComponentInteraction.avatarProjector:
+        await showModalBottomSheet<void>(
+          context: context,
+          isDismissible: true,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          useSafeArea: true,
+          builder: (context) => _sheetWithMessenger(
+            FractionallySizedBox(
+              heightFactor: .9,
+              child: RVAvatarProjectorSheet(
+                ownerUid: uid,
+                owner: editable,
+                component: component,
+                service: service,
+                onSave: onAvatarProjectionSave,
               ),
             ),
           ),

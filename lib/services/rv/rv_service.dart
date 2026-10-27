@@ -254,6 +254,31 @@ class RVService {
     },
   );
 
+  /// 英靈投影儀只讀取房車主人自己的投影清單；不修改 users/{uid}.avatars。
+  Future<List<String>> loadOwnedAvatarIds(String ownerUid) =>
+      CrashReportingService.runBoundary(
+        feature: 'rv',
+        operation: 'load_owned_avatar_ids',
+        action: () async {
+          if (currentUid != ownerUid) {
+            throw StateError('只有房車主人可以更換英靈投影。');
+          }
+          final snapshot = await FirebaseFirestore.instance
+              .collection('users')
+              .doc(ownerUid)
+              .get();
+          final raw = snapshot.data()?['avatars'];
+          if (raw is! List) return const <String>[];
+          final ids = <String>{};
+          for (final value in raw) {
+            if (value is! String) continue;
+            final id = value.replaceFirst('[selected]', '').trim();
+            if (id.isNotEmpty) ids.add(id);
+          }
+          return List<String>.unmodifiable(ids);
+        },
+      );
+
   Future<List<RVMessage>> loadMessageBoard(String ownerUid) =>
       CrashReportingService.runBoundary(
         feature: 'rv',
