@@ -155,9 +155,9 @@ class _ObservatoryPageState extends State<ObservatoryPage>
   // View State Variables
   bool _is3DView = false;
   Station? _selectedStation;
-  late final AnimationController _pulseController;
   late final Future<Style?> _mapStyle;
   final MapController _mapController = MapController();
+  late final AnimationController _stationPulseController;
 
   // 2D Map State
   double _mapZoom = 7.5;
@@ -174,9 +174,9 @@ class _ObservatoryPageState extends State<ObservatoryPage>
   @override
   void initState() {
     super.initState();
-    _pulseController = AnimationController(
+    _stationPulseController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 2),
+      duration: const Duration(milliseconds: 1600),
     )..repeat();
     _mapStyle = _loadMapStyle();
 
@@ -217,7 +217,7 @@ class _ObservatoryPageState extends State<ObservatoryPage>
 
   @override
   void dispose() {
-    _pulseController.dispose();
+    _stationPulseController.dispose();
     _mapController.dispose();
     super.dispose();
   }
@@ -239,6 +239,9 @@ class _ObservatoryPageState extends State<ObservatoryPage>
       // Transition from 3D Globe -> 2D Map
       if (_globeScale >= 2.5) {
         _is3DView = false;
+        if (!_stationPulseController.isAnimating) {
+          _stationPulseController.repeat();
+        }
         _mapZoom = 4.5;
         _mapCenter = LatLng(
           _rotationX * 180.0 / math.pi,
@@ -338,7 +341,6 @@ class _ObservatoryPageState extends State<ObservatoryPage>
                   rotationX: _rotationX,
                   rotationY: _rotationY,
                   scale: _globeScale,
-                  pulse: _pulseController,
                   selectedStation: _selectedStation,
                 ),
               ),
@@ -377,6 +379,7 @@ class _ObservatoryPageState extends State<ObservatoryPage>
               currentCenter != null) {
             setState(() {
               _is3DView = true;
+              _stationPulseController.stop();
               _globeScale = 2.0;
               _rotationX = currentCenter.latitude * math.pi / 180.0;
               _rotationY = -currentCenter.longitude * math.pi / 180.0;
@@ -391,16 +394,26 @@ class _ObservatoryPageState extends State<ObservatoryPage>
             final style = snapshot.data;
             if (style == null) return const SizedBox.shrink();
 
-            return VectorTileLayer(
-              theme: style.theme,
-              sprites: style.sprites,
-              tileProviders: style.providers,
+            return RepaintBoundary(
+              child: VectorTileLayer(
+                theme: style.theme,
+                sprites: style.sprites,
+                tileProviders: style.providers,
+                // Raster 模式會在縮放時取消舊層級的逐格圖片工作，造成
+                // 新圖磚完成前出現白／黑方格。Vector 模式可保留鄰近
+                // 層級作替代並直接繪製，因此縮放過程不會先清空地圖。
+                layerMode: VectorTileLayerMode.vector,
+                maximumTileSubstitutionDifference: 2,
+                memoryTileCacheMaxSize: 24 * 1024 * 1024,
+                memoryTileDataCacheMaxSize: 48,
+                textCacheMaxSize: 250,
+                // Release/Profile 以兩個 isolate 解析新圖磚，避免縮放後
+                // 大量工作同時與地圖手勢爭用 CPU。
+                concurrency: 2,
+              ),
             );
           },
         ),
-
-        // The New Dynamic Stardust Mist Overlay Layer[cite: 18]
-        MistOverlayLayer(stations: _stations, pulse: _pulseController),
 
         // Markers layer[cite: 18]
         MarkerLayer(
@@ -408,6 +421,12 @@ class _ObservatoryPageState extends State<ObservatoryPage>
               .map((station) => _buildStationMarker(station))
               .toList(),
         ),
+
+        // 資訊卡使用獨立且較晚繪製的 layer，避免其他站點圓點蓋在卡片上。
+        if (_selectedStation case final selectedStation?)
+          MarkerLayer(
+            markers: [_buildSelectedStationCardMarker(selectedStation)],
+          ),
 
         RichAttributionWidget(
           attributions: [
@@ -432,71 +451,43 @@ class _ObservatoryPageState extends State<ObservatoryPage>
 
     return Marker(
       point: LatLng(station.lat, station.lon),
-      // Keep width/height large enough for the name tag
+      width: 45,
+      height: 45,
+      alignment: Alignment.center,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          setState(() {
+            _selectedStation = isSelected ? null : station;
+          });
+        },
+        child: RepaintBoundary(
+          child: SizedBox.square(
+            dimension: 45,
+            child: CustomPaint(
+              painter: _StationPulsePainter(_stationPulseController),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Marker _buildSelectedStationCardMarker(Station station) {
+    return Marker(
+      point: LatLng(station.lat, station.lon),
       width: 250,
       height: 150,
       alignment: Alignment.center,
       child: Stack(
         clipBehavior: Clip.none,
-        alignment: Alignment.center,
         children: [
-          // 🌟 修正點擊誤判：將 GestureDetector 只包在「發光核心」上[cite: 7]
-          // 這個 Container 會作為點擊的熱區 (約 45x45 大小)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              setState(() {
-                _selectedStation = isSelected ? null : station;
-              });
-            },
-            child: AnimatedBuilder(
-              animation: _pulseController,
-              builder: (context, child) {
-                final double pulseT =
-                    (math.sin(_pulseController.value * 2 * math.pi) + 1) / 2;
-                return Container(
-                  width: 45, // 確保熱區足夠手指點擊
-                  height: 45,
-                  alignment: Alignment.center,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Container(
-                        width: 6 + (8 * pulseT),
-                        height: 6 + (8 * pulseT),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.cyanAccent.withOpacity(0.35),
-                        ),
-                      ),
-                      Container(
-                        width: 3.5,
-                        height: 3.5,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.cyanAccent.withOpacity(0.9),
-                              blurRadius: 5,
-                              spreadRadius: 2,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-
-          // Name Tag Popup
-          if (isSelected)
-            Positioned(
-              bottom: 85,
+          Positioned(
+            bottom: 85,
+            left: 0,
+            right: 0,
+            child: Center(
               child: IgnorePointer(
-                // 防止標籤擋住其他站點的點擊
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(begin: 0.0, end: 1.0),
                   duration: const Duration(milliseconds: 200),
@@ -558,6 +549,7 @@ class _ObservatoryPageState extends State<ObservatoryPage>
                 ),
               ),
             ),
+          ),
         ],
       ),
     );
@@ -565,95 +557,37 @@ class _ObservatoryPageState extends State<ObservatoryPage>
 }
 
 // ============================================================================
-// 🌟 New: Dynamic Stardust Mist Layer for 2D Map
+// 2D Station Marker Painter
 // ============================================================================
-class MistOverlayLayer extends StatelessWidget {
-  final List<Station> stations;
-  final Animation<double> pulse;
 
-  const MistOverlayLayer({
-    super.key,
-    required this.stations,
-    required this.pulse,
-  });
+class _StationPulsePainter extends CustomPainter {
+  _StationPulsePainter(this.animation) : super(repaint: animation);
 
-  @override
-  Widget build(BuildContext context) {
-    final camera = MapCamera.of(context);
-    return AnimatedBuilder(
-      animation: pulse,
-      builder: (context, child) {
-        return CustomPaint(
-          size: Size(camera.size.x, camera.size.y),
-          painter: _MistOverlayPainter(
-            camera: camera,
-            stations: stations,
-            pulseT: pulse.value,
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _MistOverlayPainter extends CustomPainter {
-  final MapCamera camera;
-  final List<Station> stations;
-  final double pulseT;
-
-  _MistOverlayPainter({
-    required this.camera,
-    required this.stations,
-    required this.pulseT,
-  });
+  final Animation<double> animation;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
+    final Offset center = size.center(Offset.zero);
+    final double progress = Curves.easeOut.transform(animation.value);
 
-    // 開啟混合圖層[cite: 18]
-    canvas.saveLayer(rect, Paint());
+    // 不使用 blur 或陰影；只重繪這個 45x45 的 RepaintBoundary。
+    final Paint haloPaint = Paint()
+      ..color = Colors.cyanAccent.withValues(alpha: 0.36 * (1 - progress))
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, 5 + (8 * progress), haloPaint);
 
-    // 🌟 修改處 2：整體不要那麼黑，改用深邃的星空藍，且利用高不透明度(0.92)將彩色底圖壓暗成黑色街景
-    canvas.drawColor(
-      const ui.Color.fromARGB(255, 0, 0, 0).withOpacity(0.92),
-      BlendMode.srcOver,
-    );
+    final Paint corePaint = Paint()..color = Colors.cyanAccent;
+    canvas.drawCircle(center, 4, corePaint);
 
-    final double pulseSin = (math.sin(pulseT * 2 * math.pi) + 1) / 2;
-
-    // FlutterMap 每縮放一級 (Zoom - 1)，地理面積會變成原本的一半 (2 的次方)[cite: 18]
-    final double scaleFactor = math.pow(2, camera.zoom - 13).toDouble();
-
-    // 在每個站點的螢幕座標上「挖洞」，透出底層的彩色街道
-    for (final s in stations) {
-      final math.Point pt = camera.latLngToScreenPoint(LatLng(s.lat, s.lon));
-      final offset = Offset(pt.x.toDouble(), pt.y.toDouble());
-
-      // 🌟 修改處 3：擴大淨化範圍，讓彩色地圖透出來的面積更廣、更有成就感
-      // clamp(60.0, 350.0) 確保縮到最小也有 60px，放大時有 350px 的廣闊淨化區
-      final double baseRadius = (65.0 * scaleFactor).clamp(25.0, 120.0);
-
-      // 加上呼吸燈的微幅變化[cite: 18]
-      final double dynamicRadius = baseRadius + (15.0 * pulseSin);
-
-      final Paint clearPaint = Paint()
-        ..blendMode = BlendMode.dstOut
-        ..shader = ui.Gradient.radial(
-          offset,
-          dynamicRadius,
-          [Colors.black.withOpacity(1.0), Colors.black.withOpacity(0.0)],
-          [0.1, 1.0],
-        );
-
-      canvas.drawCircle(offset, dynamicRadius, clearPaint);
-    }
-
-    canvas.restore();
+    final Paint borderPaint = Paint()
+      ..color = Colors.white70
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawCircle(center, 4, borderPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _MistOverlayPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _StationPulsePainter oldDelegate) => false;
 }
 
 // ============================================================================
@@ -665,7 +599,6 @@ class EarthMistPainter extends CustomPainter {
   final double rotationX;
   final double rotationY;
   final double scale;
-  final Animation<double> pulse;
   final Station? selectedStation;
 
   EarthMistPainter({
@@ -673,9 +606,8 @@ class EarthMistPainter extends CustomPainter {
     required this.rotationX,
     required this.rotationY,
     required this.scale,
-    required this.pulse,
     this.selectedStation,
-  }) : super(repaint: pulse);
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -756,8 +688,6 @@ class EarthMistPainter extends CustomPainter {
     double radius,
     vm.Matrix4 rot,
   ) {
-    final double pulseT = (math.sin(pulse.value * 2 * math.pi) + 1) / 2;
-
     for (final station in stations) {
       final vm.Vector3 point = latLonToVector3(
         station.lat,
@@ -774,7 +704,7 @@ class EarthMistPainter extends CustomPainter {
         center.dy - transformed.y,
       );
 
-      final double haloRadius = 18.0 * depth * (0.6 + 0.5 * pulseT);
+      final double haloRadius = 15.0 * depth;
 
       // Render glowing dot
       canvas.drawCircle(
@@ -814,5 +744,11 @@ class EarthMistPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant EarthMistPainter oldDelegate) => true;
+  bool shouldRepaint(covariant EarthMistPainter oldDelegate) {
+    return oldDelegate.rotationX != rotationX ||
+        oldDelegate.rotationY != rotationY ||
+        oldDelegate.scale != scale ||
+        !identical(oldDelegate.stations, stations) ||
+        oldDelegate.selectedStation?.id != selectedStation?.id;
+  }
 }
