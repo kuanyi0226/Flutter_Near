@@ -3410,7 +3410,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
-  Widget _buildMessageFrame({
+  Widget _buildMessageParent({
     required ChatMessage message,
     required bool isMe,
     required String timeString,
@@ -3643,68 +3643,27 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final timeString =
         '${message.sentTime.hour.toString().padLeft(2, '0')}:${message.sentTime.minute.toString().padLeft(2, '0')}';
 
-    // 各種特殊訊息只提供自己的泡泡內容，外層排列統一由共用框架處理。
+    late final Widget bubble;
     if (message.isWeather) {
-      return _buildWeatherMessage(message, isMe: isMe, timeString: timeString);
-    }
-    if (message.isGuardianBlessing) {
-      return _buildGuardianBlessingMessage(
-        message,
-        isMe: isMe,
-        timeString: timeString,
-      );
-    }
-    if (message.isCollectable) {
-      return _buildCollectableMessage(
-        message,
-        isMe: isMe,
-        timeString: timeString,
-      );
-    }
-    if (message.isFeast) {
-      return _buildFeastMessage(
+      bubble = _buildWeatherMessageBubble(message, isMe: isMe);
+    } else if (message.isGuardianBlessing) {
+      bubble = _buildGuardianBlessingMessageBubble(message, isMe: isMe);
+    } else if (message.isCollectable) {
+      bubble = _buildCollectableMessageBubble(message, isMe: isMe);
+    } else if (message.isFeast) {
+      bubble = _buildFeastMessageBubble(
         message,
         activeFeast: activeFeast,
         isMe: isMe,
-        timeString: timeString,
       );
-    }
-    if (message.isDiaryShare) {
-      return _buildDiaryShareMessage(
-        message,
-        isMe: isMe,
-        timeString: timeString,
-      );
-    }
-    if (message.isRVInvitation) {
-      return _buildRVInvitationMessage(
-        message,
-        isMe: isMe,
-        timeString: timeString,
-      );
-    }
-    if (message.isHalloweenTrickOrTreat) {
-      return _buildHalloweenTrickOrTreatMessage(
-        message,
-        isMe: isMe,
-        timeString: timeString,
-      );
-    }
-
-    final messageText = Text(
-      message.text,
-      style: TextStyle(
-        color: isMe ? Colors.white : AppColors.titleText,
-        fontSize: 15,
-        height: 1.3,
-      ),
-    );
-
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: GestureDetector(
+    } else if (message.isDiaryShare) {
+      bubble = _buildDiaryShareMessageBubble(message, isMe: isMe);
+    } else if (message.isRVInvitation) {
+      bubble = _buildRVInvitationMessageBubble(message, isMe: isMe);
+    } else if (message.isHalloweenTrickOrTreat) {
+      bubble = _buildHalloweenTrickOrTreatMessageBubble(message, isMe: isMe);
+    } else {
+      bubble = GestureDetector(
         onLongPress: () {
           HapticFeedback.heavyImpact();
           _showMessageMenu(message, isMe);
@@ -3739,16 +3698,31 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   ]
                 : [],
           ),
-          child: messageText,
+          child: Text(
+            message.text,
+            style: TextStyle(
+              color: isMe ? Colors.white : AppColors.titleText,
+              fontSize: 15,
+              height: 1.3,
+            ),
+          ),
         ),
-      ),
+      );
+    }
+
+    // 所有訊息類型只能在這裡套用一次共用 parent，避免新增類型時漏掉
+    // 發送者稱號、英靈、徽章與時間。
+    return _buildMessageParent(
+      message: message,
+      isMe: isMe,
+      timeString: timeString,
+      bubble: bubble,
     );
   }
 
-  Widget _buildHalloweenTrickOrTreatMessage(
+  Widget _buildHalloweenTrickOrTreatMessageBubble(
     ChatMessage message, {
     required bool isMe,
-    required String timeString,
   }) {
     final currentUid = AppData.stationUser?.uid;
     final hasResponded =
@@ -3760,86 +3734,81 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         currentUid != null &&
         currentUid.isNotEmpty &&
         !_respondingHalloweenMessageIds.contains(message.messageId);
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * .78,
+    return Container(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * .78,
+      ),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: <Color>[Color(0xFF513125), Color(0xFF28242F)],
         ),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: <Color>[Color(0xFF513125), Color(0xFF28242F)],
-          ),
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(isMe ? 18 : 4),
-            topRight: Radius.circular(isMe ? 4 : 18),
-            bottomLeft: const Radius.circular(18),
-            bottomRight: const Radius.circular(18),
-          ),
-          border: Border.all(
-            color: const Color(0xFFD49558).withValues(alpha: .65),
-          ),
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(isMe ? 18 : 4),
+          topRight: Radius.circular(isMe ? 4 : 18),
+          bottomLeft: const Radius.circular(18),
+          bottomRight: const Radius.circular(18),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const Row(
+        border: Border.all(
+          color: const Color(0xFFD49558).withValues(alpha: .65),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Row(
+            children: <Widget>[
+              Icon(Icons.nightlight_round, color: Color(0xFFE5B16F)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '不給糖就搗蛋',
+                  style: TextStyle(
+                    color: AppColors.titleText,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          if (hasResponded)
+            const Text(
+              '你已經與該旅人互動過了',
+              style: TextStyle(color: AppColors.bodyText),
+            )
+          else if (isMe)
+            Text(
+              _halloweenResponseSummary(message),
+              style: TextStyle(color: AppColors.bodyText),
+            )
+          else
+            Row(
               children: <Widget>[
-                Icon(Icons.nightlight_round, color: Color(0xFFE5B16F)),
-                SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '不給糖就搗蛋',
-                    style: TextStyle(
-                      color: AppColors.titleText,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 16,
-                    ),
+                  child: FilledButton.icon(
+                    onPressed: canRespond
+                        ? () => _respondToHalloweenMessage(message, 'give')
+                        : null,
+                    icon: const Icon(Icons.card_giftcard_rounded, size: 18),
+                    label: const Text('給糖'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: canRespond
+                        ? () => _respondToHalloweenMessage(message, 'trick')
+                        : null,
+                    icon: const Text('👻', style: TextStyle(fontSize: 18)),
+                    label: const Text('搗蛋'),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 9),
-            if (hasResponded)
-              const Text(
-                '你已經與該旅人互動過了',
-                style: TextStyle(color: AppColors.bodyText),
-              )
-            else if (isMe)
-              Text(
-                _halloweenResponseSummary(message),
-                style: TextStyle(color: AppColors.bodyText),
-              )
-            else
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: canRespond
-                          ? () => _respondToHalloweenMessage(message, 'give')
-                          : null,
-                      icon: const Icon(Icons.card_giftcard_rounded, size: 18),
-                      label: const Text('給糖'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: canRespond
-                          ? () => _respondToHalloweenMessage(message, 'trick')
-                          : null,
-                      icon: const Text('👻', style: TextStyle(fontSize: 18)),
-                      label: const Text('搗蛋'),
-                    ),
-                  ),
-                ],
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -3867,189 +3836,177 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     return summary.join('，');
   }
 
-  Widget _buildDiaryShareMessage(
+  Widget _buildDiaryShareMessageBubble(
     ChatMessage message, {
     required bool isMe,
-    required String timeString,
   }) {
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: GestureDetector(
-        onLongPress: () {
-          HapticFeedback.heavyImpact();
-          _showMessageMenu(message, isMe);
-        },
-        child: Container(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * .74,
+    return GestureDetector(
+      onLongPress: () {
+        HapticFeedback.heavyImpact();
+        _showMessageMenu(message, isMe);
+      },
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * .74,
+        ),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(isMe ? 18 : 4),
+            topRight: Radius.circular(isMe ? 4 : 18),
+            bottomLeft: const Radius.circular(18),
+            bottomRight: const Radius.circular(18),
           ),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(isMe ? 18 : 4),
-              topRight: Radius.circular(isMe ? 4 : 18),
-              bottomLeft: const Radius.circular(18),
-              bottomRight: const Radius.circular(18),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: AppColors.backgroundDark.withOpacity(.55),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  Icons.auto_stories_outlined,
-                  size: 30,
-                  color: isMe ? Colors.white : AppColors.primaryBlue,
-                ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: AppColors.backgroundDark.withOpacity(.55),
+                borderRadius: BorderRadius.circular(12),
               ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      message.text,
-                      style: TextStyle(
-                        color: isMe ? Colors.white : AppColors.titleText,
-                        fontWeight: FontWeight.w800,
-                      ),
+              child: Icon(
+                Icons.auto_stories_outlined,
+                size: 30,
+                color: isMe ? Colors.white : AppColors.primaryBlue,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message.text,
+                    style: TextStyle(
+                      color: isMe ? Colors.white : AppColors.titleText,
+                      fontWeight: FontWeight.w800,
                     ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: message.senderId.isEmpty
-                          ? null
-                          : () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => DiaryPage(
-                                  userId: message.senderId,
-                                  userName: message.senderName,
-                                ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: message.senderId.isEmpty
+                        ? null
+                        : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => DiaryPage(
+                                userId: message.senderId,
+                                userName: message.senderName,
                               ),
                             ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                      ),
-                      child: const Text('查看'),
+                          ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
                     ),
-                  ],
-                ),
+                    child: const Text('查看'),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildRVInvitationMessage(
+  Widget _buildRVInvitationMessageBubble(
     ChatMessage message, {
     required bool isMe,
-    required String timeString,
   }) {
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: GestureDetector(
-        onLongPress: () {
-          HapticFeedback.heavyImpact();
-          _showMessageMenu(message, isMe);
-        },
-        child: Container(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width * .74,
+    return GestureDetector(
+      onLongPress: () {
+        HapticFeedback.heavyImpact();
+        _showMessageMenu(message, isMe);
+      },
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * .74,
+        ),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(isMe ? 18 : 4),
+            topRight: Radius.circular(isMe ? 4 : 18),
+            bottomLeft: const Radius.circular(18),
+            bottomRight: const Radius.circular(18),
           ),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(isMe ? 18 : 4),
-              topRight: Radius.circular(isMe ? 4 : 18),
-              bottomLeft: const Radius.circular(18),
-              bottomRight: const Radius.circular(18),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: AppColors.backgroundDark.withValues(alpha: .55),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  Icons.airport_shuttle_outlined,
-                  size: 30,
-                  color: isMe ? Colors.white : AppColors.primaryBlue,
-                ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: AppColors.backgroundDark.withValues(alpha: .55),
+                borderRadius: BorderRadius.circular(12),
               ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '歡迎參觀我的房車',
-                      style: TextStyle(
-                        color: isMe ? Colors.white : AppColors.titleText,
-                        fontWeight: FontWeight.w800,
-                      ),
+              child: Icon(
+                Icons.airport_shuttle_outlined,
+                size: 30,
+                color: isMe ? Colors.white : AppColors.primaryBlue,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '歡迎參觀我的房車',
+                    style: TextStyle(
+                      color: isMe ? Colors.white : AppColors.titleText,
+                      fontWeight: FontWeight.w800,
                     ),
-                    if (message.rvInvitationText case final invitation?) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        invitation,
-                        style: TextStyle(
-                          color: isMe
-                              ? Colors.white.withValues(alpha: .78)
-                              : AppColors.bodyText,
-                          fontSize: 12,
-                          height: 1.3,
-                        ),
+                  ),
+                  if (message.rvInvitationText case final invitation?) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      invitation,
+                      style: TextStyle(
+                        color: isMe
+                            ? Colors.white.withValues(alpha: .78)
+                            : AppColors.bodyText,
+                        fontSize: 12,
+                        height: 1.3,
                       ),
-                    ],
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: message.senderId.isEmpty
-                          ? null
-                          : () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => RVPage(
-                                  uid: message.senderId,
-                                  ownerName: message.senderName,
-                                ),
-                              ),
-                            ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                      ),
-                      child: const Text('參觀'),
                     ),
                   ],
-                ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: message.senderId.isEmpty
+                        ? null
+                        : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => RVPage(
+                                uid: message.senderId,
+                                ownerName: message.senderName,
+                              ),
+                            ),
+                          ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                    ),
+                    child: const Text('參觀'),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -4128,22 +4085,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
-  Widget _buildWeatherMessage(
-    ChatMessage message, {
-    required bool isMe,
-    required String timeString,
-  }) {
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: GestureDetector(
-        onLongPress: () {
-          HapticFeedback.heavyImpact();
-          _showMessageMenu(message, isMe);
-        },
-        child: _buildWeatherCard(message.weatherData!),
-      ),
+  Widget _buildWeatherMessageBubble(ChatMessage message, {required bool isMe}) {
+    return GestureDetector(
+      onLongPress: () {
+        HapticFeedback.heavyImpact();
+        _showMessageMenu(message, isMe);
+      },
+      child: _buildWeatherCard(message.weatherData!),
     );
   }
 
@@ -4432,104 +4380,97 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
-  Widget _buildCollectableMessage(
+  Widget _buildCollectableMessageBubble(
     ChatMessage message, {
     required bool isMe,
-    required String timeString,
   }) {
     final key = message.collectableKey ?? '';
     final artifact = _artifactFromMessage(message);
     final imagePath = CollectableCatalog.imagePathForKey(key);
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * .78,
+    return Container(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * .78,
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 10, 5, 10),
+      decoration: BoxDecoration(
+        color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(isMe ? 18 : 4),
+          topRight: Radius.circular(isMe ? 4 : 18),
+          bottomLeft: const Radius.circular(18),
+          bottomRight: const Radius.circular(18),
         ),
-        padding: const EdgeInsets.fromLTRB(10, 10, 5, 10),
-        decoration: BoxDecoration(
-          color: isMe ? AppColors.primaryBlue : AppColors.otherChatBubble,
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(isMe ? 18 : 4),
-            topRight: Radius.circular(isMe ? 4 : 18),
-            bottomLeft: const Radius.circular(18),
-            bottomRight: const Radius.circular(18),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: AppColors.backgroundDark.withOpacity(.55),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: imagePath.isEmpty
-                  ? Icon(
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: AppColors.backgroundDark.withOpacity(.55),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: imagePath.isEmpty
+                ? Icon(
+                    CollectableCatalog.iconForKey(key),
+                    color: AppColors.primaryBlue,
+                  )
+                : Image.asset(
+                    imagePath,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => Icon(
                       CollectableCatalog.iconForKey(key),
                       color: AppColors.primaryBlue,
-                    )
-                  : Image.asset(
-                      imagePath,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => Icon(
-                        CollectableCatalog.iconForKey(key),
-                        color: AppColors.primaryBlue,
-                      ),
-                    ),
-            ),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message.text,
-                    style: TextStyle(
-                      color: isMe ? Colors.white : AppColors.titleText,
-                      fontWeight: FontWeight.w800,
                     ),
                   ),
-                  if (artifact != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      artifact.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: isMe ? Colors.white70 : AppColors.bodyText,
-                        fontSize: 12,
-                      ),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  message.text,
+                  style: TextStyle(
+                    color: isMe ? Colors.white : AppColors.titleText,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (artifact != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    artifact.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isMe ? Colors.white70 : AppColors.bodyText,
+                      fontSize: 12,
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
-            IconButton(
-              tooltip: '收藏品資訊',
-              onPressed: () => _openCollectableInfo(message),
-              icon: Icon(
-                Icons.info_outline_rounded,
-                color: isMe ? Colors.white : AppColors.primaryBlue,
-                size: 20,
-              ),
+          ),
+          IconButton(
+            tooltip: '收藏品資訊',
+            onPressed: () => _openCollectableInfo(message),
+            icon: Icon(
+              Icons.info_outline_rounded,
+              color: isMe ? Colors.white : AppColors.primaryBlue,
+              size: 20,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildFeastMessage(
+  Widget _buildFeastMessageBubble(
     ChatMessage message, {
     ChatRoomFeastStatus? activeFeast,
     required bool isMe,
-    required String timeString,
   }) {
     final artifact = _artifactFromMessage(message);
     final color =
@@ -4542,126 +4483,121 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         ? activeFeast!.isCheeredBy(uid) ||
               _cheeringFeastIds.contains(message.messageId)
         : true;
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * .82,
+    return Container(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * .82,
+      ),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [color.withOpacity(.82), color.withOpacity(.46)],
         ),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [color.withOpacity(.82), color.withOpacity(.46)],
-          ),
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(isMe ? 19 : 4),
-            topRight: Radius.circular(isMe ? 4 : 19),
-            bottomLeft: const Radius.circular(19),
-            bottomRight: const Radius.circular(19),
-          ),
-          border: Border.all(color: color.withOpacity(.9)),
-          boxShadow: [BoxShadow(color: color.withOpacity(.24), blurRadius: 12)],
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(isMe ? 19 : 4),
+          topRight: Radius.circular(isMe ? 4 : 19),
+          bottomLeft: const Radius.circular(19),
+          bottomRight: const Radius.circular(19),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 48,
-                  height: 60,
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Colors.black26,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Image.asset(
-                    CollectableCatalog.brewImagePath,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) =>
-                        const Icon(Icons.wine_bar_rounded, color: Colors.white),
-                  ),
+        border: Border.all(color: color.withOpacity(.9)),
+        boxShadow: [BoxShadow(color: color.withOpacity(.24), blurRadius: 12)],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 60,
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.black26,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                child: Image.asset(
+                  CollectableCatalog.brewImagePath,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) =>
+                      const Icon(Icons.wine_bar_rounded, color: Colors.white),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      message.text,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    if (artifact != null)
                       Text(
-                        message.text,
+                        artifact.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
+                          color: Colors.white70,
+                          fontSize: 12,
                         ),
                       ),
-                      if (artifact != null)
-                        Text(
-                          artifact.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                          ),
-                        ),
-                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: () => _openCollectableInfo(message),
+                tooltip: '佳釀資訊',
+                icon: const Icon(
+                  Icons.info_outline_rounded,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Icon(
+                Icons.celebration_rounded,
+                color: Colors.white.withOpacity(.85),
+                size: 18,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                '歡愉度 $cheerCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const Spacer(),
+              if (isActive)
+                FilledButton.icon(
+                  onPressed: cheered ? null : () => _cheerFeast(message),
+                  icon: Icon(
+                    cheered ? Icons.check_rounded : Icons.local_bar_rounded,
+                    size: 17,
+                  ),
+                  label: Text(cheered ? '已乾杯' : '乾杯'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: color,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                )
+              else
+                const Text(
+                  '宴會已結束',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                IconButton(
-                  onPressed: () => _openCollectableInfo(message),
-                  tooltip: '佳釀資訊',
-                  icon: const Icon(
-                    Icons.info_outline_rounded,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Icon(
-                  Icons.celebration_rounded,
-                  color: Colors.white.withOpacity(.85),
-                  size: 18,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  '歡愉度 $cheerCount',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const Spacer(),
-                if (isActive)
-                  FilledButton.icon(
-                    onPressed: cheered ? null : () => _cheerFeast(message),
-                    icon: Icon(
-                      cheered ? Icons.check_rounded : Icons.local_bar_rounded,
-                      size: 17,
-                    ),
-                    label: Text(cheered ? '已乾杯' : '乾杯'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: color,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  )
-                else
-                  const Text(
-                    '宴會已結束',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -4686,10 +4622,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
-  Widget _buildGuardianBlessingMessage(
+  Widget _buildGuardianBlessingMessageBubble(
     ChatMessage message, {
     required bool isMe,
-    required String timeString,
   }) {
     final uid = AppData.stationUser?.uid;
     final claimed = message.isClaimedBy(uid);
@@ -4709,188 +4644,180 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
     final revealText = isMe || claimed;
 
-    return _buildMessageFrame(
-      message: message,
-      isMe: isMe,
-      timeString: timeString,
-      bubble: GestureDetector(
-        onLongPress: () {
-          HapticFeedback.heavyImpact();
-          _showMessageMenu(message, isMe);
-        },
-        child: Container(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * .72,
+    return GestureDetector(
+      onLongPress: () {
+        HapticFeedback.heavyImpact();
+        _showMessageMenu(message, isMe);
+      },
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * .72,
+        ),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(isMe ? 18 : 4),
+            topRight: Radius.circular(isMe ? 4 : 18),
+            bottomLeft: const Radius.circular(18),
+            bottomRight: const Radius.circular(18),
           ),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(isMe ? 18 : 4),
-              topRight: Radius.circular(isMe ? 4 : 18),
-              bottomLeft: const Radius.circular(18),
-              bottomRight: const Radius.circular(18),
-            ),
-            border: Border.all(color: const Color(0x99D7B56D)),
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF8E5A2C), Color(0xFF59452F)],
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x33000000),
-                blurRadius: 10,
-                offset: Offset(0, 4),
-              ),
-            ],
+          border: Border.all(color: const Color(0x99D7B56D)),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF8E5A2C), Color(0xFF59452F)],
           ),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 54,
-                      height: 54,
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: const Color(0x55201816),
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(color: Colors.white24),
-                      ),
-                      child: token.imagePath.isEmpty
-                          ? const Icon(
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 10,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 54,
+                    height: 54,
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: const Color(0x55201816),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: token.imagePath.isEmpty
+                        ? const Icon(
+                            Icons.redeem_rounded,
+                            color: Color(0xFFFFDA82),
+                          )
+                        : Image.asset(
+                            token.imagePath,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const Icon(
                               Icons.redeem_rounded,
                               color: Color(0xFFFFDA82),
-                            )
-                          : Image.asset(
-                              token.imagePath,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                Icons.redeem_rounded,
-                                color: Color(0xFFFFDA82),
-                              ),
-                            ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '守護神${guardian?.nameZh ?? ''}的祝福',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
                             ),
                           ),
-                          const SizedBox(height: 7),
-                          Text(
-                            revealText
-                                ? (message.blessingText ?? '')
-                                : '收下祝福後，才能聽見守護神留下的話。',
-                            style: TextStyle(
-                              color: revealText
-                                  ? const Color(0xFFFFF0C5)
-                                  : Colors.white70,
-                              height: 1.45,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xDDE7DED0),
-                  borderRadius: BorderRadius.only(
-                    bottomLeft: const Radius.circular(18),
-                    bottomRight: const Radius.circular(18),
                   ),
-                ),
-                child: isMe
-                    ? Text(
-                        message.isClaimed ? '這份祝福已被其他過客收下' : '等待其他過客收下這份祝福',
-                        style: const TextStyle(
-                          color: Color(0xFF6E6255),
-                          fontWeight: FontWeight.w700,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '守護神${guardian?.nameZh ?? ''}的祝福',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      )
-                    : claimed
-                    ? const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.check_circle_rounded,
-                            size: 18,
+                        const SizedBox(height: 7),
+                        Text(
+                          revealText
+                              ? (message.blessingText ?? '')
+                              : '收下祝福後，才能聽見守護神留下的話。',
+                          style: TextStyle(
+                            color: revealText
+                                ? const Color(0xFFFFF0C5)
+                                : Colors.white70,
+                            height: 1.45,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xDDE7DED0),
+                borderRadius: BorderRadius.only(
+                  bottomLeft: const Radius.circular(18),
+                  bottomRight: const Radius.circular(18),
+                ),
+              ),
+              child: isMe
+                  ? Text(
+                      message.isClaimed ? '這份祝福已被其他過客收下' : '等待其他過客收下這份祝福',
+                      style: const TextStyle(
+                        color: Color(0xFF6E6255),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    )
+                  : claimed
+                  ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.check_circle_rounded,
+                          size: 18,
+                          color: Color(0xFF46796F),
+                        ),
+                        SizedBox(width: 7),
+                        Text(
+                          '此祝福已被領取',
+                          style: TextStyle(
                             color: Color(0xFF46796F),
+                            fontWeight: FontWeight.w800,
                           ),
-                          SizedBox(width: 7),
-                          Text(
-                            '此祝福已被領取',
-                            style: TextStyle(
-                              color: Color(0xFF46796F),
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      )
-                    : claimedByOther
-                    ? const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.lock_rounded,
-                            size: 18,
+                        ),
+                      ],
+                    )
+                  : claimedByOther
+                  ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.lock_rounded,
+                          size: 18,
+                          color: Color(0xFF776B5F),
+                        ),
+                        SizedBox(width: 7),
+                        Text(
+                          '已被其他過客收下',
+                          style: TextStyle(
                             color: Color(0xFF776B5F),
+                            fontWeight: FontWeight.w800,
                           ),
-                          SizedBox(width: 7),
-                          Text(
-                            '已被其他過客收下',
-                            style: TextStyle(
-                              color: Color(0xFF776B5F),
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      )
-                    : SizedBox(
-                        height: 34,
-                        child: FilledButton.icon(
-                          onPressed: claiming
-                              ? null
-                              : () => _claimGuardianBlessing(message),
-                          icon: claiming
-                              ? const SizedBox.square(
-                                  dimension: 15,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.volunteer_activism_rounded,
-                                  size: 18,
+                        ),
+                      ],
+                    )
+                  : SizedBox(
+                      height: 34,
+                      child: FilledButton.icon(
+                        onPressed: claiming
+                            ? null
+                            : () => _claimGuardianBlessing(message),
+                        icon: claiming
+                            ? const SizedBox.square(
+                                dimension: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                          label: const Text('收下祝福'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF4F746E),
-                            foregroundColor: Colors.white,
-                            visualDensity: VisualDensity.compact,
-                          ),
+                              )
+                            : const Icon(
+                                Icons.volunteer_activism_rounded,
+                                size: 18,
+                              ),
+                        label: const Text('收下祝福'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF4F746E),
+                          foregroundColor: Colors.white,
+                          visualDensity: VisualDensity.compact,
                         ),
                       ),
-              ),
-            ],
-          ),
+                    ),
+            ),
+          ],
         ),
       ),
     );
