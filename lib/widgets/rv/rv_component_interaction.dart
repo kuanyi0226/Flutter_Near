@@ -49,6 +49,11 @@ abstract final class RVComponentInteractionLauncher {
     required int flowerpotNumber,
     required ValueChanged<RVStatus> onStatusChanged,
     required Future<bool> Function(List<String>) onRecordsSave,
+    required Future<bool> Function(
+      String text,
+      RVMessageBoardTextAlignment alignment,
+    )
+    onMessageBoardTextSave,
     required Future<bool> Function(String? avatarId, bool effectEnabled)
     onAvatarProjectionSave,
     ValueChanged<bool>? onRecordsEditingChanged,
@@ -114,7 +119,9 @@ abstract final class RVComponentInteractionLauncher {
               child: RVMessageBoardSheet(
                 ownerUid: uid,
                 owner: editable,
+                component: component,
                 service: service,
+                onTextSave: onMessageBoardTextSave,
               ),
             ),
           ),

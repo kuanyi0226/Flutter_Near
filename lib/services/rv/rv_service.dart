@@ -14,6 +14,10 @@ class RVService {
     '[item]lily_seed',
     '[item]hyacinth_seed',
     '[item]sunflower_seed',
+    '[item]carnation_seed',
+    '[item]red_spider_lily_seed',
+    '[item]pink_tulip_seed',
+    '[item]calla_lily_seed',
     '[item]fertilizer',
   ];
   static final List<String> decorationItemIds = InventoryDictionary.decorations

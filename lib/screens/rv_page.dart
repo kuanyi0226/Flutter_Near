@@ -675,6 +675,18 @@ class _RVPageState extends State<RVPage> with WidgetsBindingObserver {
               )
               .toList(),
         ),
+        onMessageBoardTextSave: (text, alignment) => _save(
+          _status.components
+              .map(
+                (component) => component.id == item.id
+                    ? component.withMessageBoardContent(
+                        text: text,
+                        alignment: alignment,
+                      )
+                    : component,
+              )
+              .toList(),
+        ),
         onAvatarProjectionSave: (avatarId, effectEnabled) =>
             _saveAvatarProjection(
               componentId: item.id,

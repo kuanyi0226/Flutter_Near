@@ -831,6 +831,9 @@ class RVFurnitureArt extends StatelessWidget {
     if (component.kind == RVComponentKind.avatarProjector) {
       return RVAvatarProjectorArt(component: component);
     }
+    if (component.kind == RVComponentKind.messageBoard) {
+      return _RVMessageBoardArt(component: component);
+    }
     if (info.graphicBuilder != null) return info.graphicBuilder!(context);
     final canvas = info.imageCanvasSize;
     final content = info.imageContentBounds;
@@ -865,6 +868,101 @@ class RVFurnitureArt extends StatelessWidget {
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RVMessageBoardArt extends StatelessWidget {
+  final RVComponent component;
+  const _RVMessageBoardArt({required this.component});
+
+  @override
+  Widget build(BuildContext context) {
+    final info = component.info;
+    final canvas = info.imageCanvasSize;
+    final content = info.imageContentBounds;
+    final contentBounds = Rect.fromLTRB(
+      content.left * canvas.width,
+      content.top * canvas.height,
+      content.right * canvas.width,
+      content.bottom * canvas.height,
+    );
+    final writing = RVComponentCatalog.messageBoardWritingBounds;
+    final writingBounds = Rect.fromLTRB(
+      writing.left * canvas.width - contentBounds.left,
+      writing.top * canvas.height - contentBounds.top,
+      writing.right * canvas.width - contentBounds.left,
+      writing.bottom * canvas.height - contentBounds.top,
+    );
+
+    return FittedBox(
+      fit: BoxFit.fill,
+      child: SizedBox(
+        width: contentBounds.width,
+        height: contentBounds.height,
+        child: ClipRect(
+          child: Stack(
+            children: [
+              Positioned(
+                left: -contentBounds.left,
+                top: -contentBounds.top,
+                width: canvas.width,
+                height: canvas.height,
+                child: Image.asset(
+                  info.imagePath!,
+                  fit: BoxFit.fill,
+                  excludeFromSemantics: true,
+                  filterQuality: FilterQuality.medium,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.chair_outlined,
+                    color: RVPalette.cream,
+                    size: 400,
+                  ),
+                ),
+              ),
+              if (component.messageBoardText.isNotEmpty)
+                Positioned.fromRect(
+                  rect: writingBounds,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: switch (component.messageBoardTextAlignment) {
+                        RVMessageBoardTextAlignment.left =>
+                          Alignment.centerLeft,
+                        RVMessageBoardTextAlignment.center => Alignment.center,
+                        RVMessageBoardTextAlignment.right =>
+                          Alignment.centerRight,
+                      },
+                      child: Text(
+                        component.messageBoardText,
+                        softWrap: false,
+                        maxLines: null,
+                        overflow: TextOverflow.visible,
+                        textAlign: switch (component
+                            .messageBoardTextAlignment) {
+                          RVMessageBoardTextAlignment.left => TextAlign.left,
+                          RVMessageBoardTextAlignment.center =>
+                            TextAlign.center,
+                          RVMessageBoardTextAlignment.right => TextAlign.right,
+                        },
+                        style: const TextStyle(
+                          color: Color(0xffe6dfc7),
+                          fontSize: 24,
+                          height: 1.18,
+                          letterSpacing: .35,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -1030,16 +1128,28 @@ class _RVFlowerpotArt extends StatelessWidget {
           ),
         );
       case RVPlantStage.mature:
+        final scale = switch (plant.species) {
+          RVPlantSpecies.redSpiderLily => 1.2,
+          RVPlantSpecies.pinkTulip => 0.6,
+          RVPlantSpecies.sunflower => 1.1,
+          RVPlantSpecies.lily => 1.2,
+          _ => 0.75,
+        };
+
         return Positioned(
           left: width * .08,
           right: width * .08,
           top: height * .11,
           bottom: height * .20,
-          child: _RVCroppedAsset(
-            key: ValueKey('rv-plant-${component.id}'),
-            path: InventoryDictionary.get(plant.species.materialId).imagePath,
-            contentBounds: RVComponentCatalog.flowerMaterialImageBoundsFor(
-              plant.species.id,
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.bottomCenter,
+            child: _RVCroppedAsset(
+              key: ValueKey('rv-plant-${component.id}'),
+              path: InventoryDictionary.get(plant.species.materialId).imagePath,
+              contentBounds: RVComponentCatalog.flowerMaterialImageBoundsFor(
+                plant.species.id,
+              ),
             ),
           ),
         );

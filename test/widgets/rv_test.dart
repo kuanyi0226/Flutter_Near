@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as image_lib;
 import 'package:near/classes/artifact.dart';
 import 'package:near/classes/rv/rv_component.dart';
 import 'package:near/classes/rv/rv_guest_interaction.dart';
+import 'package:near/classes/rv/rv_message.dart';
 import 'package:near/materials/rv_component_info.dart';
 import 'package:near/materials/inventory_dictionary.dart';
 import 'package:near/screens/rv_page.dart';
@@ -22,6 +24,7 @@ import 'package:near/widgets/rv/rv_avatar_projector_sheet.dart';
 import 'package:near/widgets/rv/rv_room_scene.dart';
 import 'package:near/widgets/rv/rv_records_sheet.dart';
 import 'package:near/widgets/rv/rv_guest_history_sheet.dart';
+import 'package:near/widgets/rv/rv_message_board_sheet.dart';
 import 'package:near/widgets/station_expedition_scene.dart';
 
 class MemoryRVService extends RVService {
@@ -68,6 +71,9 @@ class MemoryRVService extends RVService {
   @override
   Future<List<String>> loadOwnedAvatarIds(String ownerUid) async =>
       ownedAvatarIds;
+
+  @override
+  Future<List<RVMessage>> loadMessageBoard(String ownerUid) async => const [];
 
   @override
   Future<List<RVGuestInteraction>> loadGuestInteractions(
@@ -267,10 +273,18 @@ void main() {
         '[material]lily',
         '[material]hyacinth',
         '[material]sunflower',
+        '[material]carnation',
+        '[material]red_spider_lily',
+        '[material]pink_tulip',
+        '[material]calla_lily',
         '[item]red_rose_seed',
         '[item]lily_seed',
         '[item]hyacinth_seed',
         '[item]sunflower_seed',
+        '[item]carnation_seed',
+        '[item]red_spider_lily_seed',
+        '[item]pink_tulip_seed',
+        '[item]calla_lily_seed',
         '[item]fertilizer',
       ]) {
         final bytes = await rootBundle.load(
@@ -300,6 +314,169 @@ void main() {
       info.imageContentBounds.width,
       greaterThan(info.imageContentBounds.height),
     );
+
+    const text = '第一行\n第二行不自動換行';
+    const board = RVComponent(
+      id: 'message-board-a',
+      kind: RVComponentKind.messageBoard,
+      x: 2,
+      y: 1,
+      messageBoardText: text,
+      messageBoardTextAlignment: RVMessageBoardTextAlignment.center,
+    );
+    expect(board.toLayoutMap()['messageBoardText'], text);
+    expect(board.toLayoutMap()['messageBoardTextAlignment'], 'center');
+    expect(RVComponent.fromMap(board.toMap()).messageBoardText, text);
+    expect(
+      RVComponent.fromMap(board.toMap()).messageBoardTextAlignment,
+      RVMessageBoardTextAlignment.center,
+    );
+    final legacy = Map<String, dynamic>.from(board.toMap())
+      ..remove('messageBoardText')
+      ..remove('messageBoardTextAlignment');
+    expect(RVComponent.fromMap(legacy).messageBoardText, isEmpty);
+    expect(
+      RVComponent.fromMap(legacy).messageBoardTextAlignment,
+      RVMessageBoardTextAlignment.left,
+    );
+    expect(
+      () => RVComponent.fromMap({
+        ...board.toMap(),
+        'messageBoardText': List.filled(5001, '字').join(),
+      }),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets('留言板只保留手動換行並用整體縮放避免超出黑板', (tester) async {
+    const text = '第一行\n第二行不自動換行';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SizedBox(
+          width: 400,
+          height: 240,
+          child: RVFurnitureArt(
+            component: RVComponent(
+              id: 'message-board-a',
+              kind: RVComponentKind.messageBoard,
+              x: 0,
+              y: 0,
+              messageBoardText: text,
+              messageBoardTextAlignment: RVMessageBoardTextAlignment.right,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final textWidget = tester.widget<Text>(find.text(text));
+    expect(textWidget.softWrap, isFalse);
+    expect(textWidget.maxLines, isNull);
+    expect(textWidget.overflow, TextOverflow.visible);
+    expect(textWidget.textAlign, TextAlign.right);
+    expect(
+      find.ancestor(of: find.text(text), matching: find.byType(FittedBox)),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('留言板編輯預覽縮小長文字並可選擇左右對齊', (tester) async {
+    final service = MemoryRVService(const RVStatus(revision: 0));
+    RVMessageBoardTextAlignment? savedAlignment;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 760,
+            child: RVMessageBoardSheet(
+              ownerUid: 'owner',
+              owner: true,
+              component: const RVComponent(
+                id: 'message-board-a',
+                kind: RVComponentKind.messageBoard,
+                x: 0,
+                y: 0,
+              ),
+              service: service,
+              onTextSave: (text, alignment) async {
+                savedAlignment = alignment;
+                return true;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byTooltip('置左'), findsOneWidget);
+    expect(find.byTooltip('置中'), findsOneWidget);
+    expect(find.byTooltip('置右'), findsOneWidget);
+    await tester.tap(find.byTooltip('置右'));
+    final fieldFinder = find.byKey(
+      const ValueKey('rv-message-board-owner-text-field'),
+    );
+    RenderEditable editableForField() {
+      RenderEditable? result;
+      void findEditable(RenderObject child) {
+        if (child is RenderEditable) {
+          result = child;
+          return;
+        }
+        if (result == null) child.visitChildren(findEditable);
+      }
+
+      findEditable(tester.renderObject(fieldFinder));
+      expect(result, isNotNull);
+      return result!;
+    }
+
+    final lengths = <int>[
+      for (var length = 10; length <= 180; length += 2) length,
+      200,
+      256,
+      500,
+      1000,
+    ];
+    for (final length in lengths) {
+      final value = 'hello${List.filled(length, '0').join()}';
+      await tester.enterText(fieldFinder, value);
+      await tester.pump();
+      final renderEditable = editableForField();
+      final start = renderEditable.getLocalRectForCaret(
+        const TextPosition(offset: 0),
+      );
+      final end = renderEditable.getLocalRectForCaret(
+        TextPosition(offset: value.length),
+      );
+      expect(
+        end.top,
+        closeTo(start.top, .5),
+        reason:
+            '沒有手動換行時，長度 $length 不應在編輯預覽自動折行；'
+            'editable=${renderEditable.size}',
+      );
+    }
+
+    final field = tester.widget<TextField>(fieldFinder);
+    expect(field.textAlign, TextAlign.right);
+    expect(
+      find.ancestor(of: fieldFinder, matching: find.byType(FittedBox)),
+      findsOneWidget,
+    );
+    await tester.enterText(fieldFinder, '第一行\n第二行');
+    await tester.pump();
+    final editable = editableForField();
+    final firstLine = editable.getLocalRectForCaret(
+      const TextPosition(offset: 0),
+    );
+    final secondLine = editable.getLocalRectForCaret(
+      const TextPosition(offset: 7),
+    );
+    expect(secondLine.top, greaterThan(firstLine.top));
+    await tester.tap(find.text('儲存文字'));
+    await tester.pump();
+    expect(savedAlignment, RVMessageBoardTextAlignment.right);
   });
 
   test('英靈投影儀保存每台獨立的投影與特效狀態，舊資料預設開啟特效', () {
@@ -543,6 +720,41 @@ void main() {
       ),
     );
     expect(turntableImage.fit, BoxFit.fill);
+  });
+
+  test('新增花種使用指定成熟值與穩定 ID', () {
+    expect(RVPlantSpecies.carnation.maturityGrowth, 90);
+    expect(RVPlantSpecies.redSpiderLily.maturityGrowth, 100);
+    expect(RVPlantSpecies.pinkTulip.maturityGrowth, 60);
+    expect(RVPlantSpecies.callaLily.maturityGrowth, 70);
+    expect(RVPlantSpecies.carnation.id, 'carnation');
+    expect(RVPlantSpecies.redSpiderLily.id, 'red_spider_lily');
+    expect(RVPlantSpecies.pinkTulip.id, 'pink_tulip');
+    expect(RVPlantSpecies.callaLily.id, 'calla_lily');
+  });
+
+  test('新增花卉與種子素材維持透明畫布且底部裁切乾淨', () {
+    for (final id in [
+      '[material]carnation',
+      '[material]red_spider_lily',
+      '[material]pink_tulip',
+      '[material]calla_lily',
+      '[item]carnation_seed',
+      '[item]red_spider_lily_seed',
+      '[item]pink_tulip_seed',
+      '[item]calla_lily_seed',
+    ]) {
+      final image = image_lib.decodePng(
+        File(InventoryDictionary.get(id).imagePath).readAsBytesSync(),
+      );
+      expect(image, isNotNull, reason: '$id 無法解碼。');
+      expect((image!.width, image.height), (256, 256));
+      expect(image.getPixel(0, 0).a, 0);
+      final nearBottomHasContent = Iterable<int>.generate(
+        256,
+      ).any((x) => image.getPixel(x, 254).a > 0);
+      expect(nearBottomHasContent, isTrue, reason: '$id 底部仍有過多透明 padding。');
+    }
   });
 
   testWidgets('所有植物階段與成熟花種都完整伸入花盆前緣', (tester) async {

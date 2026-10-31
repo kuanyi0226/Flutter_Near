@@ -70,6 +70,13 @@ class RVComponentInfo {
 
 abstract final class RVComponentCatalog {
   static const maxRecords = 5;
+  // 留言板內側可寫區域；文字必須完整縮放在這個範圍內。
+  static const messageBoardWritingBounds = Rect.fromLTRB(
+    22 / 256,
+    72 / 256,
+    234 / 256,
+    183 / 256,
+  );
   static const flowerpotSeedlingImage = 'assets/img/rv/rv_plant_seedling.png';
   static const flowerpotGrowingImage = 'assets/img/rv/rv_plant_growing.png';
   static const flowerpotDeadImage = 'assets/img/rv/rv_plant_dead.png';
@@ -96,6 +103,10 @@ abstract final class RVComponentCatalog {
     'lily': Rect.fromLTRB(40 / 256, 6 / 256, 236 / 256, 253 / 256),
     'hyacinth': Rect.fromLTRB(72 / 256, 6 / 256, 184 / 256, 251 / 256),
     'sunflower': Rect.fromLTRB(56 / 256, 1 / 256, 204 / 256, 254 / 256),
+    'carnation': Rect.fromLTRB(73 / 256, 1 / 256, 183 / 256, 255 / 256),
+    'red_spider_lily': Rect.fromLTRB(42 / 256, 1 / 256, 215 / 256, 255 / 256),
+    'pink_tulip': Rect.fromLTRB(92 / 256, 1 / 256, 165 / 256, 255 / 256),
+    'calla_lily': Rect.fromLTRB(69 / 256, 1 / 256, 187 / 256, 255 / 256),
   };
 
   static Rect flowerMaterialImageBoundsFor(String speciesId) =>

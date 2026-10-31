@@ -2216,6 +2216,19 @@ function optionalString(value: unknown, maximumLength: number): string | null {
   return requireString(value, "optional", maximumLength);
 }
 
+function selectedProfileValue(
+  value: unknown,
+  maximumLength: number,
+): string | null {
+  if (!Array.isArray(value)) return null;
+  const selected = value.find(
+    (item): item is string =>
+      typeof item === "string" && item.startsWith("[selected]"),
+  );
+  if (selected === undefined) return null;
+  return optionalString(selected.substring("[selected]".length).trim(), maximumLength);
+}
+
 async function createGuardianBlessing(uid: string, data: Data): Promise<Data> {
   const stationId = requireId(data.stationId, "stationId", 120);
   const guardianId = requireId(data.guardianId, "guardianId", 100);
@@ -3305,11 +3318,27 @@ async function updateRV(uid: string, data: Data): Promise<Data> {
     const previousById = new Map(previous.map((component) => [component.id, component]));
     // 佈置交易不能直接改寫成長值；同一花盆保留後端目前植物狀態。
     const components = requestedComponents.map((component) => {
-      if (component.kind !== "flowerpot") return component;
-      const {plant: _submittedPlant, ...layout} = component;
       const previousComponent = previousById.get(component.id);
-      return previousComponent?.kind === "flowerpot" && previousComponent.plant ?
-        {...layout, plant: previousComponent.plant} : layout;
+      if (component.kind === "flowerpot") {
+        const {plant: _submittedPlant, ...layout} = component;
+        return previousComponent?.kind === "flowerpot" && previousComponent.plant ?
+          {...layout, plant: previousComponent.plant} : layout;
+      }
+      // 舊版 App 不會提交留言板文字；保留後端現值，避免舊裝置
+      // 編輯其他家具時意外清空主人已設定的黑板內容。
+      if (component.kind === "message_board" &&
+          previousComponent?.kind === "message_board") {
+        return {
+          ...component,
+          ...(component.messageBoardText === undefined &&
+            typeof previousComponent.messageBoardText === "string" ?
+            {messageBoardText: previousComponent.messageBoardText} : {}),
+          ...(component.messageBoardTextAlignment === undefined &&
+            previousComponent.messageBoardTextAlignment !== undefined ?
+            {messageBoardTextAlignment: previousComponent.messageBoardTextAlignment} : {}),
+        };
+      }
+      return component;
     });
     const delta = rvRecordDelta(previous, components);
     const decorationDelta = rvDecorationDelta(previous, components);
@@ -3392,11 +3421,33 @@ const rvPlantDefinitions: Record<RVPlantSpecies, {
     seedId: "[item]sunflower_seed",
     materialId: "[material]sunflower",
   },
+  carnation: {
+    maturity: 90,
+    seedId: "[item]carnation_seed",
+    materialId: "[material]carnation",
+  },
+  red_spider_lily: {
+    maturity: 100,
+    seedId: "[item]red_spider_lily_seed",
+    materialId: "[material]red_spider_lily",
+  },
+  pink_tulip: {
+    maturity: 60,
+    seedId: "[item]pink_tulip_seed",
+    materialId: "[material]pink_tulip",
+  },
+  calla_lily: {
+    maturity: 70,
+    seedId: "[item]calla_lily_seed",
+    materialId: "[material]calla_lily",
+  },
 };
 
 function requireRVPlantSpecies(value: unknown): RVPlantSpecies {
   if (value === "red_rose" || value === "lily" ||
-      value === "hyacinth" || value === "sunflower") return value;
+      value === "hyacinth" || value === "sunflower" ||
+      value === "carnation" || value === "red_spider_lily" ||
+      value === "pink_tulip" || value === "calla_lily") return value;
   throw new HttpsError("invalid-argument", "不支援的植物種類。");
 }
 
@@ -4040,6 +4091,9 @@ async function halloweenCreateMessage(uid: string, data: Data): Promise<Data> {
       senderId: uid,
       senderName: typeof current.userName === "string" ? current.userName : "過客",
       senderImgUrl: optionalString(current.imgUrl, 2000),
+      senderTitle: selectedProfileValue(current.titles, 120),
+      senderAvatar: selectedProfileValue(current.avatars, 120),
+      senderBadge: selectedProfileValue(current.badges, 140),
       sentTime: admin.firestore.FieldValue.serverTimestamp(),
       halloweenResponses: {},
     });

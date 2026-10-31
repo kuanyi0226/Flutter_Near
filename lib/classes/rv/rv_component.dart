@@ -9,9 +9,20 @@ import 'rv_component_types.dart';
 
 export 'rv_component_types.dart';
 
-enum RVPlantSpecies { redRose, lily, hyacinth, sunflower }
+enum RVPlantSpecies {
+  redRose,
+  lily,
+  hyacinth,
+  sunflower,
+  carnation,
+  redSpiderLily,
+  pinkTulip,
+  callaLily,
+}
 
 enum RVPlantStage { seedling, growing, mature, dead }
+
+enum RVMessageBoardTextAlignment { left, center, right }
 
 extension RVPlantSpeciesInfo on RVPlantSpecies {
   String get id => switch (this) {
@@ -19,12 +30,20 @@ extension RVPlantSpeciesInfo on RVPlantSpecies {
     RVPlantSpecies.lily => 'lily',
     RVPlantSpecies.hyacinth => 'hyacinth',
     RVPlantSpecies.sunflower => 'sunflower',
+    RVPlantSpecies.carnation => 'carnation',
+    RVPlantSpecies.redSpiderLily => 'red_spider_lily',
+    RVPlantSpecies.pinkTulip => 'pink_tulip',
+    RVPlantSpecies.callaLily => 'calla_lily',
   };
 
   int get maturityGrowth => switch (this) {
     RVPlantSpecies.redRose => 30,
     RVPlantSpecies.lily => 40,
     RVPlantSpecies.hyacinth || RVPlantSpecies.sunflower => 80,
+    RVPlantSpecies.carnation => 90,
+    RVPlantSpecies.redSpiderLily => 100,
+    RVPlantSpecies.pinkTulip => 60,
+    RVPlantSpecies.callaLily => 70,
   };
 
   String get materialId => '[material]$id';
@@ -175,6 +194,8 @@ class RVComponent {
   final RVPlantState? plant;
   final String? avatarId;
   final bool avatarEffectEnabled;
+  final String messageBoardText;
+  final RVMessageBoardTextAlignment messageBoardTextAlignment;
 
   const RVComponent({
     required this.id,
@@ -186,6 +207,8 @@ class RVComponent {
     this.plant,
     this.avatarId,
     this.avatarEffectEnabled = true,
+    this.messageBoardText = '',
+    this.messageBoardTextAlignment = RVMessageBoardTextAlignment.left,
   }) : _surface = surface;
 
   RVComponentInfo get info => RVComponentCatalog.byKind(kind);
@@ -230,6 +253,8 @@ class RVComponent {
     plant: plant,
     avatarId: avatarId,
     avatarEffectEnabled: avatarEffectEnabled,
+    messageBoardText: messageBoardText,
+    messageBoardTextAlignment: messageBoardTextAlignment,
   );
 
   RVComponent withPlant(RVPlantState? value) => RVComponent(
@@ -242,6 +267,8 @@ class RVComponent {
     plant: value,
     avatarId: avatarId,
     avatarEffectEnabled: avatarEffectEnabled,
+    messageBoardText: messageBoardText,
+    messageBoardTextAlignment: messageBoardTextAlignment,
   );
 
   RVComponent withAvatarId(String? value) => RVComponent(
@@ -254,6 +281,8 @@ class RVComponent {
     plant: plant,
     avatarId: value,
     avatarEffectEnabled: avatarEffectEnabled,
+    messageBoardText: messageBoardText,
+    messageBoardTextAlignment: messageBoardTextAlignment,
   );
 
   RVComponent withAvatarProjection({
@@ -269,6 +298,39 @@ class RVComponent {
     plant: plant,
     avatarId: avatarId,
     avatarEffectEnabled: effectEnabled,
+    messageBoardText: messageBoardText,
+    messageBoardTextAlignment: messageBoardTextAlignment,
+  );
+
+  RVComponent withMessageBoardText(String value) => RVComponent(
+    id: id,
+    kind: kind,
+    surface: surface,
+    x: x,
+    y: y,
+    records: records,
+    plant: plant,
+    avatarId: avatarId,
+    avatarEffectEnabled: avatarEffectEnabled,
+    messageBoardText: value,
+    messageBoardTextAlignment: messageBoardTextAlignment,
+  );
+
+  RVComponent withMessageBoardContent({
+    required String text,
+    required RVMessageBoardTextAlignment alignment,
+  }) => RVComponent(
+    id: id,
+    kind: kind,
+    surface: surface,
+    x: x,
+    y: y,
+    records: records,
+    plant: plant,
+    avatarId: avatarId,
+    avatarEffectEnabled: avatarEffectEnabled,
+    messageBoardText: text,
+    messageBoardTextAlignment: alignment,
   );
 
   Map<String, dynamic> toMap() => {
@@ -282,6 +344,10 @@ class RVComponent {
     if (avatarId != null) 'avatarId': avatarId,
     if (kind == RVComponentKind.avatarProjector)
       'avatarEffectEnabled': avatarEffectEnabled,
+    if (kind == RVComponentKind.messageBoard)
+      'messageBoardText': messageBoardText,
+    if (kind == RVComponentKind.messageBoard)
+      'messageBoardTextAlignment': messageBoardTextAlignment.name,
   };
 
   /// 佈置交易只提交位置與唱片；植物狀態只能由後端種植交易改變。
@@ -295,6 +361,10 @@ class RVComponent {
     if (avatarId != null) 'avatarId': avatarId,
     if (kind == RVComponentKind.avatarProjector)
       'avatarEffectEnabled': avatarEffectEnabled,
+    if (kind == RVComponentKind.messageBoard)
+      'messageBoardText': messageBoardText,
+    if (kind == RVComponentKind.messageBoard)
+      'messageBoardTextAlignment': messageBoardTextAlignment.name,
   };
 
   factory RVComponent.fromMap(Map<String, dynamic> map) {
@@ -343,6 +413,27 @@ class RVComponent {
             map['avatarEffectEnabled'] is! bool)) {
       throw const FormatException('英靈投影特效資料格式不正確。');
     }
+    final rawMessageBoardText = map['messageBoardText'];
+    if (rawMessageBoardText != null &&
+        (info.kind != RVComponentKind.messageBoard ||
+            rawMessageBoardText is! String ||
+            rawMessageBoardText.length > 5000 ||
+            RegExp(
+              r'[\u0000-\u0009\u000B\u000C\u000E-\u001F\u007F]',
+            ).hasMatch(rawMessageBoardText))) {
+      throw const FormatException('留言板文字格式不正確。');
+    }
+    final rawMessageBoardTextAlignment = map['messageBoardTextAlignment'];
+    final messageBoardTextAlignment = rawMessageBoardTextAlignment == null
+        ? RVMessageBoardTextAlignment.left
+        : RVMessageBoardTextAlignment.values
+              .where((value) => value.name == rawMessageBoardTextAlignment)
+              .firstOrNull;
+    if (messageBoardTextAlignment == null ||
+        (rawMessageBoardTextAlignment != null &&
+            info.kind != RVComponentKind.messageBoard)) {
+      throw const FormatException('留言板文字對齊格式不正確。');
+    }
     final plant = map['plant'] is Map
         ? RVPlantState.fromMap(Map<String, dynamic>.from(map['plant'] as Map))
         : null;
@@ -356,6 +447,8 @@ class RVComponent {
       plant: plant,
       avatarId: map['avatarId'] as String?,
       avatarEffectEnabled: map['avatarEffectEnabled'] as bool? ?? true,
+      messageBoardText: rawMessageBoardText as String? ?? '',
+      messageBoardTextAlignment: messageBoardTextAlignment,
     );
   }
 

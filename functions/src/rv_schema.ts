@@ -1,7 +1,9 @@
 import {HttpsError} from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 
-export type RVPlantSpecies = "red_rose" | "lily" | "hyacinth" | "sunflower";
+export type RVPlantSpecies =
+  "red_rose" | "lily" | "hyacinth" | "sunflower" |
+  "carnation" | "red_spider_lily" | "pink_tulip" | "calla_lily";
 
 // 房車家具定義由 Flutter inventory dictionary 管理；後端只保存前端
 // 傳入的家具識別字串，不在這裡複製尺寸、分類或佔位規格。
@@ -24,6 +26,8 @@ export type RVComponent = {
   id: string; kind: RVComponentKind; surface: RVSurface;
   x: number; y: number; records: string[]; plant?: RVPlant; avatarId?: string;
   avatarEffectEnabled?: boolean;
+  messageBoardText?: string;
+  messageBoardTextAlignment?: "left" | "center" | "right";
 };
 
 const functionalComponentKinds = new Set([
@@ -35,6 +39,10 @@ const maturityGrowth: Record<RVPlantSpecies, number> = {
   lily: 40,
   hyacinth: 80,
   sunflower: 80,
+  carnation: 90,
+  red_spider_lily: 100,
+  pink_tulip: 60,
+  calla_lily: 70,
 };
 
 function validatePlant(value: unknown): RVPlant {
@@ -44,7 +52,9 @@ function validatePlant(value: unknown): RVPlant {
   const plant = value as Record<string, unknown>;
   const species = plant.species;
   if ((species !== "red_rose" && species !== "lily" &&
-      species !== "hyacinth" && species !== "sunflower") ||
+      species !== "hyacinth" && species !== "sunflower" &&
+      species !== "carnation" && species !== "red_spider_lily" &&
+      species !== "pink_tulip" && species !== "calla_lily") ||
       typeof plant.instanceId !== "string" ||
       !/^[A-Za-z0-9_-]{1,80}$/.test(plant.instanceId) ||
       typeof plant.growth !== "number" ||
@@ -86,8 +96,8 @@ function isRVComponentKind(value: unknown): value is RVComponentKind {
 }
 
 export function validateRVComponents(value: unknown): RVComponent[] {
-  // 前端限制 5 個功能槽與 50 個裝飾；後端只檢查總筆數與資料格式。
-  if (!Array.isArray(value) || value.length > 55) {
+  // 前端限制 10 個功能槽與 50 個裝飾；後端只檢查總筆數與資料格式。
+  if (!Array.isArray(value) || value.length > 60) {
     throw new HttpsError("invalid-argument", "房車物件數量超過上限。");
   }
   const ids = new Set<string>();
@@ -129,6 +139,20 @@ export function validateRVComponents(value: unknown): RVComponent[] {
           typeof c.avatarEffectEnabled !== "boolean")) {
       throw new HttpsError("invalid-argument", "英靈投影特效資料格式不正確。");
     }
+    if (c.messageBoardText !== undefined &&
+        (kind !== "message_board" ||
+          typeof c.messageBoardText !== "string" ||
+          c.messageBoardText.length > 5000 ||
+          /[\u0000-\u0009\u000B\u000C\u000E-\u001F\u007F]/.test(c.messageBoardText))) {
+      throw new HttpsError("invalid-argument", "留言板文字格式不正確。");
+    }
+    if (c.messageBoardTextAlignment !== undefined &&
+        (kind !== "message_board" ||
+          (c.messageBoardTextAlignment !== "left" &&
+            c.messageBoardTextAlignment !== "center" &&
+            c.messageBoardTextAlignment !== "right"))) {
+      throw new HttpsError("invalid-argument", "留言板文字對齊格式不正確。");
+    }
     const plant = c.plant === undefined ? undefined : validatePlant(c.plant);
     return {
       id: c.id, kind, surface: c.surface, x: c.x, y: c.y,
@@ -138,6 +162,10 @@ export function validateRVComponents(value: unknown): RVComponent[] {
         avatarEffectEnabled: typeof c.avatarEffectEnabled === "boolean" ?
           c.avatarEffectEnabled : true,
       } : {}),
+      ...(typeof c.messageBoardText === "string" ?
+        {messageBoardText: c.messageBoardText} : {}),
+      ...(typeof c.messageBoardTextAlignment === "string" ?
+        {messageBoardTextAlignment: c.messageBoardTextAlignment} : {}),
     };
   });
   return items;
